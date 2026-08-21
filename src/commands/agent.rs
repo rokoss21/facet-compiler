@@ -1,0 +1,401 @@
+//! The host execution loop.
+//!
+//! `run` compiles one request and stops. An agent is the loop around it: the
+//! model answers, asks for tools, the guard decides, tools execute, and their
+//! results enter the next turn. FACET does not standardize that loop — but it
+//! does standardize what must hold while it runs (§16 guard, Appendix F
+//! provenance), and none of that is observable until the loop exists.
+//!
+//! The model is behind a trait, so this stays a runtime rather than a vendor
+//! wrapper. `ScriptedClient` replays recorded turns, which is what makes guard
+//! behaviour testable without a network.
+
+use anyhow::{Context, Result};
+use fct_ast::{FacetNode, OrderedMap, ScalarValue, ValueNode};
+use fct_engine::{
+    ExecutionGuardDecision, ExecutionMode, ToolDefinition, ToolExecutor, ToolInvocation,
+};
+use fct_render::{CanonicalMessage, CanonicalPayload, Content, GuardDecision};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use tracing::info;
+
+use crate::commands::artifact::build_execution_artifact;
+use crate::commands::canonical::canonicalize_json;
+use crate::commands::mode_profile::resolve_execution_mode;
+use crate::commands::run::compile_contract;
+
+/// One tool call the model asked for.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ToolCallRequest {
+    /// Canonical `Interface.fn` name (§16.2.6).
+    pub name: String,
+    #[serde(default)]
+    pub arguments: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    pub id: Option<String>,
+}
+
+/// What the model returned for one turn.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct ModelTurn {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub tool_calls: Vec<ToolCallRequest>,
+}
+
+/// A model, from the runtime's point of view.
+pub trait ModelClient {
+    fn complete(&mut self, turn: usize, request: &CanonicalPayload) -> Result<ModelTurn>;
+}
+
+/// A recorded conversation: turns the model "returns" and results tools produce.
+#[derive(Debug, Deserialize)]
+pub struct Script {
+    pub turns: Vec<ModelTurn>,
+    /// Tool results by canonical `Interface.fn` name.
+    #[serde(default)]
+    pub tool_results: HashMap<String, serde_json::Value>,
+}
+
+pub struct ScriptedClient {
+    turns: Vec<ModelTurn>,
+}
+
+impl ScriptedClient {
+    pub fn new(turns: Vec<ModelTurn>) -> Self {
+        Self { turns }
+    }
+}
+
+impl ModelClient for ScriptedClient {
+    fn complete(&mut self, turn: usize, _request: &CanonicalPayload) -> Result<ModelTurn> {
+        self.turns
+            .get(turn)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("script ran out of turns at turn {}", turn + 1))
+    }
+}
+
+/// Why the loop stopped.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentStop {
+    /// The model answered without asking for more tools.
+    Completed,
+    /// The guard denied a call (§16.6.6, F454).
+    PolicyDenied { name: String },
+    /// The guard could not reach a deterministic decision (F455).
+    GuardUndecidable { name: String },
+    /// The turn limit was reached first.
+    MaxTurns,
+}
+
+/// What one agent run produced.
+///
+/// A denial is an outcome, not an early return: the run stops, but the decision
+/// that stopped it belongs in the provenance record (§18.1.3), so the caller
+/// still receives every event and can write the artifact before reporting the
+/// error.
+pub struct AgentOutcome {
+    pub turns: usize,
+    pub final_text: Option<String>,
+    pub guard_decisions: Vec<GuardDecision>,
+    pub payload: CanonicalPayload,
+    pub stop: AgentStop,
+}
+
+/// Look up the declared effect class for `Interface.fn` (§13.1, §16.5.2).
+///
+/// The guard needs it before the call is initiated; an unknown tool has no
+/// declared effect and therefore no non-null class, which the guard treats as
+/// unsafe (§16.4.3).
+fn declared_effect(document: &fct_ast::FacetDocument, canonical_name: &str) -> Option<String> {
+    let (interface_name, fn_name) = canonical_name.split_once('.')?;
+    for node in &document.blocks {
+        if let FacetNode::Interface(interface) = node {
+            if interface.name != interface_name {
+                continue;
+            }
+            for function in &interface.functions {
+                if function.name == fn_name {
+                    return function.effect.clone();
+                }
+            }
+        }
+    }
+    None
+}
+
+fn json_to_value_node(value: &serde_json::Value) -> ValueNode {
+    match value {
+        serde_json::Value::Null => ValueNode::Scalar(ScalarValue::Null),
+        serde_json::Value::Bool(b) => ValueNode::Scalar(ScalarValue::Bool(*b)),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                ValueNode::Scalar(ScalarValue::Int(i))
+            } else {
+                ValueNode::Scalar(ScalarValue::Float(n.as_f64().unwrap_or_default()))
+            }
+        }
+        serde_json::Value::String(s) => ValueNode::String(s.clone()),
+        serde_json::Value::Array(items) => {
+            ValueNode::List(items.iter().map(json_to_value_node).collect())
+        }
+        serde_json::Value::Object(map) => {
+            let mut out = OrderedMap::new();
+            for (key, item) in map {
+                out.insert(key.clone(), json_to_value_node(item));
+            }
+            ValueNode::Map(out)
+        }
+    }
+}
+
+fn engine_decision_to_render(decision: ExecutionGuardDecision) -> GuardDecision {
+    GuardDecision {
+        seq: decision.seq,
+        op: decision.op,
+        name: decision.name,
+        effect_class: decision.effect_class,
+        mode: decision.mode,
+        decision: decision.decision,
+        policy_rule_id: decision.policy_rule_id,
+        input_hash: decision.input_hash,
+        error_code: decision.error_code,
+    }
+}
+
+/// Drive a contract through as many turns as the model asks for.
+///
+/// Every guarded operation across every turn lands in one decision list, so the
+/// artifact carries a single hash chain over the whole run (Appendix F.4).
+#[allow(clippy::too_many_arguments)]
+pub fn drive(
+    input: &Path,
+    runtime_input: Option<&Path>,
+    budget: usize,
+    context_budget: usize,
+    execution_mode: ExecutionMode,
+    mode: &str,
+    client: &mut dyn ModelClient,
+    tool_results: &HashMap<String, serde_json::Value>,
+    max_turns: usize,
+) -> Result<AgentOutcome> {
+    let compiled = compile_contract(
+        input,
+        runtime_input,
+        budget,
+        context_budget,
+        execution_mode,
+        mode,
+    )?;
+
+    let mut payload = compiled.payload;
+    let mut decisions = compiled.guard_decisions;
+    let document = compiled.resolved;
+    let policy = compiled.effective_policy;
+    let computed_vars = compiled.computed_vars;
+
+    let mut executor = ToolExecutor::new();
+
+    // Register every tool the contract declares, so a call to something the
+    // contract never declared fails as an unknown tool rather than silently
+    // finding a handler.
+    for node in &document.blocks {
+        if let FacetNode::Interface(interface) = node {
+            for function in &interface.functions {
+                executor
+                    .register_tool(ToolDefinition {
+                        name: format!("{}.{}", interface.name, function.name),
+                        description: format!("Declared by @interface {}", interface.name),
+                        input_schema: serde_json::json!({ "type": "object" }),
+                        output_schema: None,
+                    })
+                    .map_err(|e| anyhow::anyhow!("failed to register tool: {}", e))?;
+            }
+        }
+    }
+
+    for (name, result) in tool_results {
+        let value = json_to_value_node(result);
+        executor
+            .register_handler(name.clone(), move |_| Ok(value.clone()))
+            .map_err(|e| anyhow::anyhow!("failed to register tool result for {}: {}", name, e))?;
+    }
+
+    let mut final_text = None;
+    let mut turn = 0;
+    let mut stop = AgentStop::MaxTurns;
+
+    while turn < max_turns {
+        let answer = client.complete(turn, &payload)?;
+        turn += 1;
+
+        if answer.tool_calls.is_empty() {
+            final_text = answer.text;
+            stop = AgentStop::Completed;
+            break;
+        }
+
+        for call in &answer.tool_calls {
+            let effect = declared_effect(&document, &call.name);
+            let mut arguments = HashMap::new();
+            for (key, value) in &call.arguments {
+                arguments.insert(key.clone(), json_to_value_node(value));
+            }
+
+            let invocation = ToolInvocation {
+                tool_name: call.name.clone(),
+                arguments,
+                invocation_id: call.id.clone(),
+            };
+
+            // The guard decides before anything external happens (§16.6.1a).
+            let decision = executor.evaluate_tool_call_guard(
+                &invocation,
+                policy.as_ref(),
+                Some(&computed_vars),
+                mode,
+                &payload.metadata.host_profile_id,
+                effect.as_deref(),
+            )?;
+            let denied = decision.decision == "denied";
+            let undecidable = decision.error_code.as_deref() == Some("F455");
+            decisions.push(engine_decision_to_render(decision));
+
+            if undecidable {
+                stop = AgentStop::GuardUndecidable {
+                    name: call.name.clone(),
+                };
+                break;
+            }
+            if denied {
+                stop = AgentStop::PolicyDenied {
+                    name: call.name.clone(),
+                };
+                break;
+            }
+
+            let result = executor
+                .execute(invocation)
+                .with_context(|| format!("tool {} failed", call.name))?;
+
+            info!("turn {}: {} -> ok", turn, call.name);
+
+            // Tool output enters the next turn as context. Canonical roles are
+            // system/user/assistant (§12.3), so a result is carried as a user
+            // message; the loop shape is host-defined, the roles are not.
+            payload.messages.push(CanonicalMessage {
+                role: "assistant".to_string(),
+                content: Content::Text(format!("[tool_call] {}", call.name)),
+            });
+            payload.messages.push(CanonicalMessage {
+                role: "user".to_string(),
+                content: Content::Text(format!(
+                    "[tool_result] {} {}",
+                    call.name,
+                    value_preview(&result.result)
+                )),
+            });
+        }
+
+        if stop != AgentStop::MaxTurns {
+            break;
+        }
+    }
+
+    Ok(AgentOutcome {
+        turns: turn,
+        final_text,
+        guard_decisions: decisions,
+        payload,
+        stop,
+    })
+}
+
+fn value_preview(value: &ValueNode) -> String {
+    match value {
+        ValueNode::String(s) => s.clone(),
+        other => format!("{:?}", other),
+    }
+}
+
+/// `facet-fct agent` — run a contract through the loop against a recorded script.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_agent(
+    input: std::path::PathBuf,
+    runtime_input: Option<std::path::PathBuf>,
+    script: std::path::PathBuf,
+    artifact: Option<std::path::PathBuf>,
+    budget: usize,
+    context_budget: usize,
+    max_turns: usize,
+    pure: bool,
+    exec: bool,
+) -> Result<()> {
+    let (execution_mode, mode) = resolve_execution_mode(pure, exec)?;
+
+    let script_source = fs::read_to_string(&script)
+        .with_context(|| format!("Failed to read script: {:?}", script))?;
+    let script: Script =
+        serde_json::from_str(&script_source).context("Failed to parse turn script")?;
+
+    let mut client = ScriptedClient::new(script.turns);
+    let outcome = drive(
+        &input,
+        runtime_input.as_deref(),
+        budget,
+        context_budget,
+        execution_mode,
+        mode,
+        &mut client,
+        &script.tool_results,
+        max_turns,
+    )?;
+
+    let execution_artifact = build_execution_artifact(&outcome.payload, &outcome.guard_decisions)?;
+    let artifact_path = artifact.unwrap_or_else(|| {
+        input
+            .parent()
+            .map(|p| p.join("execution.json"))
+            .unwrap_or_else(|| std::path::PathBuf::from("execution.json"))
+    });
+    fs::write(&artifact_path, canonicalize_json(&execution_artifact)?)
+        .with_context(|| format!("Failed to write execution artifact: {:?}", artifact_path))?;
+
+    let head = execution_artifact
+        .pointer("/provenance/hash_chain/head")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let stop = match &outcome.stop {
+        AgentStop::Completed => "completed".to_string(),
+        AgentStop::MaxTurns => "max_turns".to_string(),
+        AgentStop::PolicyDenied { name } => format!("policy_denied:{name}"),
+        AgentStop::GuardUndecidable { name } => format!("guard_undecidable:{name}"),
+    };
+
+    println!(
+        "{}",
+        serde_json::to_string(&serde_json::json!({
+            "turns": outcome.turns,
+            "stop": stop,
+            "final_text": outcome.final_text,
+            "guard_events": outcome.guard_decisions.len(),
+            "hash_chain_head": head,
+        }))?
+    );
+
+    // The artifact is written first: a denied run is exactly the case where the
+    // provenance record matters most.
+    match outcome.stop {
+        AgentStop::PolicyDenied { name } => Err(anyhow::anyhow!("F454: policy denied {}", name)),
+        AgentStop::GuardUndecidable { name } => {
+            Err(anyhow::anyhow!("F455: guard could not decide on {}", name))
+        }
+        _ => Ok(()),
+    }
+}

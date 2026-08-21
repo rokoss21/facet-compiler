@@ -346,5 +346,44 @@
       "policy_validation_tests::policy_accepts_valid_rule_and_condition"
     ],
     "note": "§16.3 PolicyCond forms"
+  },
+  "9494d30f50b323dd": {
+    "tests": [
+      "agent_loop_tests::allowed_tool_call_is_executed_and_recorded",
+      "agent_loop_tests::denied_tool_call_stops_the_run_and_is_still_recorded"
+    ],
+    "note": "§16.6.1 the guard runs on every tool_call, allowed and denied alike"
+  },
+  "d937a7d07bc662de": {
+    "tests": [
+      "agent_loop_tests::denied_tool_call_stops_the_run_and_is_still_recorded",
+      "agent_loop_tests::an_undeclared_tool_cannot_be_called"
+    ],
+    "note": "§16.6.1a the decision precedes execution: a denied call never runs"
+  },
+  "997c6920fd1fc224": {
+    "tests": [
+      "agent_loop_tests::denied_tool_call_stops_the_run_and_is_still_recorded"
+    ],
+    "note": "§16.6.6 a deterministic deny is F454"
+  },
+  "2bea6c78116dc1ac": {
+    "tests": [
+      "agent_loop_tests::allowed_tool_call_is_executed_and_recorded"
+    ],
+    "note": "Appendix F.3 GuardDecision shape: op, name, effect_class, decision, input_hash"
+  },
+  "632a37ff15ef05d7": {
+    "tests": [
+      "agent_loop_tests::every_turn_shares_one_hash_chain",
+      "agent_loop_tests::replaying_the_same_script_reproduces_the_chain_head"
+    ],
+    "note": "Appendix F.2 artifact shape; contiguous seq and a chain over the whole run"
+  },
+  "3a81c34d065c7024": {
+    "tests": [
+      "agent_loop_tests::replaying_the_same_script_reproduces_the_chain_head"
+    ],
+    "note": "Appendix F.1 identical inputs reproduce the artifact"
   }
 }

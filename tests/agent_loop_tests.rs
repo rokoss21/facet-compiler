@@ -1,0 +1,247 @@
+//! The execution loop, end to end.
+//!
+//! These exercise what could previously only be simulated: a guard decision on
+//! a real `tool_call`, taken before the call is initiated, recorded in a
+//! provenance chain that spans every turn of the run.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const CONTRACT: &str = r#"@context
+  budget: 32000
+
+@interface WeatherAPI
+  fn get_current(city: string) -> string (effect="read")
+
+@policy
+  allow:
+    - id: "expose-weather"
+      op: "tool_expose"
+      name: "WeatherAPI.get_current"
+      effect: "read"
+    - id: "call-weather"
+      op: "tool_call"
+      name: "WeatherAPI.get_current"
+      effect: "read"
+
+@system
+  tools: [$WeatherAPI]
+  content: "Use WeatherAPI.get_current when asked about weather."
+
+@user
+  content: "What is the weather in Minsk?"
+"#;
+
+/// Same contract, but nothing allows the call itself.
+const CONTRACT_NO_CALL_RULE: &str = r#"@context
+  budget: 32000
+
+@interface WeatherAPI
+  fn get_current(city: string) -> string (effect="read")
+
+@policy
+  allow:
+    - id: "expose-weather"
+      op: "tool_expose"
+      name: "WeatherAPI.get_current"
+      effect: "read"
+
+@system
+  tools: [$WeatherAPI]
+  content: "Use WeatherAPI.get_current when asked about weather."
+
+@user
+  content: "What is the weather in Minsk?"
+"#;
+
+const SCRIPT: &str = r#"{
+  "turns": [
+    { "tool_calls": [ { "id": "c1", "name": "WeatherAPI.get_current", "arguments": { "city": "Minsk" } } ] },
+    { "text": "It is raining in Minsk." }
+  ],
+  "tool_results": { "WeatherAPI.get_current": "Rain, 11C" }
+}
+"#;
+
+const SCRIPT_TWO_CALLS: &str = r#"{
+  "turns": [
+    { "tool_calls": [ { "id": "c1", "name": "WeatherAPI.get_current", "arguments": { "city": "Minsk" } } ] },
+    { "tool_calls": [ { "id": "c2", "name": "WeatherAPI.get_current", "arguments": { "city": "Vilnius" } } ] },
+    { "text": "Both cities are wet." }
+  ],
+  "tool_results": { "WeatherAPI.get_current": "Rain, 11C" }
+}
+"#;
+
+struct Case {
+    dir: PathBuf,
+}
+
+impl Case {
+    fn new(name: &str, contract: &str, script: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("facet_agent_{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        std::fs::write(dir.join("contract.facet"), contract).expect("write contract");
+        std::fs::write(dir.join("script.json"), script).expect("write script");
+        Self { dir }
+    }
+
+    fn run(&self, artifact: &str) -> (bool, String, serde_json::Value) {
+        let artifact_path = self.dir.join(artifact);
+        let output = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+            .arg("agent")
+            .arg("--input")
+            .arg(self.dir.join("contract.facet"))
+            .arg("--script")
+            .arg(self.dir.join("script.json"))
+            .arg("--artifact")
+            .arg(&artifact_path)
+            .arg("--exec")
+            .output()
+            .expect("run agent");
+
+        let stdout = String::from_utf8(output.stdout).expect("utf-8");
+        let artifact = read_artifact(&artifact_path);
+        (output.status.success(), stdout, artifact)
+    }
+}
+
+impl Drop for Case {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn read_artifact(path: &Path) -> serde_json::Value {
+    let text = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("artifact {} must exist: {e}", path.display()));
+    serde_json::from_str(&text).expect("artifact is JSON")
+}
+
+fn events(artifact: &serde_json::Value) -> Vec<&serde_json::Value> {
+    artifact["provenance"]["events"]
+        .as_array()
+        .expect("events array")
+        .iter()
+        .collect()
+}
+
+fn head(artifact: &serde_json::Value) -> String {
+    artifact["provenance"]["hash_chain"]["head"]
+        .as_str()
+        .expect("chain head")
+        .to_string()
+}
+
+#[test]
+fn allowed_tool_call_is_executed_and_recorded() {
+    let case = Case::new("allowed", CONTRACT, SCRIPT);
+    let (ok, stdout, artifact) = case.run("execution.json");
+
+    assert!(ok, "an allowed run must succeed: {stdout}");
+    assert!(stdout.contains("It is raining in Minsk."));
+
+    let calls: Vec<_> = events(&artifact)
+        .into_iter()
+        .filter(|e| e["op"] == "tool_call")
+        .collect();
+
+    assert_eq!(calls.len(), 1, "one tool_call event expected");
+    assert_eq!(calls[0]["decision"], "allowed");
+    assert_eq!(calls[0]["effect_class"], "read");
+    assert_eq!(calls[0]["name"], "WeatherAPI.get_current");
+    assert!(
+        calls[0]["input_hash"]
+            .as_str()
+            .is_some_and(|h| h.starts_with("sha256:")),
+        "§F.3 requires an input hash on every decision"
+    );
+}
+
+#[test]
+fn denied_tool_call_stops_the_run_and_is_still_recorded() {
+    let case = Case::new("denied", CONTRACT_NO_CALL_RULE, SCRIPT);
+    let (ok, stdout, artifact) = case.run("execution.json");
+
+    assert!(!ok, "a denied run must fail");
+    assert!(
+        stdout.contains("policy_denied:WeatherAPI.get_current"),
+        "the stop reason belongs in the report: {stdout}"
+    );
+
+    let calls: Vec<_> = events(&artifact)
+        .into_iter()
+        .filter(|e| e["op"] == "tool_call")
+        .collect();
+
+    assert_eq!(
+        calls.len(),
+        1,
+        "the denied call is still an event (§18.1.3)"
+    );
+    assert_eq!(calls[0]["decision"], "denied");
+}
+
+#[test]
+fn every_turn_shares_one_hash_chain() {
+    let case = Case::new("multiturn", CONTRACT, SCRIPT_TWO_CALLS);
+    let (ok, _stdout, artifact) = case.run("execution.json");
+    assert!(ok);
+
+    let all = events(&artifact);
+    let calls = all.iter().filter(|e| e["op"] == "tool_call").count();
+    assert_eq!(calls, 2, "both turns' calls land in the same artifact");
+
+    // §F.3: seq starts at 1 and increments with no gaps, across turns.
+    for (index, event) in all.iter().enumerate() {
+        assert_eq!(
+            event["seq"].as_u64().expect("seq"),
+            index as u64 + 1,
+            "sequence numbers must be contiguous across the whole run"
+        );
+    }
+}
+
+#[test]
+fn replaying_the_same_script_reproduces_the_chain_head() {
+    let case = Case::new("replay", CONTRACT, SCRIPT);
+    let (ok_first, _, first) = case.run("first.json");
+    let (ok_second, _, second) = case.run("second.json");
+
+    assert!(ok_first && ok_second);
+    assert_eq!(
+        head(&first),
+        head(&second),
+        "identical inputs must reproduce the provenance chain byte for byte"
+    );
+}
+
+#[test]
+fn an_undeclared_tool_cannot_be_called() {
+    let script = r#"{
+  "turns": [
+    { "tool_calls": [ { "name": "Payments.charge", "arguments": {} } ] }
+  ],
+  "tool_results": { "Payments.charge": "ok" }
+}
+"#;
+    let case = Case::new("undeclared", CONTRACT, script);
+    let artifact_path = case.dir.join("execution.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+        .arg("agent")
+        .arg("--input")
+        .arg(case.dir.join("contract.facet"))
+        .arg("--script")
+        .arg(case.dir.join("script.json"))
+        .arg("--artifact")
+        .arg(&artifact_path)
+        .arg("--exec")
+        .output()
+        .expect("run agent");
+
+    assert!(
+        !output.status.success(),
+        "a tool the contract never declared must not execute"
+    );
+}

@@ -25,33 +25,28 @@ use std::collections::HashMap;
 use std::fs;
 use tracing::info;
 
-/// Run command handler
-#[allow(clippy::too_many_arguments)]
-pub fn execute_run(
-    input: std::path::PathBuf,
-    runtime_input: Option<std::path::PathBuf>,
+/// The compiled result of one contract: everything the host needs for a turn.
+pub(crate) struct CompiledContract {
+    pub payload: CanonicalPayload,
+    pub guard_decisions: Vec<GuardDecision>,
+    pub resolved: FacetDocument,
+    pub computed_vars: std::collections::HashMap<String, fct_ast::ValueNode>,
+    pub effective_policy: Option<fct_ast::OrderedMap<String, fct_ast::ValueNode>>,
+}
+
+/// Run phases 1-5 for a document: resolve, type check, compute, lay out, render.
+///
+/// `run` and `agent` share this so a turn built by the agent loop is byte-identical
+/// to the same contract compiled by `run`.
+pub(crate) fn compile_contract(
+    input: &std::path::Path,
+    runtime_input: Option<&std::path::Path>,
     budget: usize,
     context_budget: usize,
-    format: String,
-    pure: bool,
-    exec: bool,
-    _no_progress: bool,
-    rate_limiter: &crate::commands::DefaultRateLimiter,
-) -> Result<()> {
-    // Check rate limit
-    if rate_limiter.check().is_err() {
-        eprintln!(
-            "{}",
-            style("L Rate limit exceeded. Please wait before running another command.").red()
-        );
-        std::process::exit(1);
-    }
-
-    info!("Starting full pipeline for file: {:?}", input);
-
-    let (execution_mode, mode) = resolve_execution_mode(pure, exec)?;
-
-    let source = fs::read_to_string(&input)
+    execution_mode: fct_engine::ExecutionMode,
+    mode: &str,
+) -> Result<CompiledContract> {
+    let source = fs::read_to_string(input)
         .with_context(|| format!("Failed to read input file: {:?}", input))?;
     let parsed = parse_document(&source).map_err(|e| anyhow::anyhow!("Parse error: {}", e))?;
 
@@ -81,17 +76,12 @@ pub fn execute_run(
     engine.validate()?;
     let mut exec_ctx = ExecutionContext::new_with_mode(context_budget, execution_mode);
     if let Some(runtime_input_path) = runtime_input {
-        let runtime_inputs = load_runtime_inputs(&runtime_input_path)?;
+        let runtime_inputs = load_runtime_inputs(runtime_input_path)?;
         exec_ctx.set_inputs(runtime_inputs);
     }
     engine.execute(&mut exec_ctx)?;
 
-    // Report the budget actually used: `@context budget` wins over the host default.
     let effective_budget = effective_layout_budget(&resolved, budget);
-    info!(
-        "Layout budget: {} facet units (host default {}), gas limit: {}",
-        effective_budget, budget, context_budget
-    );
     let lens_registry = LensRegistry::new();
     let sections = doc_to_sections(&resolved, &exec_ctx.variables, &lens_registry)?;
     let box_model = TokenBoxModel::new(effective_budget);
@@ -112,10 +102,61 @@ pub fn execute_run(
             computed_vars: Some(exec_ctx.variables.clone()),
         },
     )?;
-    let payload = render_output.payload;
 
     let guard_decisions =
         merge_guard_decisions(&exec_ctx.guard_decisions, &render_output.guard_decisions);
+
+    Ok(CompiledContract {
+        payload: render_output.payload,
+        guard_decisions,
+        resolved,
+        computed_vars: exec_ctx.variables.clone(),
+        effective_policy: exec_ctx.effective_policy.clone(),
+    })
+}
+
+/// Run command handler
+#[allow(clippy::too_many_arguments)]
+pub fn execute_run(
+    input: std::path::PathBuf,
+    runtime_input: Option<std::path::PathBuf>,
+    budget: usize,
+    context_budget: usize,
+    format: String,
+    pure: bool,
+    exec: bool,
+    _no_progress: bool,
+    rate_limiter: &crate::commands::DefaultRateLimiter,
+) -> Result<()> {
+    // Check rate limit
+    if rate_limiter.check().is_err() {
+        eprintln!(
+            "{}",
+            style("L Rate limit exceeded. Please wait before running another command.").red()
+        );
+        std::process::exit(1);
+    }
+
+    info!("Starting full pipeline for file: {:?}", input);
+
+    let (execution_mode, mode) = resolve_execution_mode(pure, exec)?;
+
+    let compiled = compile_contract(
+        &input,
+        runtime_input.as_deref(),
+        budget,
+        context_budget,
+        execution_mode,
+        mode,
+    )?;
+    let payload = compiled.payload;
+    let guard_decisions = compiled.guard_decisions;
+
+    info!(
+        "Layout budget: {} facet units (host default {}), gas limit: {}",
+        payload.metadata.budget_units, budget, context_budget
+    );
+
     let execution_artifact = build_execution_artifact(&payload, &guard_decisions)?;
     let execution_json = canonicalize_json(&execution_artifact)?;
     let execution_path = input

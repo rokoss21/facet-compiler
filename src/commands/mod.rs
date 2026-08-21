@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 pub type DefaultRateLimiter = RateLimiter<NotKeyed, InMemoryState, DefaultClock>;
 
+pub mod agent;
 pub mod artifact;
 pub mod build;
 pub mod canonical;
@@ -145,6 +146,45 @@ pub enum Commands {
         pure: bool,
 
         /// Run tests in exec mode (default)
+        #[arg(long)]
+        exec: bool,
+    },
+
+    /// Drive a contract through the host execution loop against a recorded script
+    Agent {
+        /// Input FACET file path
+        #[arg(short, long)]
+        input: PathBuf,
+
+        /// Runtime input values for @input variables
+        #[arg(long)]
+        runtime_input: Option<PathBuf>,
+
+        /// Recorded model turns and tool results
+        #[arg(long)]
+        script: PathBuf,
+
+        /// Where to write the execution artifact
+        #[arg(long)]
+        artifact: Option<PathBuf>,
+
+        /// Layout budget when the document does not set one
+        #[arg(long, default_value = "4096")]
+        budget: usize,
+
+        /// Gas limit for the reactive compute phase
+        #[arg(long, default_value = "10000")]
+        context_budget: usize,
+
+        /// Stop after this many turns
+        #[arg(long, default_value = "8")]
+        max_turns: usize,
+
+        /// Pure mode
+        #[arg(long)]
+        pure: bool,
+
+        /// Exec mode (default)
         #[arg(long)]
         exec: bool,
     },
