@@ -601,27 +601,21 @@ pub enum ContentItem {
     Audio { asset: serde_json::Value },
 }
 
-/// Tool definition following OpenAI function calling format
+/// Canonical tool schema derived from an `@interface` function (§18.1).
+///
+/// Provider-agnostic by construction: no vendor envelope, and the name is the
+/// canonical identifier form `Interface.fn` (§16.2.6) — the same string policy
+/// rules match on. Translating this into a particular provider's tool format,
+/// including any name mangling that provider requires, is an adapter's job.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ToolDefinition {
-    /// Type of tool (always "function" for now)
-    #[serde(rename = "type")]
-    pub tool_type: String,
-
-    /// Function definition
-    pub function: FunctionDefinition,
-}
-
-/// Function definition for tool calling
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct FunctionDefinition {
-    /// Name of the function
+    /// Canonical name: `<InterfaceName>.<fn_name>`
     pub name: String,
 
     /// Description of what the function does
     pub description: String,
 
-    /// Parameters schema
+    /// Parameters schema (Appendix D)
     pub parameters: ParametersSchema,
 }
 
@@ -895,15 +889,15 @@ fn extract_tools_with_guard(
                 }
 
                 let tool = ToolDefinition {
-                    tool_type: "function".to_string(),
-                    function: FunctionDefinition {
-                        name: function.name.clone(),
-                        description: format!("Function: {}", function.name),
-                        parameters: ParametersSchema {
-                            schema_type: "object".to_string(),
-                            properties,
-                            required,
-                        },
+                    name: canonical_name.clone(),
+                    description: format!(
+                        "Function {} of interface {}",
+                        function.name, interface_block.name
+                    ),
+                    parameters: ParametersSchema {
+                        schema_type: "object".to_string(),
+                        properties,
+                        required,
                     },
                 };
                 tools.push(tool);

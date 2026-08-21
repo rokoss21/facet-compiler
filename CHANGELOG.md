@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
   Appendix F requirements that could not previously be exercised.
 
 ### Changed
+- **Breaking — `canonical.tools` shape.** A tool is now
+  `{ name, description, parameters }` with the name in canonical identifier form
+  (`Interface.fn`, §16.2.6). It previously carried OpenAI's
+  `{ type: "function", function: { … } }` envelope inside the payload §18.1
+  calls provider-agnostic, and used the bare function name — so two interfaces
+  each declaring `get` produced two indistinguishable tools, a model's call could
+  not be attributed to the rule governing it, and one interface's allow rule
+  would answer for the other's. Translating into a provider's tool format,
+  including any name mangling that provider requires, is an adapter's job.
 - `run` and `agent` share one compile path (`compile_contract`), so a turn built
   by the loop is byte-identical to the same contract compiled by `run`.
 
