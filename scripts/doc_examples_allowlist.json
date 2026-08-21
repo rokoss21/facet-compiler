@@ -1,0 +1,15 @@
+{
+  "98ce90c9e5dd5ef4ccd8d5f6d659277b8946f1bcda956ca84829d35176251121": "§5.2 syntax fragment: a single map entry, not a document",
+  "00d5286bfb00175059aa8d6c73a7a760377bb05b78a5af0a2b91518819d3f457": "§5.2 syntax fragment: a list under a key, not a document",
+  "ae3bddd37ca47666093cf2f364e564621649a083f33072ea6539ba3bc0809733": "§5.3 syntax fragment: inline list and map literals, not a document",
+  "89d6ea40a41bcb3dd5a4bbde18d373fea2162c1e03da96ddfa1a2fb71966c4b8": "§5.5 syntax fragment: a lens pipeline, not a document",
+  "1a7dcc2dc1ff1a120db271fb5c2e414c90ecaadafc383faace9c0921ee50cd48": "§7.1 / import docs: illustrative @import of a path that does not exist (F601)",
+  "0a54dcce896d3c0be475f72b31accacca144a2c7f7034684e221a861b95762ac": "import docs: illustrative @import of a path that does not exist (F601)",
+  "434a09fcc97465053c252580da4565049f56aa870ccfc715a30b275df2ee8f19": "tutorial: illustrative @import of a path that does not exist (F601)",
+  "a6c2635a472ac1abb4ce616b223bca6dba9d258ce882f38c192058f53fe97399": "§13.3 fragment: references $WeatherAPI, which the surrounding text defines elsewhere; an unknown reference is documented to raise F452",
+  "2d5e774dbec27141f69882cb347ebc7bb2e3d09c46e576f28ff8cc828a4d2116": "tutorial policy fragment: references $WeatherAPI defined in the preceding section (F452 standalone)",
+  "9ac9934e412f65ec394dd9ed220fb2b76a2c64938628e6daeb21717cd13b1761": "quickstart: deliberate negative example — invalid @system fields must raise F452",
+  "620e8e891687a7dcc72cceb7e9d530e6a60bc09b8fb6c0148566d6422e039d35": "quickstart: deliberate negative example — @context is not for documents (F452)",
+  "2f44360c3d0e78b26bc38fdcf965b263c70f205062092a66607a9cd57d919c0b": "tutorial: deliberate negative example — @input nested in a composite literal must raise F452",
+  "afd63990d1edc36fd2eac08c4e480cd11ef9f3b37341509f11d557bdf5b85430": "type-system and lenses docs: deliberate negative example — `42 |> trim()` must raise F451"
+}
