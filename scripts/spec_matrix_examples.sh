@@ -109,7 +109,7 @@ assert_jq '.messages[] | select(.role=="user") | .content == "override value"' "
 echo "[matrix] 06_interfaces_policy: tool exposed"
 run_ok_json "$TMP_DIR/06.json" --input examples/spec/06_interfaces_policy.facet
 assert_jq '.tools | length == 1' "$TMP_DIR/06.json"
-assert_jq '.tools[0].function.name == "get_current"' "$TMP_DIR/06.json"
+assert_jq '.tools[0].name == "WeatherAPI.get_current"' "$TMP_DIR/06.json"
 
 echo "[matrix] 07_policy_conditions matrix"
 for allow_tools in true false; do

@@ -385,5 +385,24 @@
       "agent_loop_tests::replaying_the_same_script_reproduces_the_chain_head"
     ],
     "note": "Appendix F.1 identical inputs reproduce the artifact"
+  },
+  "ff2962f25dcd294b": {
+    "tests": [
+      "spec_conformance_regressions::canonical_tools_use_the_canonical_identifier_form"
+    ],
+    "note": "§18.1.1 tools follow Resolved Source Form order of @interface declarations"
+  },
+  "96c9c9d785a38089": {
+    "tests": [
+      "spec_conformance_regressions::canonical_tools_use_the_canonical_identifier_form",
+      "interface_tools_tests::renderer_emits_only_system_referenced_tools"
+    ],
+    "note": "§18.1.3 canonical.tools is the union of interfaces referenced by @system.tools"
+  },
+  "c2fc27e7379e4d4e": {
+    "tests": [
+      "spec_conformance_regressions::canonical_tools_use_the_canonical_identifier_form"
+    ],
+    "note": "§16.2.6 canonical identifier form Interface.fn, as exposed in canonical.tools"
   }
 }

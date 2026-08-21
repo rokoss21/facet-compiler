@@ -67,8 +67,13 @@ the scripted client; a real provider arrives with item 3.)*
 cross-vendor promise — the reason Canonical JSON exists — has no
 implementation and no test.
 
+- [x] Make the canonical form actually provider-agnostic first: canonical tools
+      carry no vendor envelope and keep the `Interface.fn` identity policy
+      matches on. An adapter cannot be written honestly against a canonical form
+      that is already one vendor's shape and has dropped the guard's identity
 - [ ] One adapter end to end (Anthropic or OpenAI), including tool schema
-      rendering and turn sequencing
+      rendering, provider name mangling with a recoverable mapping, and turn
+      sequencing
 - [ ] Recorded-response tests proving Canonical JSON semantics survive the
       translation
 - [ ] `target_provider_id` reflects the real target and enters the hashes

@@ -187,10 +187,8 @@ fn renderer_emits_only_system_referenced_tools() {
         )
         .expect("render should succeed");
 
-    let names: Vec<String> = payload
-        .tools
-        .iter()
-        .map(|t| t.function.name.clone())
-        .collect();
-    assert_eq!(names, vec!["charge".to_string()]);
+    let names: Vec<String> = payload.tools.iter().map(|t| t.name.clone()).collect();
+    // §18.1 / §16.2.6: the canonical tool name is the same `Interface.fn` string
+    // policy rules match on, not the bare function name.
+    assert_eq!(names, vec!["PaymentAPI.charge".to_string()]);
 }

@@ -92,7 +92,7 @@ jobs:
           diff -q /tmp/requirements.json docs/conformance/requirements.json \
             || (echo "Inventory is stale: re-run scripts/extract_requirements.py" && exit 1)
       - name: Coverage map is valid and has not regressed
-        run: python3 scripts/conformance_coverage.py --baseline 57 --markdown docs/conformance/coverage-report.md
+        run: python3 scripts/conformance_coverage.py --baseline 60 --markdown docs/conformance/coverage-report.md
 
   doc-examples:
     name: Doc Examples Compile

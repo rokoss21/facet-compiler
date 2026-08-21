@@ -331,3 +331,65 @@ fn quoted_and_unquoted_assertions_agree() {
         "both spellings must produce the same assertion"
     );
 }
+
+// ---------------------------------------------------------------------------
+// §18.1 + §16.2.6: canonical tools are provider-agnostic and keep the identity
+// that policy rules match on
+// ---------------------------------------------------------------------------
+
+#[test]
+fn canonical_tools_use_the_canonical_identifier_form() {
+    use std::process::Command;
+
+    let dir = std::env::temp_dir().join("facet_tool_identity");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let contract = dir.join("tools.facet");
+
+    // Two interfaces, both with a function called `get`. Under a bare function
+    // name these are indistinguishable in `canonical.tools`, so a call could not
+    // be attributed to the rule that governs it — and one interface's allow rule
+    // would answer for the other's.
+    std::fs::write(
+        &contract,
+        concat!(
+            "@context\n  budget: 32000\n\n",
+            "@interface WeatherAPI\n  fn get(city: string) -> string (effect=\"read\")\n\n",
+            "@interface StockAPI\n  fn get(ticker: string) -> string (effect=\"read\")\n\n",
+            "@policy\n  allow:\n",
+            "    - id: \"expose-weather\"\n      op: \"tool_expose\"\n      name: \"WeatherAPI.get\"\n      effect: \"read\"\n",
+            "    - id: \"expose-stock\"\n      op: \"tool_expose\"\n      name: \"StockAPI.get\"\n      effect: \"read\"\n\n",
+            "@system\n  tools: [$WeatherAPI, $StockAPI]\n  content: \"two tools\"\n\n",
+            "@user\n  content: \"hi\"\n",
+        ),
+    )
+    .expect("write contract");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+        .args(["run", "--input"])
+        .arg(&contract)
+        .args(["--exec", "--format", "json"])
+        .output()
+        .expect("run facet-fct");
+    assert!(output.status.success());
+
+    let payload: serde_json::Value =
+        serde_json::from_str(String::from_utf8(output.stdout).expect("utf-8").trim())
+            .expect("canonical JSON");
+
+    let names: Vec<&str> = payload["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|t| t["name"].as_str().expect("tool name"))
+        .collect();
+
+    assert_eq!(names, vec!["WeatherAPI.get", "StockAPI.get"]);
+
+    // No vendor envelope in the provider-agnostic payload (§18.1).
+    assert!(
+        payload["tools"][0].get("function").is_none(),
+        "canonical tools must not carry a provider's tool wrapper"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
