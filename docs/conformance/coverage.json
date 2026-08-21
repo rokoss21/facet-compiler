@@ -7,7 +7,8 @@
       "spec_conformance_regressions::input_accepts_union_with_null",
       "spec_conformance_regressions::input_still_rejects_wrong_element_type",
       "spec_conformance_regressions::input_still_rejects_missing_struct_field",
-      "spec_conformance_regressions::input_widens_int_to_float"
+      "spec_conformance_regressions::input_widens_int_to_float",
+      "error_catalog_matrix_tests::matrix_f453_runtime_input_validation"
     ],
     "note": "§14.3 runtime input validation against the declared FTS type, both directions"
   },
@@ -28,9 +29,10 @@
   "2c65e19a0a1c6746": {
     "tests": [
       "spec_conformance_regressions::context_defaults_in_block_form_parses",
-      "spec_conformance_regressions::block_and_inline_nesting_agree"
+      "spec_conformance_regressions::block_and_inline_nesting_agree",
+      "error_catalog_matrix_tests::matrix_f001_invalid_indentation"
     ],
-    "note": "§5 two-space indentation scoping, exercised through nested block bodies"
+    "note": "§5 two-space indentation scoping, positive and negative"
   },
   "ade8980e203474fb": {
     "tests": [
@@ -43,8 +45,306 @@
   "b8a9723e59591b2f": {
     "tests": [
       "import_validation_tests::import_cycle_is_detected_as_f602",
-      "import_validation_tests::filename_circular_without_cycle_is_allowed"
+      "import_validation_tests::filename_circular_without_cycle_is_allowed",
+      "import_validation_tests::url_import_is_rejected_as_f601",
+      "error_catalog_matrix_tests::matrix_f601_import_not_found",
+      "error_catalog_matrix_tests::matrix_f602_import_cycle"
     ],
-    "note": "§7.1 import resolution and cycle detection"
+    "note": "§7.1 import resolution, sandbox and cycle detection"
+  },
+  "deece5e1fefdc22f": {
+    "tests": [
+      "error_catalog_matrix_tests::matrix_f002_tabs_forbidden"
+    ],
+    "note": "§3 normalization; a tab raises F002"
+  },
+  "998f550cf92cf5ea": {
+    "tests": [
+      "error_catalog_matrix_tests::matrix_f402_attribute_interpolation_forbidden"
+    ],
+    "note": "§5.1.1 {{ }} in attributes raises F402"
+  },
+  "d362f6d0aae6484a": {
+    "tests": [
+      "import_validation_tests::vars_singleton_merge_preserves_first_insertion_order"
+    ],
+    "note": "§7.4.1 singleton facets merge as ordered maps"
+  },
+  "323ed4f0b1e7d182": {
+    "tests": [
+      "import_validation_tests::vars_singleton_merge_preserves_first_insertion_order"
+    ],
+    "note": "§7.4.1 an override keeps the key's first-insertion position"
+  },
+  "77da4ab85e990b3e": {
+    "tests": [
+      "facet_semantics_tests::input_allows_union_type",
+      "facet_semantics_tests::var_types_union_accepts_member_value",
+      "spec_conformance_regressions::input_accepts_union_with_null"
+    ],
+    "note": "§8.2 optional fields as T | null"
+  },
+  "45516049f237091d": {
+    "tests": [
+      "error_catalog_matrix_tests::matrix_f802_unknown_lens"
+    ],
+    "note": "§9.1 unknown lens raises F802"
+  },
+  "986d355d30938246": {
+    "tests": [
+      "replay_determinism_tests::canonical_output_is_stable_across_repeated_runs"
+    ],
+    "note": "§11.3 packing is deterministic across runs"
+  },
+  "10dc3178966be7f6": {
+    "tests": [
+      "facet_semantics_tests::meta_rejects_non_atom_values"
+    ],
+    "note": "§12.1 @meta values are atoms only"
+  },
+  "4d2cb2ce8ff72461": {
+    "tests": [
+      "facet_semantics_tests::meta_rejects_non_atom_values"
+    ],
+    "note": "§12.1 @meta values carry no $ references, @input or pipelines"
+  },
+  "89f50326a1926132": {
+    "tests": [
+      "facet_semantics_tests::meta_allows_namespaced_string_keys",
+      "facet_semantics_tests::meta_allows_quoted_identifier_like_key"
+    ],
+    "note": "§12.1 @meta keys are identifiers or strings"
+  },
+  "d88390d1bc22e6ae": {
+    "tests": [
+      "facet_semantics_tests::string_keyed_map_outside_meta_is_rejected",
+      "facet_semantics_tests::quoted_identifier_key_outside_meta_is_rejected"
+    ],
+    "note": "§12.1 string keys outside @meta raise F452"
+  },
+  "45ba00ae54673e5d": {
+    "tests": [
+      "facet_semantics_tests::context_requires_budget",
+      "facet_semantics_tests::context_budget_must_be_non_negative_int"
+    ],
+    "note": "§12.2 budget is a non-negative integer"
+  },
+  "57f4484729370244": {
+    "tests": [
+      "facet_semantics_tests::message_requires_content_field"
+    ],
+    "note": "§12.3 a message block requires content"
+  },
+  "33893aebcee1b862": {
+    "tests": [
+      "facet_semantics_tests::multimodal_content_item_requires_asset_map"
+    ],
+    "note": "§12.4 content is a string or a list of content items"
+  },
+  "11e9e265c720181b": {
+    "tests": [
+      "facet_semantics_tests::multimodal_image_asset_canonical_form_is_accepted",
+      "facet_semantics_tests::multimodal_audio_asset_canonical_form_is_accepted",
+      "facet_semantics_tests::multimodal_image_asset_rejects_non_sha256_digest_algo",
+      "facet_semantics_tests::multimodal_audio_asset_rejects_invalid_format"
+    ],
+    "note": "§12.5 canonical asset form by semantic digest"
+  },
+  "5890e122eb3f1500": {
+    "tests": [
+      "facet_semantics_tests::when_attribute_must_be_bool_or_bool_var",
+      "facet_semantics_tests::when_attribute_allows_bool_var"
+    ],
+    "note": "§12.6 non-boolean when raises F451"
+  },
+  "933d099cfffe0b7a": {
+    "tests": [
+      "interface_tools_tests::validator_rejects_duplicate_function_names_within_interface"
+    ],
+    "note": "§13.1 function names are unique within an interface"
+  },
+  "e6a1a691a51bd6b3": {
+    "tests": [
+      "interface_tools_tests::validator_rejects_missing_function_effect",
+      "error_catalog_matrix_tests::matrix_f456_invalid_effect_declaration"
+    ],
+    "note": "§13.1 missing effect raises F456"
+  },
+  "bb87d0b5a4bf055e": {
+    "tests": [
+      "interface_tools_tests::validator_rejects_duplicate_interface_names"
+    ],
+    "note": "§13.1 duplicate interface names raise F452"
+  },
+  "821e1a4ca559a51e": {
+    "tests": [
+      "interface_tools_tests::validator_rejects_unmappable_interface_primitive_type",
+      "interface_tools_tests::validator_rejects_unmappable_interface_image_type"
+    ],
+    "note": "§13.2 interface types must map to JSON Schema"
+  },
+  "aaea58ae134d700a": {
+    "tests": [
+      "interface_tools_tests::validator_rejects_unknown_system_tool_reference"
+    ],
+    "note": "§13.3 unknown interface reference raises F452"
+  },
+  "efcede82f2a66d10": {
+    "tests": [
+      "import_validation_tests::vars_singleton_merge_preserves_first_insertion_order"
+    ],
+    "note": "§14.1 variable names unique after merge; later value wins, position holds"
+  },
+  "f5d16ed8016fa709": {
+    "tests": [
+      "facet_semantics_tests::var_types_struct_rejects_missing_required_field",
+      "facet_semantics_tests::var_types_list_rejects_non_matching_item_type",
+      "facet_semantics_tests::var_types_map_rejects_non_matching_value_type",
+      "facet_semantics_tests::var_types_embedding_rejects_wrong_size_vector",
+      "error_catalog_matrix_tests::matrix_f451_type_mismatch"
+    ],
+    "note": "§14.2 a declared type is enforced on the computed value"
+  },
+  "a7bc85efbe823b29": {
+    "tests": [
+      "facet_semantics_tests::input_must_be_base_expression_in_vars",
+      "facet_semantics_tests::input_allows_pipeline_with_input_as_base",
+      "facet_semantics_tests::input_not_allowed_outside_vars_value_position"
+    ],
+    "note": "§14.3 @input only as a @vars base expression"
+  },
+  "e156c7255d680c23": {
+    "tests": [
+      "facet_semantics_tests::input_not_allowed_inside_lens_arguments"
+    ],
+    "note": "§14.3 @input not nested inside composite literals"
+  },
+  "93d015f78124a864": {
+    "tests": [
+      "facet_semantics_tests::input_not_allowed_outside_vars_value_position",
+      "facet_semantics_tests::input_requires_type_attr",
+      "facet_semantics_tests::input_default_must_be_atom"
+    ],
+    "note": "§14.3 invalid @input placement or attributes raise F452"
+  },
+  "f8f1b1b88a7fd38f": {
+    "tests": [
+      "fts_conformance_matrix_tests::fts_negative_conformance_matrix",
+      "fts_conformance_matrix_tests::fts_positive_conformance_matrix"
+    ],
+    "note": "§14.3 invalid FTS type expressions raise F452"
+  },
+  "8d007ed2e791d8f9": {
+    "tests": [
+      "error_catalog_matrix_tests::matrix_f401_unknown_variable"
+    ],
+    "note": "§14.5 unknown variable reference raises F401"
+  },
+  "477d50d2c06dbfbd": {
+    "tests": [
+      "error_catalog_matrix_tests::matrix_f505_cycle_detected"
+    ],
+    "note": "§14.6 dependency cycle raises F505"
+  },
+  "0534e54f2886bf3f": {
+    "tests": [
+      "error_catalog_matrix_tests::matrix_f803_pure_cache_miss"
+    ],
+    "note": "§15.2 Level-1 cache miss in Pure Mode yields F803"
+  },
+  "1feef30f48b83c34": {
+    "tests": [
+      "error_catalog_matrix_tests::matrix_f801_profile_disallow"
+    ],
+    "note": "§15.2 disallowed I/O yields F801"
+  },
+  "874671f925f2f59b": {
+    "tests": [
+      "error_catalog_matrix_tests::matrix_f454_policy_deny",
+      "error_catalog_matrix_tests::matrix_f455_guard_undecidable"
+    ],
+    "note": "§15.2 policy and guard failures yield F454 / F455"
+  },
+  "144b6a92ac79dc89": {
+    "tests": [
+      "replay_determinism_tests::canonical_output_is_stable_across_repeated_runs",
+      "replay_determinism_tests::canonical_output_has_no_legacy_v20_top_level_fields"
+    ],
+    "note": "§18.1.2 canonical message order is deterministic"
+  },
+  "1dc3cb6d0fc75513": {
+    "tests": [
+      "policy_validation_tests::policy_rejects_unknown_top_level_key"
+    ],
+    "note": "§16.2.2 unknown @policy top-level key raises F452"
+  },
+  "4e725b88ecccc726": {
+    "tests": [
+      "policy_validation_tests::policy_rejects_non_list_allow",
+      "policy_validation_tests::policy_accepts_valid_rule_and_condition"
+    ],
+    "note": "§16.2.2 @policy shape: defaults / deny / allow"
+  },
+  "20bca41c3f5935f2": {
+    "tests": [
+      "policy_validation_tests::policy_requires_name_for_tool_call",
+      "policy_validation_tests::policy_accepts_valid_rule_and_condition"
+    ],
+    "note": "§16.2.2 PolicyRule fields; name required for tool_* ops"
+  },
+  "c248491003069d27": {
+    "tests": [
+      "policy_validation_tests::policy_rejects_invalid_op"
+    ],
+    "note": "§16.4.1 PolicyRule.op is one of the standard operations"
+  },
+  "87a092ec66c55938": {
+    "tests": [
+      "policy_validation_tests::policy_rejects_unknown_interface_in_tool_name",
+      "policy_validation_tests::policy_rejects_unknown_function_in_tool_name"
+    ],
+    "note": "§16.2.5 a name without * is an exact match"
+  },
+  "74355234a07a7080": {
+    "tests": [
+      "policy_validation_tests::policy_accepts_known_lens_name_and_prefix_matcher"
+    ],
+    "note": "§16.2.5 a `Prefix.*` name matches by prefix"
+  },
+  "ec3c0611e6db117a": {
+    "tests": [
+      "policy_validation_tests::policy_rejects_invalid_name_wildcard"
+    ],
+    "note": "§16.2.5 any other use of * raises F452"
+  },
+  "5ccbbd3494824e76": {
+    "tests": [
+      "policy_validation_tests::policy_rejects_whitespace_in_name"
+    ],
+    "note": "§16.2.6 canonical name form carries no whitespace"
+  },
+  "fa9800935c6b1de1": {
+    "tests": [
+      "policy_validation_tests::policy_rejects_empty_all_condition"
+    ],
+    "note": "§16.3 empty all/any list raises F452"
+  },
+  "8f2303b885236cb0": {
+    "tests": [
+      "policy_validation_tests::policy_rejects_unknown_condition_variable"
+    ],
+    "note": "§16.3 a condition variable must resolve, else F401"
+  },
+  "7fa227ca270fbbf3": {
+    "tests": [
+      "policy_validation_tests::policy_rejects_non_boolean_condition_variable"
+    ],
+    "note": "§16.3 a PolicyCond must be bool, else F451"
+  },
+  "5b69d77a72d5f95d": {
+    "tests": [
+      "policy_validation_tests::policy_accepts_valid_rule_and_condition"
+    ],
+    "note": "§16.3 PolicyCond forms"
   }
 }
