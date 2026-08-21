@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-08-22
+
 ### Added
 - **Block-form nested maps and lists** in facet bodies (§5.1–§5.2). Only inline
   literals parsed before, so the specification's own `@context` minimal schema and

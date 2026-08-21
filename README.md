@@ -38,7 +38,7 @@ alias fct=facet-fct
 
 ```bash
 facet-fct --version
-# fct 0.1.3
+# fct 0.1.4
 ```
 
 ### 2) Create a minimal contract
