@@ -1,0 +1,50 @@
+{
+  "667e77f193b55504": {
+    "tests": [
+      "spec_conformance_regressions::input_accepts_list_type",
+      "spec_conformance_regressions::input_accepts_map_type",
+      "spec_conformance_regressions::input_accepts_struct_type",
+      "spec_conformance_regressions::input_accepts_union_with_null",
+      "spec_conformance_regressions::input_still_rejects_wrong_element_type",
+      "spec_conformance_regressions::input_still_rejects_missing_struct_field",
+      "spec_conformance_regressions::input_widens_int_to_float"
+    ],
+    "note": "§14.3 runtime input validation against the declared FTS type, both directions"
+  },
+  "065b6b45f0c48598": {
+    "tests": [
+      "spec_conformance_regressions::min_larger_than_content_cannot_exceed_budget",
+      "spec_conformance_regressions::flexible_section_still_truncates_to_its_min"
+    ],
+    "note": "§11.3 effective_min clamp; the budget holds and a section that can shrink still shrinks"
+  },
+  "b6c4f022deeb035d": {
+    "tests": [
+      "error_catalog_matrix_tests::matrix_f901_critical_overflow",
+      "spec_conformance_regressions::min_larger_than_content_cannot_exceed_budget"
+    ],
+    "note": "§11.2 critical sections survive; overflowing critical load raises F901"
+  },
+  "2c65e19a0a1c6746": {
+    "tests": [
+      "spec_conformance_regressions::context_defaults_in_block_form_parses",
+      "spec_conformance_regressions::block_and_inline_nesting_agree"
+    ],
+    "note": "§5 two-space indentation scoping, exercised through nested block bodies"
+  },
+  "ade8980e203474fb": {
+    "tests": [
+      "error_catalog_matrix_tests::matrix_f456_invalid_effect_declaration",
+      "interface_tools_tests::validator_rejects_missing_function_effect",
+      "interface_tools_tests::validator_rejects_invalid_function_effect"
+    ],
+    "note": "§13.1 every interface fn must declare effect"
+  },
+  "b8a9723e59591b2f": {
+    "tests": [
+      "import_validation_tests::import_cycle_is_detected_as_f602",
+      "import_validation_tests::filename_circular_without_cycle_is_allowed"
+    ],
+    "note": "§7.1 import resolution and cycle detection"
+  }
+}

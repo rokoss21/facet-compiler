@@ -1,0 +1,1446 @@
+{
+  "requirements": [
+    {
+      "id": "7c71e8d17f990635",
+      "section": "2",
+      "section_title": "Conformance, Profiles, Extensions",
+      "strength": "MUST NOT",
+      "text": "This document uses RFC 2119 keywords (**MUST**, **MUST NOT**, **SHOULD**, **MAY**)."
+    },
+    {
+      "id": "b93e9fcf9bb6c0f3",
+      "section": "2.1.1",
+      "section_title": "Core Profile (Minimal)",
+      "strength": "MUST",
+      "text": "Core implementations MUST support:"
+    },
+    {
+      "id": "c510323f46f974d5",
+      "section": "2.1.1",
+      "section_title": "Core Profile (Minimal)",
+      "strength": "MUST",
+      "text": "`@vars` values MUST be literals only (no `$` references, no lens pipelines, no `@input`)"
+    },
+    {
+      "id": "01077271086a2e18",
+      "section": "2.1.1",
+      "section_title": "Core Profile (Minimal)",
+      "strength": "MUST",
+      "text": "`@policy` is permitted, but Core MUST treat enforcement points that require execution (`tool_call`, `lens_call`) as **not applicable**; Core MUST still type-check `@policy` and MUST render `metadata.policy_hash` (§18.1)"
+    },
+    {
+      "id": "e63aa65e72753d0e",
+      "section": "2.1.1",
+      "section_title": "Core Profile (Minimal)",
+      "strength": "MUST",
+      "text": "Core MUST reject any syntactically valid construct disallowed by Core using `F801` (not `F003`)."
+    },
+    {
+      "id": "39b6256f893e43ca",
+      "section": "2.1.2",
+      "section_title": "Hypervisor Profile (Full)",
+      "strength": "MUST",
+      "text": "Hypervisor implementations MUST support all features described in this specification, including:"
+    },
+    {
+      "id": "1ac06467569664f4",
+      "section": "2.2",
+      "section_title": "Extensions (Namespacing)",
+      "strength": "MUST",
+      "text": "Host extensions MUST be namespaced to avoid collisions:"
+    },
+    {
+      "id": "d3ec77d649648f9f",
+      "section": "2.2",
+      "section_title": "Extensions (Namespacing)",
+      "strength": "MUST NOT",
+      "text": "The numeric `F000–F999` space is RESERVED for the FACET standard only. Hosts MUST NOT emit new numeric `F`-prefixed codes."
+    },
+    {
+      "id": "dbc5751bb1a8ea79",
+      "section": "2.2",
+      "section_title": "Extensions (Namespacing)",
+      "strength": "MUST",
+      "text": "Host extension diagnostics MUST use a namespaced code string: `X.<host>.<code>` (example: `X.acme.TIMEOUT`)."
+    },
+    {
+      "id": "6c9277cb4396b722",
+      "section": "2.2",
+      "section_title": "Extensions (Namespacing)",
+      "strength": "MUST",
+      "text": "A host MAY include a secondary legacy code in auxiliary diagnostics, but the primary error identifier MUST be namespaced."
+    },
+    {
+      "id": "d428c2e2979cf304",
+      "section": "3",
+      "section_title": "File Normalization (UTF‑8, NFC, LF)",
+      "strength": "MUST",
+      "text": "Implementations MUST apply the following normalization before Phase 1 completes:"
+    },
+    {
+      "id": "deece5e1fefdc22f",
+      "section": "3",
+      "section_title": "File Normalization (UTF‑8, NFC, LF)",
+      "strength": "MUST",
+      "text": "1. Input MUST be valid UTF‑8. 2. Text MUST be normalized to Unicode NFC. 3. Line endings MUST be normalized to LF (`\\n`). 4. Tabs (`\\t`) MUST raise `F002`."
+    },
+    {
+      "id": "6683950afb1e767a",
+      "section": "3",
+      "section_title": "File Normalization (UTF‑8, NFC, LF)",
+      "strength": "MUST",
+      "text": "All source spans, hashing, and canonicalization MUST refer to the normalized form."
+    },
+    {
+      "id": "52e1b6d1557d8bd5",
+      "section": "4.1",
+      "section_title": "Identifiers (Normative)",
+      "strength": "MUST",
+      "text": "Identifiers MUST match:"
+    },
+    {
+      "id": "f0a6155262deedf0",
+      "section": "4.1",
+      "section_title": "Identifiers (Normative)",
+      "strength": "MUST",
+      "text": "Non‑ASCII identifiers MUST raise `F003`."
+    },
+    {
+      "id": "adc0ae671043a428",
+      "section": "4.2",
+      "section_title": "Strings (Normative)",
+      "strength": "MUST",
+      "text": "Invalid escapes or unclosed strings MUST raise `F003`."
+    },
+    {
+      "id": "e28afa91b3ceb174",
+      "section": "4.3",
+      "section_title": "Scalars (Normative)",
+      "strength": "MUST",
+      "text": "Invalid scalar MUST raise `F003`."
+    },
+    {
+      "id": "2c65e19a0a1c6746",
+      "section": "5",
+      "section_title": "Concrete Syntax (Facet YAML‑lite)",
+      "strength": "MUST",
+      "text": "FACET is indentation-scoped. Indentation MUST be exactly 2 spaces."
+    },
+    {
+      "id": "ed44e5575958a690",
+      "section": "5.1.1",
+      "section_title": "Facet attributes (Normative)",
+      "strength": "MUST",
+      "text": "Attribute values MUST be atoms of the attribute-atom set: `string | number | bool | null | varref`"
+    },
+    {
+      "id": "e09afac1d46f7c6f",
+      "section": "5.1.1",
+      "section_title": "Facet attributes (Normative)",
+      "strength": "MUST",
+      "text": "Lens pipelines inside attributes MUST raise `F003`."
+    },
+    {
+      "id": "33f068eca148a764",
+      "section": "5.1.1",
+      "section_title": "Facet attributes (Normative)",
+      "strength": "MUST NOT",
+      "text": "`@input(...)` MUST NOT appear in facet attributes and MUST raise `F003`."
+    },
+    {
+      "id": "998f550cf92cf5ea",
+      "section": "5.1.1",
+      "section_title": "Facet attributes (Normative)",
+      "strength": "MUST",
+      "text": "Attribute interpolation syntax containing `{{` or `}}` is forbidden and MUST raise `F402`."
+    },
+    {
+      "id": "bc410ecd0aae46ca",
+      "section": "5.3",
+      "section_title": "Inline list/map literals (Normative)",
+      "strength": "MUST",
+      "text": "Inline list and inline map literals MUST be supported in both Core and Hypervisor:"
+    },
+    {
+      "id": "45f5c23257286f2e",
+      "section": "5.3",
+      "section_title": "Inline list/map literals (Normative)",
+      "strength": "MUST",
+      "text": "Trailing commas are not permitted; violations MUST raise `F003`."
+    },
+    {
+      "id": "c8f03294fc851872",
+      "section": "5.5",
+      "section_title": "Lens pipelines",
+      "strength": "MUST",
+      "text": "All profiles MUST parse the full FACET concrete syntax (including `|>` pipelines and `$` references). Profile restrictions are enforced after parsing; therefore any construct that is syntactically valid but disallowed by the active profile/mode MUST raise `F801` (not `F003`)."
+    },
+    {
+      "id": "04b515355962d7a1",
+      "section": "5.6",
+      "section_title": "Directive-expressions (Normative)",
+      "strength": "MUST",
+      "text": "Directive-expressions are expressions and may appear only where explicitly permitted by this specification (§14.3). Any directive-expression used in an invalid position MUST raise `F452`."
+    },
+    {
+      "id": "685ed2fcf30f7396",
+      "section": "6",
+      "section_title": "AST Model (Normative)",
+      "strength": "MUST",
+      "text": "Implementations MUST produce an AST with at least:"
+    },
+    {
+      "id": "b8ce9254957bc421",
+      "section": "6",
+      "section_title": "AST Model (Normative)",
+      "strength": "MUST",
+      "text": "For `@policy`, implementations MUST represent policy rule structures using the standard `MapNode`/`ListNode`/scalar nodes and MUST preserve ordering as required by §16.2 and §7.4."
+    },
+    {
+      "id": "37040c677bb3dd87",
+      "section": "6",
+      "section_title": "AST Model (Normative)",
+      "strength": "MUST",
+      "text": "AST spans MUST reference normalized NFC+LF source coordinates."
+    },
+    {
+      "id": "bc6abd5efd6887fe",
+      "section": "6",
+      "section_title": "AST Model (Normative)",
+      "strength": "MUST",
+      "text": "Ordered maps MUST preserve key insertion order as defined by the merge rules in §7.4."
+    },
+    {
+      "id": "b8a9723e59591b2f",
+      "section": "7.1",
+      "section_title": "`@import` (Normative)",
+      "strength": "MUST",
+      "text": "1. Imports MUST resolve relative to the importing file. 2. Imports MUST be constrained by allowlisted roots (§17.2). 3. Violations of import sandbox rules (absolute paths, `..` traversal, URL imports, or outside allowlisted roots) MUST raise `F601`. 4. Import not found MUST raise `F601`. 5. Import cycles MUST raise `F602`."
+    },
+    {
+      "id": "0a085b32fb0e0ca9",
+      "section": "7.2",
+      "section_title": "Deterministic resolution order (Normative)",
+      "strength": "MUST",
+      "text": "Imports MUST be applied in source order: imported content is expanded in-place at the point the `@import` appears, forming a single Resolved Source Form and a single Resolved AST."
+    },
+    {
+      "id": "020c21d37b9796e1",
+      "section": "7.3",
+      "section_title": "Standard facet cardinality (Normative)",
+      "strength": "MUST",
+      "text": "For repeatable-block facets, each occurrence represents one block instance. Merging/applying imports MUST preserve the deterministic block occurrence order from the Resolved Source Form."
+    },
+    {
+      "id": "c0d117459ee2ab90",
+      "section": "7.3",
+      "section_title": "Standard facet cardinality (Normative)",
+      "strength": "MUST",
+      "text": "If a host introduces an extension facet, the host MUST define its cardinality. If cardinality is unknown, implementations MUST raise `F452`."
+    },
+    {
+      "id": "d362f6d0aae6484a",
+      "section": "7.4.1",
+      "section_title": "Singleton-map merge",
+      "strength": "MUST",
+      "text": "Singleton-map facets MUST be merged as ordered maps:"
+    },
+    {
+      "id": "323ed4f0b1e7d182",
+      "section": "7.4.1",
+      "section_title": "Singleton-map merge",
+      "strength": "MUST",
+      "text": "When a key appears again, its value is overridden by the later value, but the key’s position MUST remain the position of its first insertion."
+    },
+    {
+      "id": "67810d317fa616ce",
+      "section": "7.4.1",
+      "section_title": "Singleton-map merge",
+      "strength": "MUST",
+      "text": "If both old and new values are maps, they MUST be deep-merged recursively using the same ordered-map rules."
+    },
+    {
+      "id": "842febf4b7779eec",
+      "section": "7.4.2",
+      "section_title": "Repeatable-block merge",
+      "strength": "MUST",
+      "text": "Repeatable-block facets MUST be merged by concatenating block instances in encounter order as they appear in the Resolved Source Form."
+    },
+    {
+      "id": "4f2e3f30938f6899",
+      "section": "7.4.3",
+      "section_title": "Keyed list merge (Normative when enabled)",
+      "strength": "MUST",
+      "text": "If a list-bearing map field declares `key=\"field\"` as a facet attribute on its containing facet, list merge MUST be keyed:"
+    },
+    {
+      "id": "7ad5e4602cb3401d",
+      "section": "7.4.3",
+      "section_title": "Keyed list merge (Normative when enabled)",
+      "strength": "MUST",
+      "text": "Each list item MUST be a map containing the key field; missing key → `F452`"
+    },
+    {
+      "id": "77da4ab85e990b3e",
+      "section": "8.2",
+      "section_title": "Composite types",
+      "strength": "MUST",
+      "text": "Optional fields MUST be expressed as `T | null`."
+    },
+    {
+      "id": "e8dad435c26d6da3",
+      "section": "9.1",
+      "section_title": "Lens registry (Normative)",
+      "strength": "MUST",
+      "text": "Hypervisor implementations MUST maintain a lens registry. Each lens entry MUST include:"
+    },
+    {
+      "id": "1b21bea9c8383b4a",
+      "section": "9.1",
+      "section_title": "Lens registry (Normative)",
+      "strength": "MUST",
+      "text": "`version` (string; MUST change if behavior changes)"
+    },
+    {
+      "id": "1d67898af1f0c065",
+      "section": "9.1",
+      "section_title": "Lens registry (Normative)",
+      "strength": "MUST",
+      "text": "missing/invalid `effect_class` for Level‑1/2 MUST raise `F456` at registry construction time or first use"
+    },
+    {
+      "id": "45516049f237091d",
+      "section": "9.1",
+      "section_title": "Lens registry (Normative)",
+      "strength": "MUST",
+      "text": "Unknown lens MUST raise `F802`."
+    },
+    {
+      "id": "90a9d453998f4707",
+      "section": "9.3",
+      "section_title": "Pipeline type checking (Normative)",
+      "strength": "MUST",
+      "text": "In Phase 2, the compiler MUST validate that each lens step accepts the previous output type (assignability). Violations MUST raise `F451`."
+    },
+    {
+      "id": "f5aa7411285637a2",
+      "section": "9.4",
+      "section_title": "Gas model (Normative)",
+      "strength": "MUST",
+      "text": "The host MUST define `GasLimit`. Every lens invocation consumes gas. If gas exceeds `GasLimit`, execution MUST raise `F902`."
+    },
+    {
+      "id": "fa3dd6213f4d11b2",
+      "section": "9.5",
+      "section_title": "Pure Mode policy (Normative)",
+      "strength": "MUST",
+      "text": "Level 2 lenses MUST be rejected: `F801`"
+    },
+    {
+      "id": "59a87bb0baa18c0a",
+      "section": "9.5",
+      "section_title": "Pure Mode policy (Normative)",
+      "strength": "MUST",
+      "text": "Level 1 lenses MUST run in cache-only mode: cache hit: allowed cache miss: `F803`"
+    },
+    {
+      "id": "5aee92a223cbb76f",
+      "section": "9.7",
+      "section_title": "Cache key requirements (Normative)",
+      "strength": "MUST",
+      "text": "Level 1 lenses MUST be cache-addressable by the contract in Appendix C."
+    },
+    {
+      "id": "669264457ffd6db7",
+      "section": "9.8",
+      "section_title": "Determinism of layout strategies (Normative)",
+      "strength": "MUST",
+      "text": "Any lens pipeline used as a Layout `strategy` MUST be:"
+    },
+    {
+      "id": "39b9c814f6f566f2",
+      "section": "9.9",
+      "section_title": "Regex safety (Normative)",
+      "strength": "MUST NOT",
+      "text": "Any lens performing regex evaluation MUST use a linear-time safe engine (RE2-class) or a proven safe subset. Otherwise, the lens MUST NOT be registered as Level‑0."
+    },
+    {
+      "id": "59a89e4d887c225f",
+      "section": "10",
+      "section_title": "Execution Model (Phases 1–5, Modes)",
+      "strength": "MUST",
+      "text": "Hypervisor execution MUST follow these phases in order."
+    },
+    {
+      "id": "f1b0d514fc73faaa",
+      "section": "10.2",
+      "section_title": "Phase 2 — Type Checking",
+      "strength": "MUST",
+      "text": "AST MUST be treated as immutable after Phase 2 success."
+    },
+    {
+      "id": "c250405d7527ed08",
+      "section": "10.3",
+      "section_title": "Phase 3 — Reactive Compute (R‑DAG)",
+      "strength": "MUST",
+      "text": "1. Build a dependency graph from `$var` references in `@vars`. 2. Unknown variable reference MUST raise `F401`. 3. Cycles MUST raise `F505`. 4. Evaluate in topological order."
+    },
+    {
+      "id": "913bac750c56a0c1",
+      "section": "10.3",
+      "section_title": "Phase 3 — Reactive Compute (R‑DAG)",
+      "strength": "MUST",
+      "text": "Tie-break between independent nodes MUST follow the **merged ordered-map insertion order** of `@vars` as produced by §7.4.1 (first-insertion position preserved under overrides)."
+    },
+    {
+      "id": "e45b585a90798439",
+      "section": "10.3",
+      "section_title": "Phase 3 — Reactive Compute (R‑DAG)",
+      "strength": "MUST NOT",
+      "text": "Overriding a variable's value via a later merged source MUST NOT change that variable's position in the ordered map. The position of first insertion is the canonical position used for tie-break traversal. Implementations that reorder keys upon override violate determinism."
+    },
+    {
+      "id": "d7bda98ef833ea68",
+      "section": "10.5",
+      "section_title": "Phase 5 — Render",
+      "strength": "MUST",
+      "text": "Render MUST produce:"
+    },
+    {
+      "id": "ca152e606a4a3fae",
+      "section": "10.5",
+      "section_title": "Phase 5 — Render",
+      "strength": "MUST",
+      "text": "If the host emits an Execution Artifact (Hypervisor run/test), it MUST conform to Appendix F."
+    },
+    {
+      "id": "986ffd1bd958f1dc",
+      "section": "11.1",
+      "section_title": "Normative budget unit: FACET Units",
+      "strength": "MUST",
+      "text": "Layout MUST measure content in FACET Units:"
+    },
+    {
+      "id": "896358cdb816d52d",
+      "section": "11.1",
+      "section_title": "Normative budget unit: FACET Units",
+      "strength": "MUST NOT",
+      "text": "Provider token counts MAY be reported as telemetry but MUST NOT affect normative layout."
+    },
+    {
+      "id": "b6c4f022deeb035d",
+      "section": "11.2",
+      "section_title": "Sections (Normative)",
+      "strength": "MUST NOT",
+      "text": "A section is Critical iff `shrink == 0`. Critical sections MUST NOT be compressed, truncated, or dropped."
+    },
+    {
+      "id": "ae8439cf027aa995",
+      "section": "11.2.1",
+      "section_title": "Deterministic section id derivation (Normative)",
+      "strength": "MUST",
+      "text": "If a message block does not specify `id`, the implementation MUST derive:"
+    },
+    {
+      "id": "065b6b45f0c48598",
+      "section": "11.3",
+      "section_title": "Deterministic packing algorithm (Normative)",
+      "strength": "MUST NOT",
+      "text": "`min` is a floor on *retained* content. A declared `min` greater than the section's own size MUST NOT make the section unshrinkable or undroppable, and MUST NOT permit the packed layout to exceed `B`."
+    },
+    {
+      "id": "e1fe34b071ff25d7",
+      "section": "11.3",
+      "section_title": "Deterministic packing algorithm (Normative)",
+      "strength": "MUST NOT",
+      "text": "truncation MUST NOT split UTF‑8 sequences"
+    },
+    {
+      "id": "986d355d30938246",
+      "section": "11.3",
+      "section_title": "Deterministic packing algorithm (Normative)",
+      "strength": "MUST",
+      "text": "Result MUST be deterministic across implementations."
+    },
+    {
+      "id": "10dc3178966be7f6",
+      "section": "12.1",
+      "section_title": "`@meta` (Normative minimal schema)",
+      "strength": "MUST",
+      "text": "`@meta` is optional. If present, it MUST be a map whose values are atoms only:"
+    },
+    {
+      "id": "89f50326a1926132",
+      "section": "12.1",
+      "section_title": "`@meta` (Normative minimal schema)",
+      "strength": "MUST",
+      "text": "`@meta` keys MUST be either:"
+    },
+    {
+      "id": "408494af8fc662fb",
+      "section": "12.1",
+      "section_title": "`@meta` (Normative minimal schema)",
+      "strength": "MUST NOT",
+      "text": "If a `@meta` key is a string, it MUST NOT contain control characters (Unicode code points U+0000–U+001F and U+007F)."
+    },
+    {
+      "id": "d88390d1bc22e6ae",
+      "section": "12.1",
+      "section_title": "`@meta` (Normative minimal schema)",
+      "strength": "MUST",
+      "text": "String keys are permitted only in `@meta`. Any string-keyed map entry outside `@meta` MUST raise `F452`."
+    },
+    {
+      "id": "4d2cb2ce8ff72461",
+      "section": "12.1",
+      "section_title": "`@meta` (Normative minimal schema)",
+      "strength": "MUST NOT",
+      "text": "`@meta` values MUST NOT contain `$` references, `@input`, or lens pipelines."
+    },
+    {
+      "id": "17ab6bfc6f2ea068",
+      "section": "12.1",
+      "section_title": "`@meta` (Normative minimal schema)",
+      "strength": "SHOULD",
+      "text": "Host extensions SHOULD use string keys with a namespaced dotted form, for example:"
+    },
+    {
+      "id": "45ba00ae54673e5d",
+      "section": "12.2",
+      "section_title": "`@context` (Normative minimal schema)",
+      "strength": "MUST",
+      "text": "`budget` MUST be an integer ≥ 0 measured in FACET Units."
+    },
+    {
+      "id": "bd96a32d6fda398a",
+      "section": "12.2",
+      "section_title": "`@context` (Normative minimal schema)",
+      "strength": "MUST",
+      "text": "If `@context` is absent, the host MUST supply a budget and MUST surface it in canonical metadata."
+    },
+    {
+      "id": "0d2146ca3da84b52",
+      "section": "12.2",
+      "section_title": "`@context` (Normative minimal schema)",
+      "strength": "MUST",
+      "text": "If `@context` is absent and the host supplies a budget, that host-provided budget MUST be a deterministic function of the execution configuration. At minimum it MUST be stable for a fixed tuple:"
+    },
+    {
+      "id": "57f4484729370244",
+      "section": "12.3",
+      "section_title": "Message facets: `@system`, `@user`, `@assistant` (Normative)",
+      "strength": "MUST",
+      "text": "Each message block MUST be a map and MAY include:"
+    },
+    {
+      "id": "33893aebcee1b862",
+      "section": "12.4",
+      "section_title": "Content forms (Normative)",
+      "strength": "MUST",
+      "text": "A message `content` MUST be either:"
+    },
+    {
+      "id": "11e9e265c720181b",
+      "section": "12.5",
+      "section_title": "Canonical asset model (Normative)",
+      "strength": "MUST",
+      "text": "Canonical assets MUST be represented by semantic digest:"
+    },
+    {
+      "id": "e9c9e9e6bf816e30",
+      "section": "12.5",
+      "section_title": "Canonical asset model (Normative)",
+      "strength": "MUST",
+      "text": "Canonical JSON MUST include `metadata.host_profile_id`."
+    },
+    {
+      "id": "db1c8cde5aba1110",
+      "section": "12.5",
+      "section_title": "Canonical asset model (Normative)",
+      "strength": "MUST",
+      "text": "`host_profile_id` MUST be stable and versioned."
+    },
+    {
+      "id": "e25022644d1ed259",
+      "section": "12.5",
+      "section_title": "Canonical asset model (Normative)",
+      "strength": "MUST",
+      "text": "Any change that can alter semantic digests (codec pipeline, resampling, colorspace, normalization rules) MUST change `host_profile_id`."
+    },
+    {
+      "id": "a8341c23173baefb",
+      "section": "12.6",
+      "section_title": "Boolean gating (`when`) (Normative)",
+      "strength": "MUST",
+      "text": "If `when` evaluates to `false`, that message block MUST be omitted from layout and render."
+    },
+    {
+      "id": "5890e122eb3f1500",
+      "section": "12.6",
+      "section_title": "Boolean gating (`when`) (Normative)",
+      "strength": "MUST",
+      "text": "Non-boolean `when` MUST raise `F451`."
+    },
+    {
+      "id": "3e89054d266566a3",
+      "section": "13.1",
+      "section_title": "Syntax (Normative)",
+      "strength": "MUST",
+      "text": "Interface name MUST be an identifier."
+    },
+    {
+      "id": "933d099cfffe0b7a",
+      "section": "13.1",
+      "section_title": "Syntax (Normative)",
+      "strength": "MUST",
+      "text": "Function names MUST be unique within the interface."
+    },
+    {
+      "id": "6be669561c527be8",
+      "section": "13.1",
+      "section_title": "Syntax (Normative)",
+      "strength": "MUST",
+      "text": "Parameter names MUST be unique within the function."
+    },
+    {
+      "id": "8f8b60cd0f0f147c",
+      "section": "13.1",
+      "section_title": "Syntax (Normative)",
+      "strength": "MUST",
+      "text": "Parameter and return types MUST be FTS types."
+    },
+    {
+      "id": "ade8980e203474fb",
+      "section": "13.1",
+      "section_title": "Syntax (Normative)",
+      "strength": "MUST NOT",
+      "text": "Each function MUST declare an `effect` attribute (see §16.5) using the attribute atom set: `effect` MUST be a string Lens pipelines inside function attributes MUST raise `F003` `@input(...)` MUST NOT appear in function attributes and MUST raise `F003`"
+    },
+    {
+      "id": "e6a1a691a51bd6b3",
+      "section": "13.1",
+      "section_title": "Syntax (Normative)",
+      "strength": "MUST",
+      "text": "Missing `effect` MUST raise `F456`."
+    },
+    {
+      "id": "bb87d0b5a4bf055e",
+      "section": "13.1",
+      "section_title": "Syntax (Normative)",
+      "strength": "MUST",
+      "text": "Duplicate interface names in the Resolved AST MUST raise `F452`."
+    },
+    {
+      "id": "821e1a4ca559a51e",
+      "section": "13.2",
+      "section_title": "Schema mappability (Normative)",
+      "strength": "MUST",
+      "text": "All interface types MUST be mappable to JSON Schema per Appendix D. If not, MUST raise `F452`."
+    },
+    {
+      "id": "aaea58ae134d700a",
+      "section": "13.3",
+      "section_title": "Tool reference from `@system`",
+      "strength": "MUST",
+      "text": "Unknown interface reference MUST raise `F452`."
+    },
+    {
+      "id": "efcede82f2a66d10",
+      "section": "14.1",
+      "section_title": "`@vars` (Normative)",
+      "strength": "MUST",
+      "text": "Names MUST be unique after merge. If a variable name is overridden by a later merged value, it is not an error; the later value replaces the earlier value and the variable retains the order position of its first insertion (§7.4.1)."
+    },
+    {
+      "id": "6d2c6a952c2ee5d0",
+      "section": "14.1",
+      "section_title": "`@vars` (Normative)",
+      "strength": "MUST",
+      "text": "Core allows literals only and MUST reject any disallowed variable construct with `F801`."
+    },
+    {
+      "id": "f5d16ed8016fa709",
+      "section": "14.2",
+      "section_title": "`@var_types` (Normative)",
+      "strength": "MUST",
+      "text": "If a variable has a declared type, its computed value MUST satisfy it; violations MUST raise `F451` or `F452`."
+    },
+    {
+      "id": "a7bc85efbe823b29",
+      "section": "14.3",
+      "section_title": "`@input(...)` directive-expression (Normative)",
+      "strength": "MUST",
+      "text": "`@input(...)` MUST appear only as the base expression of a `@vars` entry value, optionally followed by a lens pipeline."
+    },
+    {
+      "id": "e156c7255d680c23",
+      "section": "14.3",
+      "section_title": "`@input(...)` directive-expression (Normative)",
+      "strength": "MUST NOT",
+      "text": "`@input(...)` MUST NOT appear inside composite literals (not nested inside a list/map/struct literal)."
+    },
+    {
+      "id": "93d015f78124a864",
+      "section": "14.3",
+      "section_title": "`@input(...)` directive-expression (Normative)",
+      "strength": "MUST",
+      "text": "Any invalid placement MUST raise `F452`."
+    },
+    {
+      "id": "c78518f4b4b8e4b3",
+      "section": "14.3",
+      "section_title": "`@input(...)` directive-expression (Normative)",
+      "strength": "MUST",
+      "text": "If `default` is present and the host does not supply an input value, the default MUST be used."
+    },
+    {
+      "id": "f7f3bde7ea3d9f5c",
+      "section": "14.3",
+      "section_title": "`@input(...)` directive-expression (Normative)",
+      "strength": "MUST",
+      "text": "If `default` is absent, the host MUST supply an input value."
+    },
+    {
+      "id": "667e77f193b55504",
+      "section": "14.3",
+      "section_title": "`@input(...)` directive-expression (Normative)",
+      "strength": "MUST",
+      "text": "Supplied or defaulted values MUST validate against the `type`; violations MUST raise `F453`."
+    },
+    {
+      "id": "f8f1b1b88a7fd38f",
+      "section": "14.3",
+      "section_title": "`@input(...)` directive-expression (Normative)",
+      "strength": "MUST",
+      "text": "Invalid FTS type strings MUST raise `F452`."
+    },
+    {
+      "id": "8d007ed2e791d8f9",
+      "section": "14.5",
+      "section_title": "Unknown variables",
+      "strength": "MUST",
+      "text": "Any reference to a missing variable MUST raise `F401`."
+    },
+    {
+      "id": "477d50d2c06dbfbd",
+      "section": "14.6",
+      "section_title": "Cycles",
+      "strength": "MUST",
+      "text": "Any dependency cycle MUST raise `F505`."
+    },
+    {
+      "id": "de432a8052ffc152",
+      "section": "14.8",
+      "section_title": "Variable path traversal (Normative)",
+      "strength": "MUST",
+      "text": "list indexing is not standardized in v2.1.3; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
+    },
+    {
+      "id": "0534e54f2886bf3f",
+      "section": "15.2",
+      "section_title": "Semantics (Normative)",
+      "strength": "MUST",
+      "text": "Level‑1 cache misses MUST yield `F803`."
+    },
+    {
+      "id": "1feef30f48b83c34",
+      "section": "15.2",
+      "section_title": "Semantics (Normative)",
+      "strength": "MUST",
+      "text": "Disallowed I/O MUST yield `F801`."
+    },
+    {
+      "id": "874671f925f2f59b",
+      "section": "15.2",
+      "section_title": "Semantics (Normative)",
+      "strength": "MUST",
+      "text": "Policy/guard failures MUST yield `F454` or `F455` as applicable (§16.6)."
+    },
+    {
+      "id": "b6baf2471f9cb4a5",
+      "section": "16.1",
+      "section_title": "Goals and determinism (Normative)",
+      "strength": "MUST",
+      "text": "fail-closed**: if a dangerous operation cannot be proven allowed, it MUST be rejected"
+    },
+    {
+      "id": "9a60614583ceb6eb",
+      "section": "16.1",
+      "section_title": "Goals and determinism (Normative)",
+      "strength": "MUST",
+      "text": "Policy evaluation MUST be independent of locale, time, environment variables, filesystem, or network."
+    },
+    {
+      "id": "416d6123d6968e0e",
+      "section": "16.1",
+      "section_title": "Goals and determinism (Normative)",
+      "strength": "MUST",
+      "text": "`policy_version` identifies the revision of the `@policy` DSL and guard evaluation semantics standardized in §16 and Appendix F. It covers: condition evaluation rules, rule match algorithm, effect class semantics, guard timing, and enforcement points. Any change to these semantics that is incompatible with existing Effective Policy Objects MUST result in a new `policy_version` value, even if `facet_version` does not change (e.g. in an errata or clarification release). `policy_version` is emitted in `metadata.policy_version` (§18.1) and included in `policy_hash` (§16.2.4) and hash-chain seed (§F.4)."
+    },
+    {
+      "id": "8c28ab39c8abd2d0",
+      "section": "16.2.1",
+      "section_title": "Cardinality and placement (Normative)",
+      "strength": "MUST NOT",
+      "text": "`@policy` MUST NOT use string keys outside rules where allowed by general map key rules; string keys outside `@meta` are still forbidden (§12.1)."
+    },
+    {
+      "id": "4e725b88ecccc726",
+      "section": "16.2.2",
+      "section_title": "Minimal schema (Normative)",
+      "strength": "MUST",
+      "text": "`@policy` MUST be a map whose known top-level keys are:"
+    },
+    {
+      "id": "1dc3cb6d0fc75513",
+      "section": "16.2.2",
+      "section_title": "Minimal schema (Normative)",
+      "strength": "MUST",
+      "text": "Unknown top-level keys MUST raise `F452`."
+    },
+    {
+      "id": "20bca41c3f5935f2",
+      "section": "16.2.2",
+      "section_title": "Minimal schema (Normative)",
+      "strength": "MUST",
+      "text": "A `PolicyRule` MUST be a map with keys:"
+    },
+    {
+      "id": "43ff004c85ea2610",
+      "section": "16.2.2",
+      "section_title": "Minimal schema (Normative)",
+      "strength": "MUST",
+      "text": "Unknown keys inside a `PolicyRule` MUST raise `F452`."
+    },
+    {
+      "id": "85787f6f6e82c2f9",
+      "section": "16.2.3",
+      "section_title": "Merge rules for `allow` / `deny` lists (Normative)",
+      "strength": "MUST",
+      "text": "Within `@policy` only, if both earlier and later merged values contain `allow` and/or `deny` lists, implementations MUST merge them as follows:"
+    },
+    {
+      "id": "2f4256bf7a862cc4",
+      "section": "16.2.3",
+      "section_title": "Merge rules for `allow` / `deny` lists (Normative)",
+      "strength": "MUST",
+      "text": "it MUST be appended in encounter order (no matching)"
+    },
+    {
+      "id": "8e1b97413683ce4e",
+      "section": "16.2.3",
+      "section_title": "Merge rules for `allow` / `deny` lists (Normative)",
+      "strength": "MUST",
+      "text": "If `id` exists but is not a string, MUST raise `F452`."
+    },
+    {
+      "id": "1041a138a40ef138",
+      "section": "16.2.4",
+      "section_title": "Policy hash (Normative)",
+      "strength": "MUST",
+      "text": "The implementation MUST compute an **Effective Policy Object** after Phase 1 merging and after Phase 2 validation. The object is the fully merged `@policy` map with all lists in their effective merged order."
+    },
+    {
+      "id": "11bd9762cf64c7d1",
+      "section": "16.2.4",
+      "section_title": "Policy hash (Normative)",
+      "strength": "MUST",
+      "text": "`metadata.policy_hash` MUST be:"
+    },
+    {
+      "id": "87a092ec66c55938",
+      "section": "16.2.5",
+      "section_title": "Name matchers (Normative)",
+      "strength": "MUST",
+      "text": "If `name` contains no `*`, it MUST be an exact match string."
+    },
+    {
+      "id": "74355234a07a7080",
+      "section": "16.2.5",
+      "section_title": "Name matchers (Normative)",
+      "strength": "MUST",
+      "text": "If `name` ends with `.*`, it MUST match any string with that prefix before the `*`: `PaymentAPI.*` matches `PaymentAPI.charge`, `PaymentAPI.refund`"
+    },
+    {
+      "id": "ec3c0611e6db117a",
+      "section": "16.2.5",
+      "section_title": "Name matchers (Normative)",
+      "strength": "MUST",
+      "text": "Any other use of `*` MUST raise `F452`."
+    },
+    {
+      "id": "c2fc27e7379e4d4e",
+      "section": "16.2.6",
+      "section_title": "Canonical identifier form for name matching (Normative)",
+      "strength": "MUST",
+      "text": "The `name` field in a `PolicyRule` and in `OpDesc.name` MUST use a **canonical identifier form**:"
+    },
+    {
+      "id": "5ccbbd3494824e76",
+      "section": "16.2.6",
+      "section_title": "Canonical identifier form for name matching (Normative)",
+      "strength": "MUST",
+      "text": "The canonical form MUST contain **no whitespace characters**."
+    },
+    {
+      "id": "bad3c9dc15fdc847",
+      "section": "16.2.6",
+      "section_title": "Canonical identifier form for name matching (Normative)",
+      "strength": "MUST",
+      "text": "Implementations MUST normalize both the rule `name` and the runtime `OpDesc.name` to canonical form before comparison. A `PolicyRule.name` that contains whitespace or deviates from canonical form (e.g. wrong case) MUST raise `F452` at policy parse / Phase 2 validation time."
+    },
+    {
+      "id": "1db79e59a5c08f69",
+      "section": "16.2.7",
+      "section_title": "PolicyRule field semantics — conjunctive filter (Normative)",
+      "strength": "MUST NOT",
+      "text": "No field is an independent match. Implementations MUST NOT treat any single field as sufficient for a rule match unless all present fields are satisfied concurrently. A rule that matches on `name` but not on `effect` does **not** match."
+    },
+    {
+      "id": "292fa99cb4a92bd6",
+      "section": "16.3",
+      "section_title": "Policy conditions (`PolicyCond`) (Normative)",
+      "strength": "MUST NOT",
+      "text": "`PolicyCond` is a deterministic boolean expression over computed variables (`@vars`) and MAY reference `$var` paths (§14.8). It MUST NOT perform I/O."
+    },
+    {
+      "id": "5b69d77a72d5f95d",
+      "section": "16.3",
+      "section_title": "Policy conditions (`PolicyCond`) (Normative)",
+      "strength": "MUST",
+      "text": "`PolicyCond` MUST be one of:"
+    },
+    {
+      "id": "12787c3760fa1203",
+      "section": "16.3",
+      "section_title": "Policy conditions (`PolicyCond`) (Normative)",
+      "strength": "MUST",
+      "text": "variable reference: `$name` or `$name.path` (result MUST be `bool`)"
+    },
+    {
+      "id": "fa9800935c6b1de1",
+      "section": "16.3",
+      "section_title": "Policy conditions (`PolicyCond`) (Normative)",
+      "strength": "MUST",
+      "text": "`all` / `any` lists MUST be non-empty; empty list MUST raise `F452`."
+    },
+    {
+      "id": "8f2303b885236cb0",
+      "section": "16.3",
+      "section_title": "Policy conditions (`PolicyCond`) (Normative)",
+      "strength": "MUST",
+      "text": "Any `VarRefNode` used in `PolicyCond` MUST resolve to an existing variable, else `F401`."
+    },
+    {
+      "id": "aacca97f96dbabda",
+      "section": "16.3",
+      "section_title": "Policy conditions (`PolicyCond`) (Normative)",
+      "strength": "MUST",
+      "text": "Any invalid path segment MUST raise `F405`."
+    },
+    {
+      "id": "7fa227ca270fbbf3",
+      "section": "16.3",
+      "section_title": "Policy conditions (`PolicyCond`) (Normative)",
+      "strength": "MUST",
+      "text": "The resulting type of every `PolicyCond` MUST be `bool`; violations MUST raise `F451`."
+    },
+    {
+      "id": "df57f43ca5cb3b2b",
+      "section": "16.3",
+      "section_title": "Policy conditions (`PolicyCond`) (Normative)",
+      "strength": "MUST NOT",
+      "text": "`PolicyCond` MUST NOT contain lens pipelines or `@input(...)`; occurrences MUST raise `F452`."
+    },
+    {
+      "id": "ef50f1a8004341e0",
+      "section": "16.3",
+      "section_title": "Short-circuit evaluation semantics (Normative)",
+      "strength": "MUST",
+      "text": "`all` and `any` MUST use short-circuit (lazy) evaluation:"
+    },
+    {
+      "id": "f3309cfddfd386a2",
+      "section": "16.3",
+      "section_title": "Short-circuit evaluation semantics (Normative)",
+      "strength": "MUST NOT",
+      "text": "`all`: evaluates arguments left-to-right; stops and returns `false` at the first argument that evaluates to `false`. Arguments after the stopping point MUST NOT be evaluated and MUST NOT generate errors (including `F401`, `F405`, or `F455`)."
+    },
+    {
+      "id": "fb8238be103fb452",
+      "section": "16.3",
+      "section_title": "Short-circuit evaluation semantics (Normative)",
+      "strength": "MUST NOT",
+      "text": "`any`: evaluates arguments left-to-right; stops and returns `true` at the first argument that evaluates to `true`. Arguments after the stopping point MUST NOT be evaluated and MUST NOT generate errors."
+    },
+    {
+      "id": "c248491003069d27",
+      "section": "16.4.1",
+      "section_title": "Standard operations (Normative)",
+      "strength": "MUST",
+      "text": "A `PolicyRule.op` MUST be one of the strings above; otherwise `F452`."
+    },
+    {
+      "id": "d3a0d7a6e84e3cbf",
+      "section": "16.4.2",
+      "section_title": "Operation descriptor (`OpDesc`) (Normative)",
+      "strength": "MUST",
+      "text": "For every policy decision, the implementation MUST construct an `OpDesc` containing at least:"
+    },
+    {
+      "id": "976e98c0d7130bbf",
+      "section": "16.4.3",
+      "section_title": "Definition: side-effecting operation (Normative)",
+      "strength": "MUST NOT",
+      "text": "An operation with `effect_class == null` MUST be treated as **side-effecting and unsafe** for fail-closed purposes. The guard MUST NOT assume a non-mutating default for null-class operations; absence of an effect class is not equivalent to `read`."
+    },
+    {
+      "id": "001044971c9d0e89",
+      "section": "16.4.3",
+      "section_title": "Definition: side-effecting operation (Normative)",
+      "strength": "MUST",
+      "text": "An operation with `effect_class == \"read\"` is the only class that MAY be treated as non-mutating for guard classification purposes. All other non-null classes MUST be treated as potentially state-mutating."
+    },
+    {
+      "id": "97958f91977d5ef4",
+      "section": "16.5.1",
+      "section_title": "Standard effect classes (Normative)",
+      "strength": "MUST NOT",
+      "text": "`read` — observational only; MUST NOT mutate any persistent state observable outside the current execution. An operation declared `read` that actually mutates state is a host configuration error and does not reduce the host's security obligations."
+    },
+    {
+      "id": "63d1935295ec9323",
+      "section": "16.5.1",
+      "section_title": "Standard effect classes (Normative)",
+      "strength": "MUST",
+      "text": "`write` — mutates persistent state; MUST be treated as at least as sensitive as `payment` for default-deny purposes."
+    },
+    {
+      "id": "40aa190b0bf2ee72",
+      "section": "16.5.1",
+      "section_title": "Standard effect classes (Normative)",
+      "strength": "MUST NOT",
+      "text": "`payment` — initiates or authorizes a financial transaction; MUST be treated as the highest-sensitivity class by default policy. Implementations MUST NOT infer `payment` is equivalent to `write`; they are distinct and non-substitutable."
+    },
+    {
+      "id": "b349fe0004fa5f54",
+      "section": "16.5.1",
+      "section_title": "Standard effect classes (Normative)",
+      "strength": "MUST NOT",
+      "text": "Implementations MUST NOT treat `read` as interchangeable with any mutating class (`write`, `payment`, `filesystem`, `network`). Effect classes carry disjoint semantic obligations and MUST be matched precisely."
+    },
+    {
+      "id": "4c9b3dc095f1eec1",
+      "section": "16.5.1",
+      "section_title": "Standard effect classes (Normative)",
+      "strength": "MUST",
+      "text": "Hosts MAY introduce additional effect classes but MUST namespace them:"
+    },
+    {
+      "id": "89a96a4d14ca3149",
+      "section": "16.5.2",
+      "section_title": "Effects for tools (Normative)",
+      "strength": "MUST",
+      "text": "Every `@interface fn` MUST declare `effect` as a string in the standard or namespaced effect classes (§13.1, §16.5.1). Missing or invalid effect MUST raise `F456`."
+    },
+    {
+      "id": "9e2254a95803f8fc",
+      "section": "16.5.2",
+      "section_title": "Effects for tools (Normative)",
+      "strength": "MUST",
+      "text": "The tool’s `effect_class` in `OpDesc` MUST be the declared `effect`."
+    },
+    {
+      "id": "1481ea39f6111493",
+      "section": "16.5.3",
+      "section_title": "Effects for lenses (Normative)",
+      "strength": "MUST",
+      "text": "Every lens registry entry with `trust_level ∈ {1,2}` MUST declare `effect_class` (§9.1). Missing or invalid effect MUST raise `F456`."
+    },
+    {
+      "id": "89d6fe9da590016e",
+      "section": "16.5.3",
+      "section_title": "Effects for lenses (Normative)",
+      "strength": "MUST",
+      "text": "The lens’s `effect_class` in `OpDesc` MUST be the registry `effect_class`."
+    },
+    {
+      "id": "b1b9610d3b5cd225",
+      "section": "16.5.4",
+      "section_title": "Policy matching on effects (Normative)",
+      "strength": "MUST",
+      "text": "it MUST be a string effect matcher: exact match with no `*`, OR suffix `.*` prefix match as in §16.2.5"
+    },
+    {
+      "id": "db303e5c0b143578",
+      "section": "16.5.4",
+      "section_title": "Policy matching on effects (Normative)",
+      "strength": "MUST",
+      "text": "it MUST be matched against `OpDesc.effect_class`"
+    },
+    {
+      "id": "d2654a72ba409ea7",
+      "section": "16.5.4",
+      "section_title": "Policy matching on effects (Normative)",
+      "strength": "MUST NOT",
+      "text": "If `OpDesc.effect_class` is `null` and a rule requires an effect match, the rule MUST NOT match."
+    },
+    {
+      "id": "f05a73af0fbe4587",
+      "section": "16.6.1",
+      "section_title": "Guard requirement (Normative)",
+      "strength": "MUST",
+      "text": "Hypervisor implementations MUST enforce a **Runtime Guard** over dangerous operations."
+    },
+    {
+      "id": "9494d30f50b323dd",
+      "section": "16.6.1",
+      "section_title": "Guard requirement (Normative)",
+      "strength": "MUST",
+      "text": "The guard MUST be invoked for:"
+    },
+    {
+      "id": "5e2e62f43aad0b17",
+      "section": "16.6.1",
+      "section_title": "Guard requirement (Normative)",
+      "strength": "MUST",
+      "text": "the host MAY guard `tool_expose` and/or `message_emit`; if implemented, it MUST be consistent with this section and MUST emit guard decisions (Appendix F)."
+    },
+    {
+      "id": "d937a7d07bc662de",
+      "section": "16.6.1",
+      "section_title": "16.6.1a Guard evaluation timing (Normative)",
+      "strength": "MUST",
+      "text": "The guard decision MUST be evaluated **before** any external initiation associated with the guarded operation."
+    },
+    {
+      "id": "a9cb7bb036848003",
+      "section": "16.6.1",
+      "section_title": "16.6.1a Guard evaluation timing (Normative)",
+      "strength": "MUST NOT",
+      "text": "Permitted before ALLOW** — deterministic, Level-0, hermetic local computation needed to construct the `OpDesc` and `InputObject` (including `input_hash` per §F.3). This preparation MUST NOT perform any I/O, invoke any lens with `trust_level ≥ 1`, or initiate any external call."
+    },
+    {
+      "id": "3cf5f3e19bca6414",
+      "section": "16.6.1",
+      "section_title": "16.6.1a Guard evaluation timing (Normative)",
+      "strength": "MUST",
+      "text": "An operation with `effect_class == null` MUST require a guard decision before any prohibited action above."
+    },
+    {
+      "id": "4aaa13500cf1da0c",
+      "section": "16.6.1",
+      "section_title": "16.6.1a Guard evaluation timing (Normative)",
+      "strength": "MUST",
+      "text": "An implementation that initiates any prohibited action before obtaining an explicit guard ALLOW violates fail-closed semantics and MUST raise `F455`."
+    },
+    {
+      "id": "57a893a941811f59",
+      "section": "16.6.2",
+      "section_title": "Decision algorithm (Normative)",
+      "strength": "MUST",
+      "text": "If evaluation of a condition fails (e.g. type mismatch, missing variable) at runtime, the guard MUST treat this as **undecidable** and MUST deny with `F455` (fail-closed), unless the implementation can prove a deterministic, safe deny reason `F454` applies."
+    },
+    {
+      "id": "110bf47fcc09a0d4",
+      "section": "16.6.3",
+      "section_title": "Default policy (Normative)",
+      "strength": "MUST",
+      "text": "If `effect_class ∈ {write, payment, filesystem}`, default MUST be DENY."
+    },
+    {
+      "id": "ecaed022d167c87d",
+      "section": "16.6.3",
+      "section_title": "Default policy (Normative)",
+      "strength": "MUST",
+      "text": "Otherwise default MUST be DENY unless the host explicitly configures a deterministic, documented, and testable default allow for a subset of non-state-changing effect classes."
+    },
+    {
+      "id": "2955b348b8de1b20",
+      "section": "16.6.3",
+      "section_title": "Default policy (Normative)",
+      "strength": "MUST",
+      "text": "default MUST be DENY."
+    },
+    {
+      "id": "501451e774d14f4c",
+      "section": "16.6.3",
+      "section_title": "Default policy (Normative)",
+      "strength": "SHOULD",
+      "text": "default SHOULD be DENY."
+    },
+    {
+      "id": "815d53995885e329",
+      "section": "16.6.3",
+      "section_title": "Default policy (Normative)",
+      "strength": "MUST",
+      "text": "Any host-defined default allow MUST be a deterministic function of execution configuration and MUST be testable via `@test`."
+    },
+    {
+      "id": "38ad7a578cfd0b53",
+      "section": "16.6.4",
+      "section_title": "Interaction with `when` gating (Normative)",
+      "strength": "MUST",
+      "text": "`when=false` MUST omit the block/tool reference before any policy `message_emit` or `tool_expose` decision is considered."
+    },
+    {
+      "id": "33fd5ff9b0b52d40",
+      "section": "16.6.5",
+      "section_title": "Guard decision recording (Normative)",
+      "strength": "MUST",
+      "text": "For every guarded operation attempt (including denied), Hypervisor MUST record a `GuardDecision` event as specified in Appendix F."
+    },
+    {
+      "id": "e4559665489993a7",
+      "section": "16.6.6",
+      "section_title": "Fail-closed errors (Normative)",
+      "strength": "MUST NOT",
+      "text": "`F454` and `F455` are strictly distinct and MUST NOT be substituted for each other:"
+    },
+    {
+      "id": "997c6920fd1fc224",
+      "section": "16.6.6",
+      "section_title": "Fail-closed errors (Normative)",
+      "strength": "MUST",
+      "text": "`F454` — Policy deny**: the guard evaluated the Effective Policy successfully and reached a **deterministic DENY** decision via: a matching active deny rule, or a deterministic default deny (§16.6.3) with no matching allow rule. `F454` represents a reproducible, well-defined policy rejection. Implementations MUST emit `F454` whenever the deny outcome is deterministic."
+    },
+    {
+      "id": "1a6c0bb0ebcebe9b",
+      "section": "16.6.6",
+      "section_title": "Fail-closed errors (Normative)",
+      "strength": "MUST NOT",
+      "text": "`F455` MUST NOT be used if a deterministic deny decision (`F454`) can be made. Implementations MUST distinguish between the two cases: if the policy can be fully evaluated and the result is DENY, it is `F454`; if evaluation cannot complete, it is `F455`."
+    },
+    {
+      "id": "2085fd8b6071957b",
+      "section": "17.1",
+      "section_title": "Hermetic compilation boundary (Normative)",
+      "strength": "MUST",
+      "text": "Phases 1–2 MUST be hermetic:"
+    },
+    {
+      "id": "00a4c3a6b33ede97",
+      "section": "17.2",
+      "section_title": "Import sandbox (Normative)",
+      "strength": "MUST",
+      "text": "`@import` MUST be restricted:"
+    },
+    {
+      "id": "91e4b5d68d6ecc31",
+      "section": "17.2",
+      "section_title": "Import sandbox (Normative)",
+      "strength": "MUST",
+      "text": "Violations MUST raise `F601`."
+    },
+    {
+      "id": "8ee3ad91f1c1d9e8",
+      "section": "17.3",
+      "section_title": "Runtime I/O restrictions (Normative)",
+      "strength": "MUST",
+      "text": "Attempts to perform runtime I/O outside `@input` or registered Level‑1/2 lenses MUST raise `F801`."
+    },
+    {
+      "id": "316cae5a787dd2dc",
+      "section": "17.3",
+      "section_title": "Runtime I/O restrictions (Normative)",
+      "strength": "MUST",
+      "text": "Additionally, Hypervisor MUST apply runtime guard enforcement per §16.6. Any attempt to execute a guarded operation without a guard decision MUST be treated as fail-closed and MUST raise `F455`."
+    },
+    {
+      "id": "feb52201eeacc3a4",
+      "section": "18.1",
+      "section_title": "Canonical JSON model (Normative)",
+      "strength": "MUST",
+      "text": "Phase 5 MUST produce a provider-agnostic Canonical JSON object with:"
+    },
+    {
+      "id": "a1b29086ef0e0c6b",
+      "section": "18.1",
+      "section_title": "Canonical JSON model (Normative)",
+      "strength": "MUST",
+      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.1.3. MUST be incremented by the FACET standard if policy semantics change in a future version."
+    },
+    {
+      "id": "ff2962f25dcd294b",
+      "section": "18.1.1",
+      "section_title": "Tools ordering (Normative)",
+      "strength": "MUST",
+      "text": "`tools` list order MUST follow the Resolved Source Form order of `@interface` declarations."
+    },
+    {
+      "id": "144b6a92ac79dc89",
+      "section": "18.1.2",
+      "section_title": "Canonical message ordering (Normative)",
+      "strength": "MUST",
+      "text": "Canonical message order MUST be deterministic:"
+    },
+    {
+      "id": "5f84e6dba1c7b875",
+      "section": "18.1.2",
+      "section_title": "Canonical message ordering (Normative)",
+      "strength": "MUST",
+      "text": "Within each role, relative order MUST be preserved."
+    },
+    {
+      "id": "85046f4845c63ca5",
+      "section": "18.1.2",
+      "section_title": "Canonical message ordering (Normative)",
+      "strength": "MUST NOT",
+      "text": "Layout (§11) MUST preserve this canonical message ordering when truncating/dropping sections; it MUST NOT reorder messages."
+    },
+    {
+      "id": "96c9c9d785a38089",
+      "section": "18.1.3",
+      "section_title": "Tool exposure and policy (Normative)",
+      "strength": "MUST",
+      "text": "If `@system.tools` is present in any included `@system` blocks, `canonical.tools` MUST be the union of referenced interfaces, ordered by §18.1.1."
+    },
+    {
+      "id": "2d6bb1639b471d39",
+      "section": "18.1.3",
+      "section_title": "Tool exposure and policy (Normative)",
+      "strength": "MUST",
+      "text": "Hypervisor MUST apply policy `tool_expose` filtering before emitting `canonical.tools`. Denied tools MUST be omitted rather than emitted with a marker, and a `GuardDecision` with `decision: \"denied\"` MUST be recorded (Appendix F, §16.6.5)."
+    },
+    {
+      "id": "eacf185dbceded32",
+      "section": "18.1.3",
+      "section_title": "Tool exposure and policy (Normative)",
+      "strength": "MUST",
+      "text": "Core MAY apply `tool_expose` policy filtering; if implemented, it MUST follow the same omission semantics."
+    },
+    {
+      "id": "235e4c53c3c201bf",
+      "section": "18.2",
+      "section_title": "Canonical JSON serialization (Normative)",
+      "strength": "MUST",
+      "text": "Canonical JSON MUST be serialized using JSON Canonicalization Scheme (RFC 8785) or equivalent:"
+    },
+    {
+      "id": "b7e6f866a419133c",
+      "section": "18.3",
+      "section_title": "Document hash (Normative)",
+      "strength": "MUST",
+      "text": "`metadata.document_hash` MUST be:"
+    },
+    {
+      "id": "4e259b8475d06fe3",
+      "section": "19.5",
+      "section_title": "Runtime/security/layout (800–999)",
+      "strength": "MUST",
+      "text": "Host extension diagnostics MUST use the `X.<host>.<code>` namespace (§2.2)."
+    },
+    {
+      "id": "9326eb5865c36a71",
+      "section": "20",
+      "section_title": "Reference CLI (`fct`) (Recommended)",
+      "strength": "SHOULD",
+      "text": "A standard implementation SHOULD provide:"
+    },
+    {
+      "id": "f192f110fa0db664",
+      "section": "20",
+      "section_title": "Reference CLI (`fct`) (Recommended)",
+      "strength": "MUST",
+      "text": "If an Execution Artifact is produced during `run` or `test`, it SHOULD be emitted as `execution.json` and MUST conform to Appendix F if present."
+    },
+    {
+      "id": "3357d4959e38e340",
+      "section": "Appendix A",
+      "section_title": "— Standard Lens Library (Normative)",
+      "strength": "MUST",
+      "text": "Hypervisor implementations MUST provide these Level‑0 lenses:"
+    },
+    {
+      "id": "1eeccca6ed55d6d8",
+      "section": "Appendix C",
+      "section_title": "— Cache Key & Pure Cache‑Only Contract (Normative)",
+      "strength": "MUST",
+      "text": "multimodal values MUST include semantic digest and declared constraints"
+    },
+    {
+      "id": "4610d8de0ee1f5ed",
+      "section": "Appendix C",
+      "section_title": "— Cache Key & Pure Cache‑Only Contract (Normative)",
+      "strength": "MUST NOT",
+      "text": "Level‑1 MUST NOT perform network calls; cache hit only, else `F803`."
+    },
+    {
+      "id": "b63974df03f2f1eb",
+      "section": "Appendix D",
+      "section_title": "D.2 Struct",
+      "strength": "MUST",
+      "text": "Optional fields MUST be expressed as `T | null` and map to `oneOf` including `{ \"type\": \"null\" }`."
+    },
+    {
+      "id": "3a81c34d065c7024",
+      "section": "Appendix F",
+      "section_title": "F.1 Overview",
+      "strength": "MUST",
+      "text": "Hypervisor `run` and `test` environments SHOULD emit an **Execution Artifact**. If emitted, it MUST be deterministic (given identical inputs, caches, and execution configuration) and MUST be serialized using RFC 8785 (JCS)."
+    },
+    {
+      "id": "632a37ff15ef05d7",
+      "section": "Appendix F",
+      "section_title": "F.2 Execution Artifact schema (Normative)",
+      "strength": "MUST",
+      "text": "An Execution Artifact MUST be a JSON object with:"
+    },
+    {
+      "id": "2bea6c78116dc1ac",
+      "section": "Appendix F",
+      "section_title": "F.3 GuardDecision event (Normative)",
+      "strength": "MUST",
+      "text": "A `GuardDecision` MUST be a JSON object with:"
+    },
+    {
+      "id": "c68078c96ed89fa0",
+      "section": "Appendix F",
+      "section_title": "F.3 GuardDecision event (Normative)",
+      "strength": "MUST",
+      "text": "Where `InputObject` MUST be:"
+    },
+    {
+      "id": "4053942c55bb1483",
+      "section": "Appendix F",
+      "section_title": "F.3 GuardDecision event (Normative)",
+      "strength": "MUST",
+      "text": "Canonical values MUST follow RFC 8785 (JCS)."
+    },
+    {
+      "id": "d08661e039165317",
+      "section": "Appendix F",
+      "section_title": "F.4 Hash chain (Normative)",
+      "strength": "MUST",
+      "text": "`provenance.hash_chain` MUST be:"
+    },
+    {
+      "id": "bd733ab2b6b0bd0a",
+      "section": "Appendix F",
+      "section_title": "F.4 Hash chain (Normative)",
+      "strength": "MUST",
+      "text": "The chain MUST be computed as:"
+    },
+    {
+      "id": "560efd3b725b6046",
+      "section": "Appendix F",
+      "section_title": "F.5 Attestation (Optional, Normative if present)",
+      "strength": "MUST",
+      "text": "If `attestation` is non-null, it MUST be an object with:"
+    },
+    {
+      "id": "2782554ab62437f5",
+      "section": "Appendix F",
+      "section_title": "F.5 Attestation (Optional, Normative if present)",
+      "strength": "MUST",
+      "text": "The host MUST document the public key discovery mechanism for `key_id` out of band. FACET does not standardize key distribution."
+    },
+    {
+      "id": "b9d4a2ceeb23acc1",
+      "section": "Appendix F",
+      "section_title": "F.6 Test visibility (Normative)",
+      "strength": "MUST",
+      "text": "If `execution` is exposed to `@test` assertions (§15.2), it MUST be the exact Execution Artifact object emitted by the engine (or a strict subset that preserves `metadata`, `provenance.events`, and `provenance.hash_chain`)."
+    }
+  ]
+}
