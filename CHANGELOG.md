@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 
 ## [Unreleased]
 
+### Added
+- **`facet-fct agent`: the host execution loop.** `run` compiles one request and
+  stops; `agent` drives the turn cycle — model answers, guard decides, tools
+  execute, results enter the next turn. The model sits behind a `ModelClient`
+  trait, so this is a runtime rather than a vendor wrapper; `ScriptedClient`
+  replays recorded turns. This makes §16 guard behaviour and Appendix F
+  provenance observable for the first time outside mocks: a real `tool_call`
+  decision, `F454` from a real denial, and one hash chain with contiguous `seq`
+  across every turn. A denied run still writes its artifact (§18.1.3).
+- `docs/19-agent-loop.md`, and `tests/agent_loop_tests.rs` covering the allowed
+  path, the denied path, multi-turn chaining, replay reproducibility, and a call
+  to a tool the contract never declared.
+- Specification coverage rises to 57 of 206 as the loop unblocks §16.6 and
+  Appendix F requirements that could not previously be exercised.
+
+### Changed
+- `run` and `agent` share one compile path (`compile_contract`), so a turn built
+  by the loop is byte-identical to the same contract compiled by `run`.
+
 ## [0.1.4] - 2026-08-22
 
 ### Added
