@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 
 ### Added
 - Initial release preparation
+- Regression suite `tests/spec_conformance_regressions.rs` covering the conformance
+  gaps fixed below, including a check that `run --format json` keeps stdout parseable.
+
+### Fixed
+- **Parser**: a comment line with an empty body (a bare `#`) no longer fails with
+  `F003`. Appendix B defines `COMMENT = "#" *(%x20-10FFFF) NL`, i.e. zero or more
+  characters after the marker.
+- **Runtime inputs**: `@input` now validates against the full type system. Composite
+  FTS types — `list<T>`, `map<string, T>`, `struct { ... }`, unions and multimodal
+  assets — previously always failed with `F453`, even for conforming values, because
+  only primitives were matched. `int` is still widened to `float` per §8.4.
+- **Token Box Model**: a `min` larger than the section's own content no longer makes
+  that section undroppable and no longer lets the layout exceed the budget. `min` is
+  clamped to the section size before truncation and drop decisions (§11.3).
+- **`json()` lens**: renders the value as plain JSON instead of the compiler's internal
+  tagged `ValueNode` representation, and honours `indent` both as a positional and as a
+  named argument (Appendix A). Unevaluated nodes are now an explicit error.
+- **CLI**: diagnostics go to stderr, so stdout carries only machine-readable output and
+  `facet-fct run --format json | jq` works. ANSI colouring is disabled when stderr is
+  not a terminal. This makes the log-stripping in `scripts/spec_matrix_examples.sh`
+  redundant.
+- **CLI**: the startup log reported the host default budget and the gas limit as if
+  they were the layout budget; it now reports the effective layout budget after
+  `@context budget` is applied.
 
 ## [0.1.2] - 2026-04-02
 
@@ -206,6 +230,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 
 ### Added
 - Initial release preparation
+- Regression suite `tests/spec_conformance_regressions.rs` covering the conformance
+  gaps fixed below, including a check that `run --format json` keeps stdout parseable.
+
+### Fixed
+- **Parser**: a comment line with an empty body (a bare `#`) no longer fails with
+  `F003`. Appendix B defines `COMMENT = "#" *(%x20-10FFFF) NL`, i.e. zero or more
+  characters after the marker.
+- **Runtime inputs**: `@input` now validates against the full type system. Composite
+  FTS types — `list<T>`, `map<string, T>`, `struct { ... }`, unions and multimodal
+  assets — previously always failed with `F453`, even for conforming values, because
+  only primitives were matched. `int` is still widened to `float` per §8.4.
+- **Token Box Model**: a `min` larger than the section's own content no longer makes
+  that section undroppable and no longer lets the layout exceed the budget. `min` is
+  clamped to the section size before truncation and drop decisions (§11.3).
+- **`json()` lens**: renders the value as plain JSON instead of the compiler's internal
+  tagged `ValueNode` representation, and honours `indent` both as a positional and as a
+  named argument (Appendix A). Unevaluated nodes are now an explicit error.
+- **CLI**: diagnostics go to stderr, so stdout carries only machine-readable output and
+  `facet-fct run --format json | jq` works. ANSI colouring is disabled when stderr is
+  not a terminal. This makes the log-stripping in `scripts/spec_matrix_examples.sh`
+  redundant.
+- **CLI**: the startup log reported the host default budget and the gas limit as if
+  they were the layout budget; it now reports the effective layout budget after
+  `@context budget` is applied.
 
 ## [0.1.0] - 2025-12-09
 

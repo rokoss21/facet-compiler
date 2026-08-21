@@ -2245,6 +2245,17 @@ fn struct_field_type(struct_fields: &[crate::types::StructField], name: &str) ->
         .map(|field| field.field_type.clone())
 }
 
+/// Validate a fully evaluated value against an FTS type expression.
+///
+/// This is the entry point used by the execution engine for runtime `@input` values
+/// (F453). The value must already be evaluated — literals, lists and maps — which is
+/// always the case for host-supplied inputs parsed from JSON.
+pub fn runtime_value_matches_type(value: &ValueNode, type_str: &str) -> ValidationResult<bool> {
+    let expected = parse_type_expr(type_str)?;
+    let checker = TypeChecker::new();
+    value_matches_expected_type(value, &expected, &checker)
+}
+
 fn parse_type_expr(type_str: &str) -> ValidationResult<FacetType> {
     let mut parser = TypeExprParser::new(type_str);
     let parsed = parser.parse_type_expr()?;

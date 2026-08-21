@@ -68,7 +68,7 @@ pub mod errors;
 pub mod types;
 
 // Re-export public API
-pub use checker::{TypeChecker, ValidationProfile};
+pub use checker::{runtime_value_matches_type, TypeChecker, ValidationProfile};
 pub use constraints::TypeConstraints;
 pub use errors::{ValidationError, ValidationResult};
 pub use types::{

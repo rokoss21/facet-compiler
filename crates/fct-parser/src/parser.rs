@@ -27,7 +27,9 @@ fn to_span(input: SpanInput) -> Span {
 }
 
 fn comment(input: SpanInput) -> ParseResult<SpanInput> {
-    recognize(pair(char('#'), is_not("\n\r")))(input)
+    // Spec Appendix B: COMMENT = "#" *(%x20-10FFFF) NL
+    // The comment body is zero-or-more characters, so a bare `#` line is valid.
+    recognize(pair(char('#'), opt(is_not("\n\r"))))(input)
 }
 
 fn eol(input: SpanInput) -> ParseResult<SpanInput> {

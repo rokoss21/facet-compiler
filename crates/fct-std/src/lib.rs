@@ -474,14 +474,65 @@ mod tests {
             .execute(ValueNode::Map(map), vec![], HashMap::new(), &ctx)
             .unwrap();
 
-        match result {
-            ValueNode::String(s) => {
-                assert!(s.contains("\"key\""));
-                assert!(s.contains("\"value\""));
-                assert!(s.contains("\"num\""));
-            }
-            _ => panic!("Expected string"),
-        }
+        // Appendix A: json() renders the value itself, never the compiler's
+        // internal tagged ValueNode representation.
+        assert_eq!(
+            result,
+            ValueNode::String("{\"key\":\"value\",\"num\":42}".to_string())
+        );
+    }
+
+    #[test]
+    fn test_json_lens_nested_and_indent() {
+        let lens = JsonLens;
+        let ctx = LensContext {
+            variables: HashMap::new(),
+        };
+
+        let mut map = fct_ast::OrderedMap::new();
+        map.insert(
+            "items".to_string(),
+            ValueNode::List(vec![
+                ValueNode::String("a".to_string()),
+                ValueNode::Scalar(ScalarValue::Bool(true)),
+                ValueNode::Scalar(ScalarValue::Null),
+            ]),
+        );
+
+        // `indent` is documented as a named parameter and must be honoured as one.
+        let mut kwargs = HashMap::new();
+        kwargs.insert("indent".to_string(), ValueNode::Scalar(ScalarValue::Int(2)));
+
+        let result = lens
+            .execute(ValueNode::Map(map), vec![], kwargs, &ctx)
+            .unwrap();
+
+        assert_eq!(
+            result,
+            ValueNode::String(
+                "{\n  \"items\": [\n    \"a\",\n    true,\n    null\n  ]\n}".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn test_json_lens_rejects_unevaluated_value() {
+        let lens = JsonLens;
+        let ctx = LensContext {
+            variables: HashMap::new(),
+        };
+
+        let result = lens.execute(
+            ValueNode::Variable("unresolved".to_string()),
+            vec![],
+            HashMap::new(),
+            &ctx,
+        );
+
+        assert!(
+            result.is_err(),
+            "json() must not serialize unresolved nodes"
+        );
     }
 
     #[test]
