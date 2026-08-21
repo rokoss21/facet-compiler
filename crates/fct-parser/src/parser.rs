@@ -2039,14 +2039,10 @@ fn parse_assertion_from_string(
                             target: "output".to_string(),
                             text: parts[2..].join(" ").trim_matches('"').to_string(),
                         },
-                        "not" => {
-                            if parts.len() >= 4 && parts[2] == "contains" {
-                                fct_ast::AssertionKind::NotContains {
-                                    target: "output".to_string(),
-                                    text: parts[3..].join(" ").trim_matches('"').to_string(),
-                                }
-                            } else {
-                                return None;
+                        "not" if parts.len() >= 4 && parts[2] == "contains" => {
+                            fct_ast::AssertionKind::NotContains {
+                                target: "output".to_string(),
+                                text: parts[3..].join(" ").trim_matches('"').to_string(),
                             }
                         }
                         _ => return None,
@@ -2083,16 +2079,10 @@ fn parse_assertion_from_string(
                     return None;
                 }
             }
-            "sentiment" => {
-                if parts.len() >= 2 {
-                    fct_ast::AssertionKind::Sentiment {
-                        target: "output".to_string(),
-                        expected: parts[1].trim_matches('"').to_string(),
-                    }
-                } else {
-                    return None;
-                }
-            }
+            "sentiment" if parts.len() >= 2 => fct_ast::AssertionKind::Sentiment {
+                target: "output".to_string(),
+                expected: parts[1].trim_matches('"').to_string(),
+            },
             _ => return None,
         }
     };

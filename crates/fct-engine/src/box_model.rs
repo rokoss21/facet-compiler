@@ -572,6 +572,6 @@ impl TokenBoxModel {
 }
 
 fn sort_allocated_by_source(mut sections: Vec<AllocatedSection>) -> Vec<AllocatedSection> {
-    sections.sort_by(|a, b| a.section.source_index.cmp(&b.section.source_index));
+    sections.sort_by_key(|a| a.section.source_index);
     sections
 }
