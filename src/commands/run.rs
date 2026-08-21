@@ -45,6 +45,7 @@ pub(crate) fn compile_contract(
     context_budget: usize,
     execution_mode: fct_engine::ExecutionMode,
     mode: &str,
+    target_provider_id: &str,
 ) -> Result<CompiledContract> {
     let source = fs::read_to_string(input)
         .with_context(|| format!("Failed to read input file: {:?}", input))?;
@@ -98,7 +99,7 @@ pub(crate) fn compile_contract(
             mode: Some(mode.to_string()),
             host_profile_id: Some("local.default.v1".to_string()),
             budget_units: Some(effective_budget),
-            target_provider_id: Some("unknown-provider".to_string()),
+            target_provider_id: Some(target_provider_id.to_string()),
             computed_vars: Some(exec_ctx.variables.clone()),
         },
     )?;
@@ -148,6 +149,7 @@ pub fn execute_run(
         context_budget,
         execution_mode,
         mode,
+        "unknown-provider",
     )?;
     let payload = compiled.payload;
     let guard_decisions = compiled.guard_decisions;

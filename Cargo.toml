@@ -24,6 +24,7 @@ members = [
     "crates/fct-validator",
     "crates/fct-engine",
     "crates/fct-render",
+    "crates/fct-adapter",
     "crates/fct-std",
     "crates/fct-wasm",
 ]
@@ -73,6 +74,7 @@ fct-resolver = { path = "crates/fct-resolver" }
 fct-validator = { path = "crates/fct-validator" }
 fct-engine = { path = "crates/fct-engine" }
 fct-render = { path = "crates/fct-render" }
+fct-adapter = { path = "crates/fct-adapter" }
 fct-std = { path = "crates/fct-std" }
 fct-wasm = { path = "crates/fct-wasm" }
 

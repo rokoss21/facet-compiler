@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 - Specification coverage rises to 57 of 206 as the loop unblocks §16.6 and
   Appendix F requirements that could not previously be exercised.
 
+- **`crates/fct-adapter`: provider adapters.** `ProviderAdapter` states the
+  obligations — preserve message order and roles, preserve tool identity across
+  a reversible name mangling, preserve Appendix D schemas, attribute the target
+  — and `OpenAiCompatAdapter` implements them for OpenAI and every service on
+  the same wire format. No I/O: translation is pure, so recorded responses can
+  test it. `facet-fct agent --provider openai-compat` replays a recording
+  through the adapter, and `metadata.target_provider_id` finally names a real
+  target instead of `unknown-provider`. See `docs/20-adapters.md`.
+
 ### Changed
 - **Breaking — `canonical.tools` shape.** A tool is now
   `{ name, description, parameters }` with the name in canonical identifier form

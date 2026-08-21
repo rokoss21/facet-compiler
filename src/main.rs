@@ -92,6 +92,8 @@ fn main() -> anyhow::Result<()> {
             budget,
             context_budget,
             max_turns,
+            provider,
+            model,
             pure,
             exec,
         } => commands::agent::execute_agent(
@@ -102,6 +104,8 @@ fn main() -> anyhow::Result<()> {
             budget,
             context_budget,
             max_turns,
+            provider,
+            model,
             pure,
             exec,
         ),
