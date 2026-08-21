@@ -79,6 +79,17 @@ jobs:
       - name: Run spec scenario matrix
         run: ./scripts/spec_matrix_examples.sh ./target/release/facet-fct
 
+  doc-examples:
+    name: Doc Examples Compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build CLI binary
+        run: cargo build --release --bin facet-fct
+      - name: Compile every facet block in the docs
+        run: python3 scripts/check_doc_examples.py ./target/release/facet-fct .
+
   compliance-report:
     name: Compliance Report
     runs-on: ubuntu-latest

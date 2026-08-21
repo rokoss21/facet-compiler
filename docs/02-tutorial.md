@@ -171,6 +171,7 @@ Missing function `effect` must raise `F456`.
   deny:
     - id: "deny-write-tools"
       op: "tool_call"
+      name: "WeatherAPI.*"
       effect: "write"
   allow:
     - id: "allow-weather-read"
@@ -185,6 +186,8 @@ Missing function `effect` must raise `F456`.
 
 Key properties:
 
+- `name` is required for `tool_*` and `lens_call` rules (§16.2.2); it is an exact
+  match or a `Prefix.*` matcher, never a bare `*`.
 - Rule fields are conjunctive (AND).
 - `deny` is evaluated before `allow`.
 - Deterministic deny is `F454`; undecidable guard state is `F455`.

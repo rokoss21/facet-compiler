@@ -699,12 +699,146 @@ fn attribute_key_value_pair(input: SpanInput) -> ParseResult<(String, ValueNode)
 }
 
 fn block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNode>> {
-    move |input: SpanInput| {
-        many0(preceded(
-            pair(empty_lines, indentation(level)),
-            terminated(body_line, eol),
-        ))(input)
+    move |input: SpanInput| block_body_at(input, level)
+}
+
+/// Parse the lines of a facet body at exactly `level` indentation.
+///
+/// §5.1: facet bodies are maps in block form and may contain nested maps and
+/// lists. A key whose value is empty opens a nested block one level deeper,
+/// which is itself a map or a list depending on the lines it contains (§5.2).
+fn block_body_at(mut input: SpanInput, level: usize) -> ParseResult<Vec<BodyNode>> {
+    let mut nodes = Vec::new();
+
+    loop {
+        // Mirror `many0`: a failed iteration must not consume the blank lines
+        // it skipped, so the caller sees the body ending where it really ends.
+        let checkpoint = input;
+
+        let after_empty = match empty_lines(input) {
+            Ok((rest, _)) => rest,
+            Err(_) => break,
+        };
+        let after_indent = match indentation(level)(after_empty) {
+            Ok((rest, _)) => rest,
+            Err(_) => {
+                input = checkpoint;
+                break;
+            }
+        };
+
+        if let (rest, Some(node)) = nested_block_entry(after_indent, level)? {
+            nodes.push(node);
+            input = rest;
+            continue;
+        }
+
+        if let (rest, Some(node)) = block_map_list_item(after_indent, level)? {
+            nodes.push(node);
+            input = rest;
+            continue;
+        }
+
+        match terminated(body_line, eol)(after_indent) {
+            Ok((rest, node)) => {
+                nodes.push(node);
+                input = rest;
+            }
+            Err(_) => {
+                input = checkpoint;
+                break;
+            }
+        }
     }
+
+    Ok((input, nodes))
+}
+
+/// Trailing spaces up to and including the end of the line.
+fn line_end(input: SpanInput) -> ParseResult<SpanInput> {
+    recognize(pair(space0, eol))(input)
+}
+
+/// Parse a list item written as a block map:
+///
+/// ```text
+/// - id: "allow-weather"
+///   op: "tool_call"
+/// ```
+///
+/// The first pair sits on the `-` line and the remaining pairs are indented one
+/// level deeper. Returns `None` when the line is not such an item.
+fn block_map_list_item(input: SpanInput, level: usize) -> ParseResult<Option<BodyNode>> {
+    let start = input;
+
+    let Ok((after_dash, _)) = list_item_dash(input) else {
+        return Ok((input, None));
+    };
+    let Ok((after_pair, (key, value))) = map_key_value_pair(after_dash) else {
+        return Ok((input, None));
+    };
+    let Ok((after_eol, _)) = line_end(after_pair) else {
+        return Ok((input, None));
+    };
+
+    let (after_nested, nested) = block_body_at(after_eol, level + 1)?;
+
+    let mut map = OrderedMap::new();
+    map.insert(key, value);
+    for node in &nested {
+        match node {
+            BodyNode::KeyValue(kv) => {
+                map.insert(kv.key.clone(), kv.value.clone());
+            }
+            // A bare list item cannot continue a map item.
+            BodyNode::ListItem(_) => return Ok((input, None)),
+        }
+    }
+
+    Ok((
+        after_nested,
+        Some(BodyNode::ListItem(ListItemNode {
+            value: ValueNode::Map(map),
+            span: to_span(start),
+        })),
+    ))
+}
+
+/// `key:` with nothing after it on the line — the header of a nested block.
+fn nested_block_header(input: SpanInput) -> ParseResult<(String, MapKeyKind)> {
+    terminated(
+        terminated(map_key, pair(space0, pair(char(':'), space0))),
+        eol,
+    )(input)
+}
+
+/// Parse a nested block opened by `key:` and fold it into a single map entry.
+///
+/// Returns `None` when the line is not a nested-block opener, so the caller can
+/// fall back to an ordinary inline line.
+fn nested_block_entry(input: SpanInput, level: usize) -> ParseResult<Option<BodyNode>> {
+    let start = input;
+
+    let Ok((after_header, (key, key_kind))) = nested_block_header(input) else {
+        return Ok((input, None));
+    };
+
+    let (after_nested, nested) = block_body_at(after_header, level + 1)?;
+    if nested.is_empty() {
+        // `key:` with nothing indented under it is not a block; let the normal
+        // line parser report the error at the right place.
+        return Ok((input, None));
+    }
+
+    Ok((
+        after_nested,
+        Some(BodyNode::KeyValue(KeyValueNode {
+            key,
+            key_kind,
+            value: body_nodes_to_value(&nested),
+            span: to_span(start),
+        })),
+    ))
 }
 
 fn body_nodes_to_value(body: &[BodyNode]) -> ValueNode {
@@ -767,10 +901,10 @@ fn test_block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNo
             let (after_colon, _) = space0(after_colon)?;
 
             let (next_input, value) = if let Ok((after_eol, _)) = eol(after_colon) {
-                let (after_nested, nested_body) = if key == "mock" {
-                    mock_section_body(level + 1)(after_eol)?
-                } else {
-                    block_body(level + 1)(after_eol)?
+                let (after_nested, nested_body) = match key.as_str() {
+                    "mock" => mock_section_body(level + 1)(after_eol)?,
+                    "assert" => assert_section_body(level + 1)(after_eol)?,
+                    _ => block_body(level + 1)(after_eol)?,
                 };
                 (after_nested, body_nodes_to_value(&nested_body))
             } else {
@@ -790,6 +924,74 @@ fn test_block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNo
         }
 
         Ok((input, sections))
+    }
+}
+
+/// The `- ` that opens a list item.
+fn list_item_dash(input: SpanInput) -> ParseResult<SpanInput> {
+    recognize(pair(char('-'), space1))(input)
+}
+
+/// Parse the `assert:` list of a `@test` block.
+///
+/// §15.1 writes assertions as bare expressions (`canonical contains "hello"`),
+/// so a list item here is the raw remainder of the line rather than an atom. A
+/// quoted item is still accepted and unquoted, which keeps documents written
+/// against the stricter earlier behaviour working unchanged.
+fn assert_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNode>> {
+    move |mut input: SpanInput| {
+        let mut items = Vec::new();
+
+        loop {
+            let checkpoint = input;
+
+            let after_empty = match empty_lines(input) {
+                Ok((rest, _)) => rest,
+                Err(_) => break,
+            };
+            let after_indent = match indentation(level)(after_empty) {
+                Ok((rest, _)) => rest,
+                Err(_) => {
+                    input = checkpoint;
+                    break;
+                }
+            };
+
+            let item_start = after_indent;
+            let after_dash = match list_item_dash(after_indent) {
+                Ok((rest, _)) => rest,
+                Err(_) => {
+                    input = checkpoint;
+                    break;
+                }
+            };
+
+            let (next_input, text) = match string_literal(after_dash) {
+                Ok((rest, quoted)) => {
+                    let (rest, _) = space0(rest)?;
+                    let (rest, _) = eol(rest)?;
+                    (rest, quoted)
+                }
+                Err(_) => {
+                    let (rest, raw) = take_while(|c| c != '\n' && c != '\r')(after_dash)?;
+                    let (rest, _) = eol(rest)?;
+                    (rest, raw.fragment().trim_end().to_string())
+                }
+            };
+
+            if text.is_empty() {
+                input = checkpoint;
+                break;
+            }
+
+            items.push(BodyNode::ListItem(ListItemNode {
+                value: ValueNode::String(text),
+                span: to_span(item_start),
+            }));
+            input = next_input;
+        }
+
+        Ok((input, items))
     }
 }
 
