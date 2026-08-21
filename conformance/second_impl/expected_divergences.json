@@ -1,0 +1,4 @@
+{
+  "05_imports_merge.facet": "a $ reference in a message under Core: the spec does not say whether Core resolves, refuses or passes it through (DIVERGENCES.md #2)",
+  "10_layout_budget.facet": "Core renders without the Token Box Model, so it does not truncate (DIVERGENCES.md #3)"
+}
