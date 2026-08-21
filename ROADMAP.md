@@ -71,16 +71,25 @@ implementation and no test.
       carry no vendor envelope and keep the `Interface.fn` identity policy
       matches on. An adapter cannot be written honestly against a canonical form
       that is already one vendor's shape and has dropped the guard's identity
-- [ ] One adapter end to end (Anthropic or OpenAI), including tool schema
-      rendering, provider name mangling with a recoverable mapping, and turn
-      sequencing
-- [ ] Recorded-response tests proving Canonical JSON semantics survive the
-      translation
-- [ ] `target_provider_id` reflects the real target and enters the hashes
-- [ ] Document what an adapter must preserve, as a conformance obligation
+- [x] One adapter end to end: `crates/fct-adapter` with `OpenAiCompatAdapter`,
+      covering OpenAI and everything on the same wire format (DeepSeek, vLLM,
+      llama.cpp, LM Studio). Name mangling is reversible and refuses collisions
+- [x] Recorded-response tests proving Canonical JSON semantics survive the
+      translation, at unit level and through `facet-fct agent --provider`
+- [x] `target_provider_id` reflects the real target. It does *not* enter the
+      provenance chain: Appendix F.4 enumerates the seed and the target is not
+      in it — the chain is about guarded operations, not about where the request
+      went
+- [x] Document what an adapter must preserve (`docs/20-adapters.md`)
+- [ ] HTTP transport behind a feature flag, so neither CI nor a
+      contract-compilation workflow needs a network stack
+- [ ] A second adapter (Anthropic): `system` is a top-level field rather than a
+      message and tool results have their own content block, so it is the first
+      real test of whether these obligations are the right ones
 
 **Done when** the same contract runs against two providers and differs only
-where the providers genuinely differ.
+where the providers genuinely differ. *(One adapter and its recorded tests are
+in; the second provider and live transport remain.)*
 
 ## 4. Second implementation
 

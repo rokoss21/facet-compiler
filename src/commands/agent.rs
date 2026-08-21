@@ -11,6 +11,7 @@
 //! behaviour testable without a network.
 
 use anyhow::{Context, Result};
+use fct_adapter::{OpenAiCompatAdapter, ProviderAdapter};
 use fct_ast::{FacetNode, OrderedMap, ScalarValue, ValueNode};
 use fct_engine::{
     ExecutionGuardDecision, ExecutionMode, ToolDefinition, ToolExecutor, ToolInvocation,
@@ -52,13 +53,60 @@ pub trait ModelClient {
     fn complete(&mut self, turn: usize, request: &CanonicalPayload) -> Result<ModelTurn>;
 }
 
-/// A recorded conversation: turns the model "returns" and results tools produce.
+/// A recorded conversation.
+///
+/// `turns` are canonical answers, already in FACET's terms. `responses` are raw
+/// provider payloads, replayed through an adapter — which is what makes the
+/// translation itself part of the run rather than something asserted about in
+/// isolation.
 #[derive(Debug, Deserialize)]
 pub struct Script {
+    #[serde(default)]
     pub turns: Vec<ModelTurn>,
+    #[serde(default)]
+    pub responses: Vec<serde_json::Value>,
     /// Tool results by canonical `Interface.fn` name.
     #[serde(default)]
     pub tool_results: HashMap<String, serde_json::Value>,
+}
+
+/// Replays recorded provider responses through an adapter.
+pub struct RecordedProviderClient {
+    adapter: Box<dyn ProviderAdapter>,
+    responses: Vec<serde_json::Value>,
+}
+
+impl RecordedProviderClient {
+    pub fn new(adapter: Box<dyn ProviderAdapter>, responses: Vec<serde_json::Value>) -> Self {
+        Self { adapter, responses }
+    }
+}
+
+impl ModelClient for RecordedProviderClient {
+    fn complete(&mut self, turn: usize, request: &CanonicalPayload) -> Result<ModelTurn> {
+        // Rendering is exercised even though the response is recorded: a request
+        // the adapter cannot render is a failure worth surfacing here.
+        self.adapter.render_request(request)?;
+
+        let raw = self.responses.get(turn).ok_or_else(|| {
+            anyhow::anyhow!("recording ran out of responses at turn {}", turn + 1)
+        })?;
+
+        let parsed = self.adapter.parse_response(request, raw)?;
+
+        Ok(ModelTurn {
+            text: parsed.text,
+            tool_calls: parsed
+                .tool_calls
+                .into_iter()
+                .map(|call| ToolCallRequest {
+                    name: call.name,
+                    arguments: call.arguments,
+                    id: call.id,
+                })
+                .collect(),
+        })
+    }
 }
 
 pub struct ScriptedClient {
@@ -183,6 +231,7 @@ pub fn drive(
     client: &mut dyn ModelClient,
     tool_results: &HashMap<String, serde_json::Value>,
     max_turns: usize,
+    target_provider_id: &str,
 ) -> Result<AgentOutcome> {
     let compiled = compile_contract(
         input,
@@ -191,6 +240,7 @@ pub fn drive(
         context_budget,
         execution_mode,
         mode,
+        target_provider_id,
     )?;
 
     let mut payload = compiled.payload;
@@ -333,6 +383,8 @@ pub fn execute_agent(
     budget: usize,
     context_budget: usize,
     max_turns: usize,
+    provider: Option<String>,
+    model: Option<String>,
     pure: bool,
     exec: bool,
 ) -> Result<()> {
@@ -343,7 +395,36 @@ pub fn execute_agent(
     let script: Script =
         serde_json::from_str(&script_source).context("Failed to parse turn script")?;
 
-    let mut client = ScriptedClient::new(script.turns);
+    // With a provider, recorded responses are replayed through its adapter, so
+    // the translation is part of the run. Without one, the script speaks
+    // canonical terms directly.
+    let (mut client, target_provider_id): (Box<dyn ModelClient>, String) = match provider.as_deref()
+    {
+        None => (
+            Box::new(ScriptedClient::new(script.turns)),
+            "unknown-provider".to_string(),
+        ),
+        Some("openai-compat") => {
+            let adapter = OpenAiCompatAdapter::new(
+                model.clone().unwrap_or_else(|| "gpt-4o-mini".to_string()),
+            );
+            let provider_id = adapter.provider_id().to_string();
+            (
+                Box::new(RecordedProviderClient::new(
+                    Box::new(adapter),
+                    script.responses,
+                )),
+                provider_id,
+            )
+        }
+        Some(other) => {
+            return Err(anyhow::anyhow!(
+                "unknown provider '{}'; available: openai-compat",
+                other
+            ))
+        }
+    };
+
     let outcome = drive(
         &input,
         runtime_input.as_deref(),
@@ -351,9 +432,10 @@ pub fn execute_agent(
         context_budget,
         execution_mode,
         mode,
-        &mut client,
+        client.as_mut(),
         &script.tool_results,
         max_turns,
+        &target_provider_id,
     )?;
 
     let execution_artifact = build_execution_artifact(&outcome.payload, &outcome.guard_decisions)?;
@@ -384,6 +466,7 @@ pub fn execute_agent(
             "turns": outcome.turns,
             "stop": stop,
             "final_text": outcome.final_text,
+            "target_provider_id": outcome.payload.metadata.target_provider_id,
             "guard_events": outcome.guard_decisions.len(),
             "hash_chain_head": head,
         }))?

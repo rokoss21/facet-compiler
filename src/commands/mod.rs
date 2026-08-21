@@ -180,6 +180,14 @@ pub enum Commands {
         #[arg(long, default_value = "8")]
         max_turns: usize,
 
+        /// Replay recorded responses through a provider adapter (openai-compat)
+        #[arg(long)]
+        provider: Option<String>,
+
+        /// Model name to render into the provider request
+        #[arg(long)]
+        model: Option<String>,
+
         /// Pure mode
         #[arg(long)]
         pure: bool,

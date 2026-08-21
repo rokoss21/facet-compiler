@@ -245,3 +245,64 @@ fn an_undeclared_tool_cannot_be_called() {
         "a tool the contract never declared must not execute"
     );
 }
+
+/// A recorded OpenAI-format conversation, calling the tool under the mangled
+/// name the provider requires.
+const RECORDED_OPENAI: &str = r#"{
+  "responses": [
+    { "choices": [ { "message": { "role": "assistant", "content": null,
+      "tool_calls": [ { "id": "call_1", "type": "function",
+        "function": { "name": "WeatherAPI__get_current", "arguments": "{\"city\":\"Minsk\"}" } } ] } } ] },
+    { "choices": [ { "message": { "role": "assistant", "content": "It is raining in Minsk." } } ] }
+  ],
+  "tool_results": { "WeatherAPI.get_current": "Rain, 11C" }
+}
+"#;
+
+#[test]
+fn a_provider_response_is_translated_back_into_canonical_terms() {
+    let case = Case::new("adapter", CONTRACT, RECORDED_OPENAI);
+    let artifact_path = case.dir.join("execution.json");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+        .arg("agent")
+        .arg("--input")
+        .arg(case.dir.join("contract.facet"))
+        .arg("--script")
+        .arg(case.dir.join("script.json"))
+        .arg("--artifact")
+        .arg(&artifact_path)
+        .args([
+            "--provider",
+            "openai-compat",
+            "--model",
+            "gpt-test",
+            "--exec",
+        ])
+        .output()
+        .expect("run agent");
+
+    let stdout = String::from_utf8(output.stdout).expect("utf-8");
+    assert!(
+        output.status.success(),
+        "adapter run must succeed: {stdout}"
+    );
+    assert!(stdout.contains("It is raining in Minsk."));
+    assert!(
+        stdout.contains("openai-compat.v1"),
+        "the payload must record which boundary it was rendered for: {stdout}"
+    );
+
+    let artifact = read_artifact(&artifact_path);
+    let calls: Vec<_> = events(&artifact)
+        .into_iter()
+        .filter(|e| e["op"] == "tool_call")
+        .collect();
+
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0]["name"], "WeatherAPI.get_current",
+        "the provider called WeatherAPI__get_current; the guard must see the canonical name"
+    );
+    assert_eq!(calls[0]["decision"], "allowed");
+}
