@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 - Specification coverage rises to 57 of 206 as the loop unblocks §16.6 and
   Appendix F requirements that could not previously be exercised.
 
+- **A second implementation** (`conformance/second_impl`): the Core profile in
+  Python, written from the specification text rather than from this source, plus
+  a cross-implementation check gated in CI. The two agree on `document_hash`
+  byte for byte, including across imports — once §7.2 was pinned. Four
+  specification gaps were found this way and are recorded in
+  `conformance/second_impl/DIVERGENCES.md`.
 - **`crates/fct-adapter`: provider adapters.** `ProviderAdapter` states the
   obligations — preserve message order and roles, preserve tool identity across
   a reversible name mangling, preserve Appendix D schemas, attribute the target
@@ -32,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
   target instead of `unknown-provider`. See `docs/20-adapters.md`.
 
 ### Changed
+- **§7.2 now pins import expansion byte-for-byte.** `metadata.document_hash` is
+  the SHA-256 of the Resolved Source Form, so an underspecified splice let two
+  conforming implementations produce different identities for the same contract
+  — observed, not hypothesised. The `@import` line is replaced by the imported
+  document's Resolved Source Form with exactly one trailing newline and no other
+  separator.
 - **Breaking — `canonical.tools` shape.** A tool is now
   `{ name, description, parameters }` with the name in canonical identifier form
   (`Interface.fn`, §16.2.6). It previously carried OpenAI's

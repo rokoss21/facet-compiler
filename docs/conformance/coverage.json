@@ -404,5 +404,17 @@
       "spec_conformance_regressions::canonical_tools_use_the_canonical_identifier_form"
     ],
     "note": "§16.2.6 canonical identifier form Interface.fn, as exposed in canonical.tools"
+  },
+  "34ac0fe799e83200": {
+    "tests": [
+      "cross_implementation_tests::second_implementation_agrees_on_document_hashes"
+    ],
+    "note": "§7.2 byte-exact expansion; the cross-implementation check compares document_hash across two implementations"
+  },
+  "5e73b354763c4f9f": {
+    "tests": [
+      "cross_implementation_tests::second_implementation_agrees_on_document_hashes"
+    ],
+    "note": "§7.2 two implementations must agree on document_hash — the property this rule exists for"
   }
 }

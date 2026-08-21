@@ -225,6 +225,41 @@
       "text": "Imports MUST be applied in source order: imported content is expanded in-place at the point the `@import` appears, forming a single Resolved Source Form and a single Resolved AST."
     },
     {
+      "id": "34ac0fe799e83200",
+      "section": "7.2",
+      "section_title": "Deterministic resolution order (Normative)",
+      "strength": "MUST",
+      "text": "Expansion MUST be byte-exact, because `metadata.document_hash` is the SHA-256 of the Resolved Source Form (§18.3) and therefore the identity of the contract:"
+    },
+    {
+      "id": "658568b533d1672b",
+      "section": "7.2",
+      "section_title": "Deterministic resolution order (Normative)",
+      "strength": "MUST",
+      "text": "The line containing the `@import` directive MUST be replaced by the imported document's own Resolved Source Form."
+    },
+    {
+      "id": "7183da59d623f3d5",
+      "section": "7.2",
+      "section_title": "Deterministic resolution order (Normative)",
+      "strength": "MUST",
+      "text": "The substituted content MUST end with exactly one `\\n`, regardless of whether the imported file ended with none, one, or several. Without this rule an imported file that does not end in a newline would join its last line to the text that follows it."
+    },
+    {
+      "id": "9857dcaea4a7b7ed",
+      "section": "7.2",
+      "section_title": "Deterministic resolution order (Normative)",
+      "strength": "MUST",
+      "text": "No other separator, blank line, or marker MUST be introduced around the substituted content."
+    },
+    {
+      "id": "5e73b354763c4f9f",
+      "section": "7.2",
+      "section_title": "Deterministic resolution order (Normative)",
+      "strength": "MUST",
+      "text": "Two conforming implementations MUST therefore produce the same `document_hash` for the same set of files."
+    },
+    {
       "id": "020c21d37b9796e1",
       "section": "7.3",
       "section_title": "Standard facet cardinality (Normative)",

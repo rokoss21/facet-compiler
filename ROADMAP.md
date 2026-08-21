@@ -96,14 +96,23 @@ in; the second provider and live transport remain.)*
 A standard with one implementation is a design. Nothing has yet tested that a
 second implementer, reading only the specification, reaches the same bytes.
 
-- [ ] Minimal second implementation (Core profile is enough) in another
-      language
-- [ ] Cross-implementation test: identical input → identical
-      `document_hash` and Canonical JSON
-- [ ] Fold every divergence back into the specification as a clarification
+- [x] Minimal second implementation: `conformance/second_impl`, Core profile,
+      Python, written from the specification text rather than from this source
+- [x] Cross-implementation check over the example corpus, gated in CI; a new
+      divergence fails, a documented one does not
+- [~] Fold every divergence back into the specification. Four were found:
+      §7.2 import splicing is **fixed** (it decided `document_hash`, so two
+      implementations disagreed on a contract's identity); three remain open in
+      `conformance/second_impl/DIVERGENCES.md` — Core's handling of `$`
+      references in messages, Core reporting a budget it does not enforce, and
+      multi-line inline literals that Appendix B's grammar cannot derive
+- [ ] An implementation written by someone else. This one shares an author with
+      the reference, so it tests whether the text is *sufficient*, not whether
+      it is *unambiguous to a stranger*
 
 **Done when** two independent implementations agree on hashes for the whole
-example corpus.
+example corpus. *(They agree on every Core-profile document, including across
+imports, once §7.2 was pinned.)*
 
 ---
 

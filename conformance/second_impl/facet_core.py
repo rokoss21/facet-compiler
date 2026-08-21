@@ -1,0 +1,610 @@
+#!/usr/bin/env python3
+"""A second FACET implementation: Core profile (§2.1.1), written from the text.
+
+A standard with one implementation is a design. This exists to answer a
+question the reference compiler cannot answer about itself: reading only the
+specification, does a second implementer arrive at the same bytes?
+
+Scope is Core (§2.1.1): phases 1, 2 and 5 — resolution, type checking, render.
+No R-DAG, no Token Box Model, no interfaces, no tests, no runtime guard. `@vars`
+values are literals only; anything Core disallows is `F801`, not `F003`.
+
+Deliberately written against the specification, not against the Rust source.
+Every place where the specification did not settle a question is recorded in
+DIVERGENCES.md rather than resolved by reading the reference.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+FACET_VERSION = "2.1.3"
+POLICY_VERSION = "1"
+
+IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+# §12: facets Core must support, plus the message facets.
+CORE_FACETS = {
+    "meta",
+    "import",
+    "context",
+    "system",
+    "user",
+    "assistant",
+    "vars",
+    "var_types",
+    "policy",
+}
+MESSAGE_FACETS = ("system", "user", "assistant")
+# §7.3 cardinality.
+SINGLETON_FACETS = {"meta", "context", "vars", "var_types", "policy"}
+
+
+class FacetError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(f"{code}: {message}")
+        self.code = code
+
+
+# ---------------------------------------------------------------------------
+# §3 File normalization
+# ---------------------------------------------------------------------------
+
+
+def normalize(source: str) -> str:
+    if "\t" in source:
+        raise FacetError("F002", "tabs are not permitted")
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    return unicodedata.normalize("NFC", source)
+
+
+# ---------------------------------------------------------------------------
+# §4-§5 Lexing and concrete syntax
+# ---------------------------------------------------------------------------
+
+
+def parse_scalar(text: str) -> Any:
+    """§4.3 scalars: true/false/null, integers, floats."""
+    if text == "true":
+        return True
+    if text == "false":
+        return False
+    if text == "null":
+        return None
+    if re.fullmatch(r"-?\d+", text):
+        return int(text)
+    if re.fullmatch(r"-?\d+(\.\d+)?([eE][-+]?\d+)?", text):
+        return float(text)
+    raise FacetError("F003", f"invalid scalar: {text!r}")
+
+
+def parse_string(text: str, index: int) -> tuple[str, int]:
+    """§4.2 double-quoted strings with escapes."""
+    if text[index] != '"':
+        raise FacetError("F003", "expected a string")
+    out: list[str] = []
+    index += 1
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 1
+            if index >= len(text):
+                break
+            escape = text[index]
+            mapping = {'"': '"', "\\": "\\", "n": "\n", "t": "\t", "r": "\r"}
+            if escape in mapping:
+                out.append(mapping[escape])
+                index += 1
+                continue
+            if escape == "u":
+                out.append(chr(int(text[index + 1 : index + 5], 16)))
+                index += 5
+                continue
+            raise FacetError("F003", f"invalid escape: \\{escape}")
+        if char == '"':
+            return "".join(out), index + 1
+        out.append(char)
+        index += 1
+    raise FacetError("F003", "unclosed string")
+
+
+@dataclass
+class VarRef:
+    """A `$name.path` reference (§5.4)."""
+
+    path: str
+
+
+@dataclass
+class Pipeline:
+    """A lens pipeline (§5.5). Core rejects these in `@vars` with F801."""
+
+    source: str
+
+
+def parse_value(text: str) -> Any:
+    """Parse one right-hand-side value."""
+    value, index = parse_value_at(text, 0)
+    rest = text[index:].strip()
+    if rest.startswith("|>"):
+        return Pipeline(text.strip())
+    if rest:
+        raise FacetError("F003", f"trailing characters in value: {rest!r}")
+    return value
+
+
+def parse_value_at(text: str, index: int) -> tuple[Any, int]:
+    while index < len(text) and text[index] == " ":
+        index += 1
+    if index >= len(text):
+        raise FacetError("F003", "expected a value")
+
+    char = text[index]
+    if char == '"':
+        return parse_string(text, index)
+    if char == "[":
+        return parse_inline_list(text, index)
+    if char == "{":
+        return parse_inline_map(text, index)
+    if char == "$":
+        match = re.match(r"\$([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)", text[index:])
+        if not match:
+            raise FacetError("F003", "malformed variable reference")
+        return VarRef(match.group(1)), index + match.end()
+    if text.startswith("@input", index):
+        # A directive-expression (§5.6); Core rejects it in @vars (§2.1.1).
+        depth = 0
+        cursor = index
+        while cursor < len(text):
+            if text[cursor] == "(":
+                depth += 1
+            elif text[cursor] == ")":
+                depth -= 1
+                if depth == 0:
+                    cursor += 1
+                    break
+            cursor += 1
+        return Pipeline(text[index:cursor].strip()), cursor
+
+    end = index
+    while end < len(text) and text[end] not in ",]}" and not text.startswith(" |>", end):
+        end += 1
+    return parse_scalar(text[index:end].strip()), end
+
+
+def parse_inline_list(text: str, index: int) -> tuple[list[Any], int]:
+    index += 1  # consume [
+    items: list[Any] = []
+    while True:
+        while index < len(text) and text[index] in " ":
+            index += 1
+        if index < len(text) and text[index] == "]":
+            return items, index + 1
+        value, index = parse_value_at(text, index)
+        items.append(value)
+        while index < len(text) and text[index] == " ":
+            index += 1
+        if index < len(text) and text[index] == ",":
+            index += 1
+            continue
+        if index < len(text) and text[index] == "]":
+            return items, index + 1
+        if index >= len(text):
+            raise FacetError("F003", "unclosed inline list")
+
+
+def parse_inline_map(text: str, index: int) -> tuple[dict[str, Any], int]:
+    index += 1  # consume {
+    out: dict[str, Any] = {}
+    while True:
+        while index < len(text) and text[index] == " ":
+            index += 1
+        if index < len(text) and text[index] == "}":
+            return out, index + 1
+        if text[index] == '"':
+            key, index = parse_string(text, index)
+        else:
+            match = IDENTIFIER.match(text, index)
+            if not match:
+                raise FacetError("F003", "invalid map key")
+            key, index = match.group(0), match.end()
+        while index < len(text) and text[index] == " ":
+            index += 1
+        if index >= len(text) or text[index] != ":":
+            raise FacetError("F003", "expected ':' in inline map")
+        index += 1
+        value, index = parse_value_at(text, index)
+        out[key] = value
+        while index < len(text) and text[index] == " ":
+            index += 1
+        if index < len(text) and text[index] == ",":
+            index += 1
+            continue
+        if index < len(text) and text[index] == "}":
+            return out, index + 1
+        if index >= len(text):
+            raise FacetError("F003", "unclosed inline map")
+
+
+@dataclass
+class Block:
+    name: str
+    attributes: dict[str, Any] = field(default_factory=dict)
+    body: Any = field(default_factory=dict)
+
+
+def parse_attributes(text: str) -> dict[str, Any]:
+    """§5.1.1 `@facet(k=v, ...)` with atom values only."""
+    out: dict[str, Any] = {}
+    if "{{" in text or "}}" in text:
+        raise FacetError("F402", "attribute interpolation is forbidden")
+    index = 0
+    while index < len(text):
+        while index < len(text) and text[index] in " ,":
+            index += 1
+        if index >= len(text):
+            break
+        match = IDENTIFIER.match(text, index)
+        if not match:
+            raise FacetError("F003", "invalid attribute name")
+        key, index = match.group(0), match.end()
+        while index < len(text) and text[index] == " ":
+            index += 1
+        if index >= len(text) or text[index] != "=":
+            raise FacetError("F003", "expected '=' in attribute")
+        index += 1
+        value, index = parse_value_at(text, index)
+        out[key] = value
+    return out
+
+
+def strip_comment_lines(source: str) -> list[tuple[int, str]]:
+    """Return (indent, content) for lines that carry content.
+
+    §Appendix B: a comment is a whole line beginning with `#`, and its body may
+    be empty.
+
+    An inline list or map is joined back onto one logical line when it spans
+    several physical ones. The ABNF in Appendix B does not allow that — see
+    DIVERGENCES.md — but the reference implementation accepts it and the spec
+    examples rely on it.
+    """
+    lines: list[tuple[int, str]] = []
+    pending: tuple[int, list[str]] | None = None
+
+    for raw in source.split("\n"):
+        stripped = raw.strip()
+        if pending is None:
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(raw) - len(raw.lstrip(" "))
+            if indent % 2 != 0:
+                raise FacetError("F001", f"indentation must be a multiple of 2: {raw!r}")
+            if unbalanced(stripped):
+                pending = (indent, [stripped])
+                continue
+            lines.append((indent, stripped))
+            continue
+
+        pending[1].append(stripped)
+        joined = " ".join(pending[1])
+        if not unbalanced(joined):
+            lines.append((pending[0], joined))
+            pending = None
+
+    if pending is not None:
+        raise FacetError("F003", "unclosed inline literal")
+    return lines
+
+
+def unbalanced(text: str) -> bool:
+    """True while a line has more opening brackets than closing ones."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+        elif char in "]}":
+            depth -= 1
+    return depth > 0
+
+
+def parse_body(lines: list[tuple[int, str]], start: int, indent: int) -> tuple[Any, int]:
+    """Parse a block body at `indent`: a map, or a list of `- ` items (§5.2)."""
+    mapping: dict[str, Any] = {}
+    items: list[Any] = []
+    index = start
+
+    while index < len(lines):
+        line_indent, content = lines[index]
+        if line_indent < indent:
+            break
+        if line_indent > indent:
+            raise FacetError("F001", f"unexpected indentation: {content!r}")
+
+        if content.startswith("- "):
+            item_text = content[2:].strip()
+            if ":" in item_text and not item_text.startswith(('"', "[", "{")):
+                key, _, rest = item_text.partition(":")
+                entry: dict[str, Any] = {}
+                if IDENTIFIER.fullmatch(key.strip()):
+                    entry[key.strip()] = parse_value(rest.strip())
+                    index += 1
+                    nested, index = parse_body(lines, index, indent + 2)
+                    if isinstance(nested, dict):
+                        entry.update(nested)
+                    items.append(entry)
+                    continue
+            items.append(parse_value(item_text))
+            index += 1
+            continue
+
+        if content.startswith('"'):
+            key, offset = parse_string(content, 0)
+            rest = content[offset:]
+            if not rest.startswith(":"):
+                raise FacetError("F003", "expected ':' after key")
+            rest = rest[1:].strip()
+        else:
+            key, _, rest = content.partition(":")
+            key, rest = key.strip(), rest.strip()
+            if not key:
+                raise FacetError("F003", f"invalid line: {content!r}")
+
+        index += 1
+        if rest == "":
+            nested, index = parse_body(lines, index, indent + 2)
+            mapping[key] = nested
+        else:
+            mapping[key] = parse_value(rest)
+
+    if items and mapping:
+        raise FacetError("F003", "a body is either a map or a list, not both")
+    return (items if items else mapping), index
+
+
+def parse_document(source: str, base_dir: Path) -> tuple[list[Block], str]:
+    """Phase 1: normalize, expand imports, parse (§3, §5, §7)."""
+    resolved_source = expand_imports(source, base_dir, set())
+    lines = strip_comment_lines(resolved_source)
+
+    blocks: list[Block] = []
+    index = 0
+    while index < len(lines):
+        indent, content = lines[index]
+        if indent != 0 or not content.startswith("@"):
+            raise FacetError("F003", f"expected a facet at top level: {content!r}")
+
+        # §2.1.1: Core parses the full concrete syntax and only then enforces the
+        # profile, so a construct Core lacks is F801 rather than a syntax error.
+        # `@interface` and `@test` carry their own body subgrammars (§5.1), which
+        # Core never interprets — it only has to get past them.
+        subgrammar = re.match(r'@(interface|test)\b', content)
+        if subgrammar:
+            index += 1
+            index = skip_opaque_body(lines, index, 2)
+            blocks.append(Block(name=subgrammar.group(1), attributes={}, body={}))
+            continue
+
+        match = re.match(r"@([A-Za-z_][A-Za-z0-9_.]*)(\((.*)\))?$", content)
+        if not match:
+            raise FacetError("F003", f"malformed facet header: {content!r}")
+        name = match.group(1)
+        attributes = parse_attributes(match.group(3) or "")
+        index += 1
+        body, index = parse_body(lines, index, 2)
+        blocks.append(Block(name=name, attributes=attributes, body=body))
+
+    return blocks, resolved_source
+
+
+def skip_opaque_body(lines: list[tuple[int, str]], start: int, indent: int) -> int:
+    """Consume a body whose internal grammar this profile does not interpret."""
+    index = start
+    while index < len(lines) and lines[index][0] >= indent:
+        index += 1
+    return index
+
+
+def expand_imports(source: str, base_dir: Path, seen: set[Path]) -> str:
+    """§7.1-§7.2: expand in place, in source order, inside the sandbox."""
+    out: list[str] = []
+    for line in normalize(source).split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("@import"):
+            match = re.match(r'@import\s+"([^"]+)"$', stripped)
+            if not match:
+                raise FacetError("F003", "malformed @import")
+            target = match.group(1)
+            if target.startswith("/") or ".." in target or "://" in target:
+                raise FacetError("F601", f"import outside the sandbox: {target}")
+            path = (base_dir / target).resolve()
+            if path in seen:
+                raise FacetError("F602", f"import cycle: {target}")
+            if not path.is_file():
+                raise FacetError("F601", f"import not found: {target}")
+            nested = path.read_text(encoding="utf-8")
+            expanded = expand_imports(nested, path.parent, seen | {path})
+            # The @import line is replaced by the imported content with exactly
+            # one trailing newline. §7.2 says "expanded in-place" and no more;
+            # this is the rule the reference implements — see DIVERGENCES.md.
+            out.append(expanded.rstrip("\n"))
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
+# §2.1.1 Core profile enforcement
+# ---------------------------------------------------------------------------
+
+
+def enforce_core_profile(blocks: list[Block]) -> None:
+    for block in blocks:
+        if block.name not in CORE_FACETS:
+            raise FacetError("F801", f"@{block.name} is not available in the Core profile")
+        if block.name == "vars":
+            for key, value in (block.body or {}).items():
+                if contains_non_literal(value):
+                    raise FacetError(
+                        "F801",
+                        f"@vars value for '{key}' must be a literal in the Core profile",
+                    )
+
+
+def contains_non_literal(value: Any) -> bool:
+    if isinstance(value, (VarRef, Pipeline)):
+        return True
+    if isinstance(value, dict):
+        return any(contains_non_literal(v) for v in value.values())
+    if isinstance(value, list):
+        return any(contains_non_literal(v) for v in value)
+    return False
+
+
+# ---------------------------------------------------------------------------
+# §18 Canonical JSON
+# ---------------------------------------------------------------------------
+
+
+def sha256_prefixed(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def jcs(value: Any) -> str:
+    """RFC 8785-shaped serialization: sorted keys, no insignificant whitespace."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def merged_singleton(blocks: list[Block], name: str) -> dict[str, Any] | None:
+    """§7.4.1 deep merge, first-insertion order preserved."""
+    merged: dict[str, Any] | None = None
+    for block in blocks:
+        if block.name != name:
+            continue
+        merged = deep_merge(merged or {}, block.body or {})
+    return merged
+
+
+def deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    for key, value in overlay.items():
+        if key in base and isinstance(base[key], dict) and isinstance(value, dict):
+            base[key] = deep_merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def strip_refs(value: Any) -> Any:
+    if isinstance(value, VarRef):
+        return f"${value.path}"
+    if isinstance(value, Pipeline):
+        return value.source
+    if isinstance(value, dict):
+        return {k: strip_refs(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [strip_refs(v) for v in value]
+    return value
+
+
+def render(
+    blocks: list[Block],
+    resolved_source: str,
+    host_profile_id: str,
+    target_provider_id: str,
+    host_budget: int,
+) -> dict[str, Any]:
+    """Phase 5 (§18.1). Core emits no tools: `@interface` is out of profile."""
+    context = merged_singleton(blocks, "context") or {}
+    budget = context.get("budget", host_budget)
+
+    policy = merged_singleton(blocks, "policy")
+    policy_hash = None
+    if policy is not None:
+        effective = strip_refs(policy)
+        policy_hash = sha256_prefixed(
+            jcs({"policy_version": POLICY_VERSION, "policy": effective}).encode("utf-8")
+        )
+
+    # §18.1.2: system blocks, then user, then assistant; source order within each.
+    messages = []
+    for role in MESSAGE_FACETS:
+        for block in blocks:
+            if block.name != role:
+                continue
+            body = block.body or {}
+            when = block.attributes.get("when", body.get("when", True))
+            if when is False:
+                continue  # §12.6
+            if "content" not in body:
+                raise FacetError("F452", f"@{role} requires content")
+            if isinstance(body["content"], list):
+                # §2.1.1: no multimodal canonicalization in Core.
+                raise FacetError(
+                    "F801",
+                    f"@{role} multimodal content is not available in the Core profile",
+                )
+            messages.append({"role": role, "content": strip_refs(body["content"])})
+
+    return {
+        "metadata": {
+            "facet_version": FACET_VERSION,
+            "profile": "core",
+            "mode": "pure",
+            "host_profile_id": host_profile_id,
+            "document_hash": sha256_prefixed(resolved_source.encode("utf-8")),
+            "policy_hash": policy_hash,
+            "policy_version": POLICY_VERSION,
+            "budget_units": budget,
+            "target_provider_id": target_provider_id,
+        },
+        "tools": [],
+        "messages": messages,
+    }
+
+
+def compile_file(
+    path: Path,
+    host_profile_id: str = "local.default.v1",
+    target_provider_id: str = "unknown-provider",
+    host_budget: int = 4096,
+) -> dict[str, Any]:
+    source = path.read_text(encoding="utf-8")
+    blocks, resolved_source = parse_document(source, path.parent)
+    enforce_core_profile(blocks)
+    return render(blocks, resolved_source, host_profile_id, target_provider_id, host_budget)
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 2
+    try:
+        payload = compile_file(Path(sys.argv[1]))
+    except FacetError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    print(jcs(payload))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

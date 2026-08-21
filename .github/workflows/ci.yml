@@ -92,7 +92,20 @@ jobs:
           diff -q /tmp/requirements.json docs/conformance/requirements.json \
             || (echo "Inventory is stale: re-run scripts/extract_requirements.py" && exit 1)
       - name: Coverage map is valid and has not regressed
-        run: python3 scripts/conformance_coverage.py --baseline 60 --markdown docs/conformance/coverage-report.md
+        run: python3 scripts/conformance_coverage.py --baseline 62 --markdown docs/conformance/coverage-report.md
+
+  cross-implementation:
+    name: Cross-Implementation Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build CLI binary
+        run: cargo build --release --bin facet-fct
+      - name: Compare the reference with the second implementation
+        run: |
+          python3 conformance/second_impl/cross_check.py \
+            ./target/release/facet-fct examples/spec
 
   doc-examples:
     name: Doc Examples Compile
