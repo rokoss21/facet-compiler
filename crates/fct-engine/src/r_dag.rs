@@ -502,7 +502,7 @@ impl RDagEngine {
             });
         };
 
-        if !Self::value_matches_runtime_type(&value, declared_type) {
+        if !Self::value_matches_runtime_type(&value, declared_type)? {
             return Err(EngineError::InputValidationFailed {
                 message: format!(
                     "Input '{}' does not satisfy declared type '{}'",
@@ -514,19 +514,24 @@ impl RDagEngine {
         Ok(value)
     }
 
-    fn value_matches_runtime_type(value: &ValueNode, declared_type: &str) -> bool {
-        match declared_type {
-            "any" => true,
-            "string" => matches!(value, ValueNode::String(_)),
-            "int" => matches!(value, ValueNode::Scalar(ScalarValue::Int(_))),
-            "float" => matches!(
-                value,
-                ValueNode::Scalar(ScalarValue::Float(_)) | ValueNode::Scalar(ScalarValue::Int(_))
-            ),
-            "bool" => matches!(value, ValueNode::Scalar(ScalarValue::Bool(_))),
-            "null" => matches!(value, ValueNode::Scalar(ScalarValue::Null)),
-            _ => false,
+    /// Validate a host-supplied runtime value against its declared FTS type.
+    ///
+    /// The full type system is used here (§8): composite types — `list<T>`,
+    /// `map<string, T>`, `struct { ... }`, unions and multimodal assets — are as
+    /// valid in `@input` as primitives are.
+    fn value_matches_runtime_type(value: &ValueNode, declared_type: &str) -> EngineResult<bool> {
+        // `int` is accepted where `float` is declared (widening), matching §8.4.
+        if declared_type.trim() == "float" {
+            if let ValueNode::Scalar(ScalarValue::Int(_)) = value {
+                return Ok(true);
+            }
         }
+
+        fct_validator::runtime_value_matches_type(value, declared_type).map_err(|e| {
+            EngineError::InputValidationFailed {
+                message: format!("invalid type expression '{}': {}", declared_type, e),
+            }
+        })
     }
 
     fn resolve_variable_ref(

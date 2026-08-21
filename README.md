@@ -38,7 +38,7 @@ alias fct=facet-fct
 
 ```bash
 facet-fct --version
-# fct 0.1.2
+# fct 0.1.3
 ```
 
 ### 2) Create a minimal contract
@@ -89,6 +89,7 @@ facet-fct --version
 From [Releases](https://github.com/rokoss21/facet-compiler/releases/latest):
 
 - Linux: `facet-fct-linux-x86_64.tar.gz`
+- macOS (Apple Silicon): `facet-fct-macos-arm64.tar.gz`
 - macOS (Intel): `facet-fct-macos-x86_64.tar.gz`
 - Windows: `facet-fct-windows-x86_64.zip`
 

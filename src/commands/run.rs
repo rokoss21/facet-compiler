@@ -48,7 +48,6 @@ pub fn execute_run(
     }
 
     info!("Starting full pipeline for file: {:?}", input);
-    info!("Budget: {}, Context budget: {}", budget, context_budget);
 
     let (execution_mode, mode) = resolve_execution_mode(pure, exec)?;
 
@@ -87,7 +86,12 @@ pub fn execute_run(
     }
     engine.execute(&mut exec_ctx)?;
 
+    // Report the budget actually used: `@context budget` wins over the host default.
     let effective_budget = effective_layout_budget(&resolved, budget);
+    info!(
+        "Layout budget: {} facet units (host default {}), gas limit: {}",
+        effective_budget, budget, context_budget
+    );
     let lens_registry = LensRegistry::new();
     let sections = doc_to_sections(&resolved, &exec_ctx.variables, &lens_registry)?;
     let box_model = TokenBoxModel::new(effective_budget);

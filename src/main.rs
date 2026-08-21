@@ -9,7 +9,8 @@ use clap::Parser;
 use commands::{Cli, Commands, DefaultRateLimiter};
 use governor::{Quota, RateLimiter};
 use nonzero_ext::nonzero;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+use std::io::IsTerminal;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, Layer};
 
 fn main() -> anyhow::Result<()> {
     // Parse command line arguments
@@ -94,25 +95,29 @@ fn main() -> anyhow::Result<()> {
 
 /// Setup logging configuration based on CLI flags
 fn setup_logging(cli: &Cli) {
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .finish();
+    // Diagnostics go to stderr: stdout carries machine-readable output
+    // (Canonical JSON from `run`, reports from `test`) and must stay pipeable.
+    let level = if cli.verbose {
+        tracing::Level::DEBUG
+    } else {
+        tracing::Level::INFO
+    };
 
     if cli.json_logs {
         tracing_subscriber::registry()
-            .with(tracing_subscriber::fmt::layer().json())
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .json()
+                    .with_writer(std::io::stderr)
+                    .with_filter(tracing_subscriber::filter::LevelFilter::from_level(level)),
+            )
             .init();
     } else {
-        subscriber.init();
-    }
-
-    if cli.verbose {
-        tracing::subscriber::set_global_default(
-            tracing_subscriber::fmt()
-                .with_max_level(tracing::Level::DEBUG)
-                .finish(),
-        )
-        .unwrap();
+        tracing_subscriber::fmt()
+            .with_max_level(level)
+            .with_writer(std::io::stderr)
+            .with_ansi(std::io::stderr().is_terminal())
+            .init();
     }
 }
 

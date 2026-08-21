@@ -45,36 +45,89 @@ impl Lens for DefaultLens {
 /// json(indent) - Format value as JSON
 pub struct JsonLens;
 
+/// Convert a FACET value into plain JSON.
+///
+/// Appendix A defines `json(indent: int = 0) -> string`, i.e. the JSON form of the
+/// *value*. Serializing `ValueNode` directly would leak the compiler's internal
+/// tagged representation (`{"kind":"Map","value":...}`) into rendered content.
+fn value_node_to_json(value: &ValueNode) -> LensResult<serde_json::Value> {
+    Ok(match value {
+        ValueNode::String(s) => serde_json::Value::String(s.clone()),
+        ValueNode::Scalar(ScalarValue::Null) => serde_json::Value::Null,
+        ValueNode::Scalar(ScalarValue::Bool(b)) => serde_json::Value::Bool(*b),
+        ValueNode::Scalar(ScalarValue::Int(i)) => serde_json::Value::Number((*i).into()),
+        ValueNode::Scalar(ScalarValue::Float(f)) => serde_json::Number::from_f64(*f)
+            .map(serde_json::Value::Number)
+            .ok_or_else(|| LensError::ExecutionError {
+                message: format!("json(): non-finite float cannot be serialized: {}", f),
+            })?,
+        ValueNode::List(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .map(value_node_to_json)
+                .collect::<LensResult<Vec<_>>>()?,
+        ),
+        ValueNode::Map(map) => {
+            let mut obj = serde_json::Map::new();
+            for (key, val) in map {
+                obj.insert(key.clone(), value_node_to_json(val)?);
+            }
+            serde_json::Value::Object(obj)
+        }
+        other => {
+            return Err(LensError::ExecutionError {
+                message: format!(
+                    "json(): value is not fully evaluated and cannot be serialized: {:?}",
+                    other
+                ),
+            })
+        }
+    })
+}
+
+fn to_json_string(value: &serde_json::Value, indent: usize) -> LensResult<String> {
+    if indent == 0 {
+        return serde_json::to_string(value).map_err(|e| LensError::ExecutionError {
+            message: format!("JSON serialization failed: {}", e),
+        });
+    }
+
+    let spaces = " ".repeat(indent);
+    let formatter = serde_json::ser::PrettyFormatter::with_indent(spaces.as_bytes());
+    let mut buf = Vec::new();
+    let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
+    serde::Serialize::serialize(value, &mut ser).map_err(|e| LensError::ExecutionError {
+        message: format!("JSON serialization failed: {}", e),
+    })?;
+    String::from_utf8(buf).map_err(|e| LensError::ExecutionError {
+        message: format!("JSON serialization produced invalid UTF-8: {}", e),
+    })
+}
+
 impl Lens for JsonLens {
     fn execute(
         &self,
         input: ValueNode,
         args: Vec<ValueNode>,
-        _kwargs: HashMap<String, ValueNode>,
+        kwargs: HashMap<String, ValueNode>,
         _ctx: &LensContext,
     ) -> LensResult<ValueNode> {
-        // Get indent size (default None for compact)
-        let indent = if let Some(ValueNode::Scalar(ScalarValue::Int(n))) = args.first() {
-            Some(*n as usize)
-        } else {
-            None
+        // `indent` may be positional or named; default 0 means compact output.
+        let indent_arg = kwargs.get("indent").or_else(|| args.first());
+        let indent = match indent_arg {
+            None => 0,
+            Some(ValueNode::Scalar(ScalarValue::Int(n))) if *n >= 0 => *n as usize,
+            Some(other) => {
+                return Err(LensError::ArgumentError {
+                    message: format!(
+                        "json(indent=...) expects a non-negative int, got {:?}",
+                        other
+                    ),
+                })
+            }
         };
 
-        let json_str = if let Some(indent_size) = indent {
-            serde_json::to_string_pretty(&input)
-                .map_err(|e| LensError::ExecutionError {
-                    message: format!("JSON serialization failed: {}", e),
-                })?
-                .lines()
-                .map(|line| " ".repeat(indent_size) + line)
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else {
-            serde_json::to_string(&input).map_err(|e| LensError::ExecutionError {
-                message: format!("JSON serialization failed: {}", e),
-            })?
-        };
-
+        let json_str = to_json_string(&value_node_to_json(&input)?, indent)?;
         Ok(ValueNode::String(json_str))
     }
 

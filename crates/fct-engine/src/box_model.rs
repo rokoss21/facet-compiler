@@ -369,15 +369,20 @@ impl TokenBoxModel {
                 }
             }
 
+            // §11.3: `min` is a floor on *retained* content. A `min` larger than the
+            // section's own size must not make the section unshrinkable and must not
+            // let the layout exceed the budget, so clamp it to the size we actually have.
+            let effective_min = std::cmp::min(section.min, section.current_size);
+
             // If still over budget, truncate deterministically from the end down to `min`.
-            if running_total > self.budget && section.current_size > section.min {
+            if running_total > self.budget && section.current_size > effective_min {
                 let need = running_total - self.budget;
-                let reducible = section.current_size - section.min;
+                let reducible = section.current_size - effective_min;
                 let requested_reduction = std::cmp::min(need, reducible);
                 if requested_reduction > 0 {
                     let target_size = section.current_size - requested_reduction;
                     let (truncated_content, truncated_size) =
-                        self.truncate_content(&section.content, target_size, section.min);
+                        self.truncate_content(&section.content, target_size, effective_min);
                     if truncated_size < section.current_size {
                         section.content = truncated_content;
                         running_total = running_total
@@ -388,8 +393,8 @@ impl TokenBoxModel {
                 }
             }
 
-            // If still over budget and this section is at min, drop it.
-            if running_total > self.budget && section.current_size == section.min {
+            // If still over budget and this section is at its (clamped) min, drop it.
+            if running_total > self.budget && section.current_size <= effective_min {
                 running_total = running_total.saturating_sub(section.current_size);
                 allocated_sections.push(AllocatedSection {
                     final_size: 0,
@@ -567,6 +572,6 @@ impl TokenBoxModel {
 }
 
 fn sort_allocated_by_source(mut sections: Vec<AllocatedSection>) -> Vec<AllocatedSection> {
-    sections.sort_by(|a, b| a.section.source_index.cmp(&b.section.source_index));
+    sections.sort_by_key(|a| a.section.source_index);
     sections
 }
