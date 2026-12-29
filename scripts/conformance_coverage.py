@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "conformance"
-BASELINE = 102
+BASELINE = 110
 CATEGORIES = ("safety", "interoperability", "other")
 # F.5 applies only to non-null attestations. Keep both visible in the backlog.
 ATTESTATION_ONLY = {"560efd3b725b6046", "2782554ab62437f5"}
@@ -67,7 +67,7 @@ def validate(coverage, risk, critical, baseline):
         if "untestable" in entry:
             if risk[rid] == "safety":
                 raise ValueError(f"Safety waiver prohibited: {rid}")
-            if "tests" in entry or "negative" in entry or not all(
+            if {"tests", "negative", "positive"}.intersection(entry) or not all(
                 isinstance(entry.get(key), str) and entry[key].strip() for key in ("owner", "untestable")
             ):
                 raise ValueError(f"Waiver needs an owner and reason instead of tests: {rid}")
@@ -82,14 +82,18 @@ def validate(coverage, risk, critical, baseline):
         missing = set(tests) - known
         if missing:
             raise ValueError(f"Unknown tests for {rid}: {sorted(missing)}")
-        if "negative" in entry and entry["negative"] not in tests:
-            raise ValueError(f"Missing negative case: {rid} {entry['negative']}")
+        for case in ("negative", "positive"):
+            if case in entry and entry[case] not in tests:
+                raise ValueError(f"Missing {case} case: {rid} {entry[case]}")
+        if "positive" in entry and entry["positive"] == entry.get("negative"):
+            raise ValueError(f"Distinct positive and negative tests required: {rid}")
         mapped.update(tests)
         covered.add(rid)
 
-    missing = sorted(rid for rid in critical if not coverage.get(rid, {}).get("negative"))
-    if missing:
-        raise ValueError(f"Missing negative case: {missing}")
+    for case in ("negative", "positive"):
+        missing = sorted(rid for rid in critical if not coverage.get(rid, {}).get(case))
+        if missing:
+            raise ValueError(f"Missing {case} case: {missing}")
     if len(covered) < baseline:
         raise ValueError(f"Coverage regressed: {len(covered)} mapped, baseline is {baseline}")
     return covered, waived, mapped
@@ -125,7 +129,7 @@ def render(requirements, risk, critical, covered, waived):
         "Mapping is not a conformance verdict. See [scope and verification](README.md).",
         "",
         f"All {len(critical)} applicable guard, I/O and evidence MUST / MUST NOT statements "
-        "in §16.6, §17 and Appendix F have named negative cases. Conditional signing "
+        "in §16.6, §17 and Appendix F have distinct named positive and negative cases. Conditional signing "
         "requirements (F.5) remain in the backlog, not waived.",
         "",
     ]

@@ -1,14 +1,14 @@
 # Specification coverage
 
-102 of 211 extracted statements map to named tests (48%); 0 waived.
+110 of 211 extracted statements map to named tests (52%); 0 waived.
 Mapping is not a conformance verdict. See [scope and verification](README.md).
 
-All 30 applicable guard, I/O and evidence MUST / MUST NOT statements in §16.6, §17 and Appendix F have named negative cases. Conditional signing requirements (F.5) remain in the backlog, not waived.
+All 30 applicable guard, I/O and evidence MUST / MUST NOT statements in §16.6, §17 and Appendix F have distinct named positive and negative cases. Conditional signing requirements (F.5) remain in the backlog, not waived.
 
 | Risk class | Total | Mapped | Waived | Unmapped |
 |---|---:|---:|---:|---:|
-| safety | 128 | 79 | 0 | 49 |
-| interoperability | 73 | 23 | 0 | 50 |
+| safety | 128 | 82 | 0 | 46 |
+| interoperability | 73 | 28 | 0 | 45 |
 | other | 10 | 0 | 0 | 10 |
 
 | Chapter | Total | Mapped | Waived | Unmapped |
@@ -16,11 +16,11 @@ All 30 applicable guard, I/O and evidence MUST / MUST NOT statements in §16.6, 
 | §2 | 10 | 0 | 0 | 10 |
 | §3 | 3 | 1 | 0 | 2 |
 | §4 | 4 | 0 | 0 | 4 |
-| §5 | 9 | 2 | 0 | 7 |
+| §5 | 9 | 5 | 0 | 4 |
 | §6 | 4 | 0 | 0 | 4 |
 | §7 | 15 | 5 | 0 | 10 |
 | §8 | 1 | 1 | 0 | 0 |
-| §9 | 11 | 3 | 0 | 8 |
+| §9 | 11 | 5 | 0 | 6 |
 | §10 | 7 | 0 | 0 | 7 |
 | §11 | 7 | 3 | 0 | 4 |
 | §12 | 17 | 9 | 0 | 8 |
@@ -29,7 +29,7 @@ All 30 applicable guard, I/O and evidence MUST / MUST NOT statements in §16.6, 
 | §15 | 3 | 3 | 0 | 0 |
 | §16 | 65 | 38 | 0 | 27 |
 | §17 | 5 | 5 | 0 | 0 |
-| §18 | 11 | 4 | 0 | 7 |
+| §18 | 11 | 7 | 0 | 4 |
 | §19 | 1 | 0 | 0 | 1 |
 | §20 | 2 | 0 | 0 | 2 |
 | Appendix A | 1 | 0 | 0 | 1 |

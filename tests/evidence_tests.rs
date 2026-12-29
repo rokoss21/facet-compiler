@@ -296,6 +296,42 @@ fn test_json_is_machine_readable_even_without_matches() {
 }
 
 #[test]
+fn default_visibility_is_repeatable_in_tests_without_granting_calls() {
+    let case = Fixture::new("default-visibility");
+    fs::write(
+        case.0.join("main.facet"),
+        r#"@interface Catalog
+  fn stock() -> string (effect="read")
+@system
+  tools: [$Catalog]
+  content: "inventory"
+@test "defaults"
+  assert:
+    - "canonical.tools[0].name == \"Catalog.stock\""
+    - "execution.provenance.events[0].decision == \"allowed\""
+    - "execution.provenance.events[1].decision == \"allowed\""
+"#,
+    )
+    .unwrap();
+    for mode in ["--pure", "--exec"] {
+        let mut first = None;
+        for _ in 0..2 {
+            let report = case.invoke("test", &["--output", "json", mode], true);
+            let raw = report["tests"][0]["execution"].as_str().unwrap();
+            assert_eq!(first.get_or_insert(raw.to_string()), raw);
+            let evidence: Value = serde_json::from_str(raw).unwrap();
+            let events = evidence["provenance"]["events"].as_array().unwrap();
+            assert_eq!(events.len(), 2);
+            for (i, op) in ["message_emit", "tool_expose"].into_iter().enumerate() {
+                assert_eq!(events[i]["op"], op);
+                assert_eq!(events[i]["seq"], i + 1);
+                assert_eq!(events[i].get("policy_rule_id"), Some(&Value::Null));
+            }
+        }
+    }
+}
+
+#[test]
 fn test_default_read_denial_is_repeatable_without_a_call_grant() {
     let case = Fixture::new("default");
     fs::write(
@@ -337,6 +373,18 @@ fn test_assertions_and_reports_share_resolved_evidence_even_on_denial() {
     let expected_source = TEST_DOC.replace("@import \"tools.facet\"\n", TOOLS);
     let expected_hash = format!("sha256:{:x}", Sha256::digest(expected_source.as_bytes()));
     assert_eq!(canonical["metadata"]["document_hash"], expected_hash);
+    assert_eq!(canonical["metadata"]["policy_version"], "1");
+    assert_eq!(canonical["metadata"]["facet_version"], "2.1.3");
+    assert_eq!(canonical["metadata"]["mode"], "exec");
+    assert_eq!(canonical["metadata"]["profile"], "hypervisor");
+    assert!(canonical["metadata"]["target_provider_id"].is_string());
+    assert!(canonical["metadata"]["host_profile_id"].is_string());
+    assert!(canonical["metadata"]["budget_units"].is_u64());
+    assert_eq!(canonical["tools"], json!([]));
+    assert_eq!(
+        canonical["messages"],
+        json!([{"role": "system", "content": "Check catalog."}])
+    );
 
     let mut first = None;
     for mode in ["exec", "exec", "pure"] {

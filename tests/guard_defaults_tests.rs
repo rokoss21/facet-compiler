@@ -69,6 +69,150 @@ fn unguarded_public_routes_cannot_dispatch_even_registered_handlers() {
 }
 
 #[test]
+fn explicit_effect_grants_enter_one_handler_after_recording() {
+    for effect in [
+        "read",
+        "write",
+        "payment",
+        "filesystem",
+        "external",
+        "network",
+    ] {
+        let source = format!("@interface Orders\n  fn reserve() -> string (effect=\"{effect}\")\n");
+        let doc = fct_parser::parse_document(&source).unwrap();
+        let fct_ast::FacetNode::Interface(api) = &doc.blocks[0] else {
+            panic!("interface")
+        };
+        let contract =
+            fct_validator::ToolContract::from_signature(&api.name, &api.functions[0]).unwrap();
+        let mut executor = ToolExecutor::new();
+        executor.register_contract(contract, String::new()).unwrap();
+        let step = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&step);
+        executor
+            .register_handler("Orders.reserve".into(), move |_| {
+                assert_eq!(counter.fetch_add(1, Ordering::SeqCst), 1);
+                Ok(ValueNode::String("mock".into()))
+            })
+            .unwrap();
+        let policy = raw_policy(&format!(
+            r#"  allow: [{{id: "approved", op: "tool_call", name: "Orders.reserve", effect: "{effect}"}}]"#
+        ));
+        let invocation = ToolInvocation {
+            tool_name: "Orders.reserve".into(),
+            arguments: HashMap::new(),
+            invocation_id: None,
+        };
+        executor
+            .execute_recorded(
+                invocation,
+                Some(&policy),
+                None,
+                "exec",
+                "local.default.v1",
+                Some(effect),
+                |event| {
+                    assert_eq!(event.decision, "allowed");
+                    assert_eq!(event.policy_rule_id.as_deref(), Some("approved"));
+                    assert_eq!(event.effect_class.as_deref(), Some(effect));
+                    assert_eq!(event.error_code, None);
+                    assert_eq!(step.fetch_add(1, Ordering::SeqCst), 0);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(step.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[test]
+fn tool_input_digest_uses_jcs_numbers_and_utf16_key_order() {
+    use fct_ast::ScalarValue;
+    use sha2::{Digest, Sha256};
+    let float = |v| ValueNode::Scalar(ScalarValue::Float(v));
+    let labels = ValueNode::Map(OrderedMap::from([
+        ("\u{e000}".into(), ValueNode::String("second".into())),
+        ("\u{1f600}".into(), ValueNode::String("first".into())),
+    ]));
+    let invocation = ToolInvocation {
+        tool_name: "Orders.quote".into(),
+        arguments: HashMap::from([
+            ("labels".into(), labels),
+            (
+                "elements".into(),
+                ValueNode::List(vec![float(-0.0), float(1e20), float(1e21)]),
+            ),
+            ("amount".into(), float(1e-7)),
+        ]),
+        invocation_id: None,
+    };
+    // Explicit JCS bytes, not serde_json::Value's ordering or the production canonicalizer.
+    let canonical = concat!(
+        r#"{"args":{"amount":1e-7,"elements":[0,100000000000000000000,1e+21],"labels":{"#,
+        "\"\u{1f600}\":\"first\",\"\u{e000}\":\"second\"",
+        r#"}},"facet_version":"2.1.3","fn":"quote","host_profile_id":"local.default.v1","interface":"Orders"}"#
+    );
+    let policy = raw_policy(r#"  allow: [{op: "tool_call", name: "Orders.quote"}]"#);
+    let executor = ToolExecutor::new();
+    for (rules, expected) in [(Some(&policy), "allowed"), (None, "denied")] {
+        let event = executor
+            .evaluate_tool_call_guard(
+                &invocation,
+                rules,
+                None,
+                "exec",
+                "local.default.v1",
+                Some("read"),
+            )
+            .unwrap();
+        assert_eq!(event.decision, expected);
+        assert_eq!(
+            event.input_hash,
+            format!("sha256:{:x}", Sha256::digest(canonical.as_bytes()))
+        );
+    }
+}
+
+#[test]
+fn nonfinite_tool_arguments_cannot_reach_a_handler_or_be_hashed_as_null() {
+    let mut executor = ToolExecutor::new();
+    let policy = raw_policy(r#"  allow: [{op: "tool_call", name: "Orders.quote"}]"#);
+    executor
+        .register_tool(fct_engine::ToolDefinition {
+            name: "Orders.quote".into(),
+            description: String::new(),
+            input_schema: serde_json::json!({}),
+            output_schema: None,
+        })
+        .unwrap();
+    executor
+        .register_handler("Orders.quote".into(), |_| {
+            panic!("invalid input was dispatched")
+        })
+        .unwrap();
+    for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        let invocation = ToolInvocation {
+            tool_name: "Orders.quote".into(),
+            arguments: HashMap::from([(
+                "amount".into(),
+                ValueNode::Scalar(fct_ast::ScalarValue::Float(value)),
+            )]),
+            invocation_id: None,
+        };
+        let result = executor.execute_recorded(
+            invocation,
+            Some(&policy),
+            None,
+            "exec",
+            "local.default.v1",
+            Some("read"),
+            |_| panic!("non-canonical input was recorded"),
+        );
+        assert!(result.unwrap_err().to_string().contains("Invalid float"));
+    }
+}
+
+#[test]
 fn typed_executor_does_not_accept_a_substituted_effect() {
     use fct_ast::FacetNode;
     use fct_engine::ToolDefinition;

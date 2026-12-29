@@ -77,6 +77,19 @@ class SpecSyncTests(unittest.TestCase):
         self.check_mapping(lambda m: m["316cae5a787dd2dc"].update(
             negative="fake::absent"), "Missing negative case")
 
+    def test_critical_positive_case_is_required(self):
+        self.check_mapping(lambda m: m["316cae5a787dd2dc"].pop("positive"),
+                           "Missing positive case")
+
+    def test_critical_positive_case_must_be_a_mapped_test(self):
+        self.check_mapping(lambda m: m["316cae5a787dd2dc"].update(
+            positive="fake::absent"), "Missing positive case")
+
+    def test_a_single_test_cannot_fill_both_roles(self):
+        rid = "316cae5a787dd2dc"
+        self.check_mapping(lambda m: m[rid].update(positive=m[rid]["negative"]),
+                           "Distinct positive and negative tests required")
+
     def test_deleting_a_critical_mapping_fails_even_without_baseline(self):
         path = self.docs / "coverage.json"
         mapping = json.loads(path.read_text(encoding="utf-8"))
@@ -139,6 +152,13 @@ class SpecSyncTests(unittest.TestCase):
                     run_mapped({"guard::denied"})
                 self.assertIn("--exact", run.call_args.args[0])
                 self.assertIn("--offline", run.call_args.args[0])
+
+    def test_one_passing_case_cannot_hide_an_ignored_partner(self):
+        with patch("subprocess.run") as run:
+            stdout = "test allowed ... ignored\ntest denied ... ok\n"
+            run.return_value = subprocess.CompletedProcess([], 0, stdout, "")
+            with self.assertRaisesRegex(ValueError, "did not pass: .*allowed"):
+                run_mapped({"guard::allowed", "guard::denied"})
 
     def test_invalid_mapping_does_not_write_a_report(self):
         target = self.root / "report.md"

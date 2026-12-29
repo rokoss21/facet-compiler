@@ -13,6 +13,53 @@ fn unique_temp_subdir(prefix: &str) -> String {
 }
 
 #[test]
+fn nested_relative_imports_stay_local_and_reproducible() {
+    use std::process::Command;
+    let dir = std::env::temp_dir().join(unique_temp_subdir("nested_ok"));
+    let root = dir.join("root");
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::write(root.join("main.facet"), "@import \"sub/first.facet\"\n").unwrap();
+    fs::write(root.join("sub/first.facet"), "@import \"leaf.facet\"\n").unwrap();
+    fs::write(root.join("sub/leaf.facet"), "@user\n  content: \"ok\"\n").unwrap();
+    for base in [&dir, &root] {
+        fs::write(
+            base.join("leaf.facet"),
+            "@user\n  content: \"wrong root\"\n",
+        )
+        .unwrap();
+    }
+    let mut first = None;
+    for marker in ["untrusted_one", "untrusted_two"] {
+        for cmd in ["build", "run"] {
+            let mut cli = Command::new(env!("CARGO_BIN_EXE_facet-fct"));
+            cli.current_dir(&dir).env("FACET_UNTRUSTED", marker).args([
+                cmd,
+                "--input",
+                "root/main.facet",
+            ]);
+            if cmd == "run" {
+                cli.args(["--format", "json", "--pure"]);
+            }
+            let result = cli.output().unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(!String::from_utf8_lossy(&result.stdout).contains(marker));
+            if cmd == "run" {
+                let request: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+                assert_eq!(
+                    request["messages"],
+                    serde_json::json!([{"role":"user","content":"ok"}])
+                );
+                assert_eq!(
+                    first.get_or_insert_with(|| result.stdout.clone()),
+                    &result.stdout
+                );
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn compile_and_run_limit_imports_to_the_same_hermetic_root() {
     use std::process::Command;
     let dir = std::env::temp_dir().join(unique_temp_subdir("boundary"));

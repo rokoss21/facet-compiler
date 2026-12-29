@@ -46,7 +46,7 @@ python3 scripts/extract_requirements.py \
   --out docs/conformance/requirements.json
 ```
 
-## Risk and negative cases
+## Risk and paired cases
 
 [Risk inventory](risk.json) assigns each extracted ID to exactly one group:
 
@@ -62,13 +62,22 @@ severity of a known bug. Classifications are review inputs, not generated
 from the presence of tests.
 
 The **blocking subset** is the applicable MUST and MUST NOT statements of
-§16.6, §17 and Appendix F in the pinned offline build. Each requires a
-`negative` test name also present in its `tests` list. For example:
+§16.6, §17 and Appendix F in the pinned offline build. Each requires two
+distinct names in its `tests` list. The `positive` case exercises the
+permitted path or a valid artifact. The `negative` case challenges the
+boundary, for example with a missing grant or altered evidence. A test
+can provide evidence for multiple statements. For example, for default
+denial of Level 1/2 lens calls in Exec:
 
 ```json
 {
   "2955b348b8de1b20": {
-    "tests": ["guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow"],
+    "tests": [
+      "guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow",
+      "guard_defaults_tests::guarded_arguments_use_materialized_values_for_hash_cache_and_gas",
+      "guard_defaults_tests::nested_calls_have_independent_permissions_and_pure_mode_checks"
+    ],
+    "positive": "guard_defaults_tests::guarded_arguments_use_materialized_values_for_hash_cache_and_gas",
     "negative": "guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow"
   }
 }
@@ -90,8 +99,10 @@ exposing a schema with granting permission to invoke it.
 The tests cover recorded inputs and synthetic handlers. The import fixture
 does not prove process isolation. The [source-level lens cases](../../tests/guard_defaults_tests.rs)
 check argument evaluation, gas, cache identity and zero dispatch on denial.
-A mapping alone cannot tell
-whether a test checks every clause. Review the assertions as well as the IDs.
+The input-hash fixtures include UTF-16 key ordering, number formatting and
+rejection of non-finite values. These are focused regressions, not a full
+JCS suite. Review the assertions as well as the IDs: a mapping alone
+cannot tell whether a test checks every clause.
 
 ## Verify and update
 
@@ -109,8 +120,8 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
-stale files, duplicate or missing risk assignments, missing tests, lost
-critical negatives and fewer than **102** mapped statements. `--baseline`
+stale files, duplicate or missing risk assignments, missing tests, incomplete
+or identical critical pairs and fewer than **110** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 
