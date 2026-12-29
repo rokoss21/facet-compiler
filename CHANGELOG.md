@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 ## [Unreleased]
 
 ### Added
+- **Typed operations (review build).** The renderer and recorded executor
+  share a resolved descriptor, including a closed argument object, result
+  schema, effect and a versioned digest. Typed registrations reject schema
+  mismatches and overlapping JSON kinds before dispatch. The v2.1.3 request
+  shape and Appendix F seed are unchanged.
 - **Native Anthropic Messages adapter (offline).** Ordered system text blocks,
   canonical tool identity, unchanged input schemas, and recorded replay through
   `facet-fct agent --provider anthropic-messages --model claude-test`.

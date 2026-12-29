@@ -7,6 +7,7 @@
 use crate::errors::{EngineError, EngineResult};
 use crate::r_dag::ExecutionGuardDecision;
 use fct_ast::{FunctionSignature, OrderedMap, ScalarValue, ValueNode, FACET_VERSION};
+use fct_validator::{ToolContract, ValidationError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -71,7 +72,7 @@ struct ToolPolicyDecision {
 pub struct ToolExecutor {
     /// Registered tools
     tools: HashMap<String, ToolDefinition>,
-    signatures: HashMap<String, FunctionSignature>,
+    contracts: HashMap<String, ToolContract>,
     /// Tool handlers (runtime implementations)
     handlers: HashMap<String, ToolHandler>,
 }
@@ -81,7 +82,7 @@ impl ToolExecutor {
     pub fn new() -> Self {
         Self {
             tools: HashMap::new(),
-            signatures: HashMap::new(),
+            contracts: HashMap::new(),
             handlers: HashMap::new(),
         }
     }
@@ -98,28 +99,51 @@ impl ToolExecutor {
         Ok(())
     }
 
-    /// Bind an exposed tool to its resolved, type-checked interface function.
+    /// Hosts supplying a definition must match both directions of the contract.
     pub fn register_interface_tool(
         &mut self,
         tool: ToolDefinition,
         signature: &FunctionSignature,
     ) -> EngineResult<()> {
-        if tool.name.split_once('.').map(|(_, name)| name) != Some(signature.name.as_str()) {
+        let (interface, _) =
+            tool.name
+                .split_once('.')
+                .ok_or_else(|| EngineError::ConstraintViolation {
+                    message: "Expected a qualified tool name".into(),
+                })?;
+        let contract =
+            ToolContract::from_signature(interface, signature).map_err(contract_error)?;
+        if tool.name != contract.name()
+            || &tool.input_schema != contract.input_schema()
+            || tool.output_schema.as_ref() != Some(contract.output_schema())
+        {
             return Err(EngineError::ConstraintViolation {
-                message: "Mismatched tool and interface function".into(),
+                message: "Tool definition does not match the resolved signature".into(),
             });
         }
-        if !signature
-            .effect
-            .as_deref()
-            .is_some_and(crate::r_dag::is_valid_effect_class)
-        {
-            return Err(EngineError::InvalidEffectDeclaration { message: tool.name });
-        }
-        let name = tool.name.clone();
-        self.register_tool(tool)?;
-        self.signatures.insert(name, signature.clone());
+        self.register_contract(contract, tool.description)
+    }
+
+    /// Register a descriptor from the renderer's allowed exposure set.
+    pub fn register_contract(
+        &mut self,
+        contract: ToolContract,
+        description: String,
+    ) -> EngineResult<()> {
+        contract.validate_dispatch().map_err(contract_error)?;
+        let name = contract.name().to_owned();
+        self.register_tool(ToolDefinition {
+            name: name.clone(),
+            description,
+            input_schema: contract.input_schema().clone(),
+            output_schema: Some(contract.output_schema().clone()),
+        })?;
+        self.contracts.insert(name, contract);
         Ok(())
+    }
+
+    pub fn contract(&self, name: &str) -> Option<&ToolContract> {
+        self.contracts.get(name)
     }
 
     /// Register a tool handler (runtime implementation)
@@ -155,13 +179,12 @@ impl ToolExecutor {
             });
         }
 
-        if let Some(signature) = self.signatures.get(&invocation.tool_name) {
-            fct_validator::validate_tool_arguments(signature, &invocation.arguments).map_err(
-                |violation| EngineError::InvalidArguments {
+        if let Some(contract) = self.contract(&invocation.tool_name) {
+            fct_validator::validate_tool_arguments(contract.signature(), &invocation.arguments)
+                .map_err(|violation| EngineError::InvalidArguments {
                     name: invocation.tool_name.clone(),
                     violation,
-                },
-            )?;
+                })?;
         }
         if !self.handlers.contains_key(&invocation.tool_name) {
             return Err(EngineError::ExecutionError {
@@ -183,9 +206,8 @@ impl ToolExecutor {
         effect_class: Option<&str>,
     ) -> EngineResult<ExecutionGuardDecision> {
         let registered_effect = self
-            .signatures
-            .get(&invocation.tool_name)
-            .and_then(|signature| signature.effect.as_deref());
+            .contract(&invocation.tool_name)
+            .map(ToolContract::effect);
         let conflicting_effect = registered_effect.is_some() && registered_effect != effect_class;
         let effect_class = registered_effect.or(effect_class);
         let mut decision =
@@ -305,8 +327,8 @@ impl ToolExecutor {
         // Execute handler
         match handler(&invocation) {
             Ok(result) => {
-                if let Some(signature) = self.signatures.get(&invocation.tool_name) {
-                    fct_validator::validate_tool_result(signature, &result).map_err(
+                if let Some(contract) = self.contract(&invocation.tool_name) {
+                    fct_validator::validate_tool_result(contract.signature(), &result).map_err(
                         |violation| EngineError::InvalidResult {
                             name: invocation.tool_name.clone(),
                             violation,
@@ -345,6 +367,22 @@ impl ToolExecutor {
                 })
             })
             .collect()
+    }
+}
+
+fn contract_error(error: ValidationError) -> EngineError {
+    match error {
+        ValidationError::InvalidEffectDeclaration { message } => {
+            EngineError::InvalidEffectDeclaration { message }
+        }
+        ValidationError::ConstraintViolation { constraint, value } => {
+            EngineError::ConstraintViolation {
+                message: format!("{constraint}: {value}"),
+            }
+        }
+        other => EngineError::ConstraintViolation {
+            message: other.to_string(),
+        },
     }
 }
 

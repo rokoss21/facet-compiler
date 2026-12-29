@@ -8,6 +8,7 @@ use fct_ast::{
     POLICY_VERSION,
 };
 use fct_engine::AllocationResult;
+use fct_validator::ToolContract;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -16,6 +17,9 @@ use thiserror::Error;
 /// Errors that can occur during rendering
 #[derive(Error, Debug)]
 pub enum RenderError {
+    #[error(transparent)]
+    Interface(#[from] fct_validator::ValidationError),
+
     #[error("Invalid section type: {0}")]
     InvalidSectionType(String),
 
@@ -48,6 +52,8 @@ pub struct RenderContext {
 pub struct RenderOutput {
     pub payload: CanonicalPayload,
     pub guard_decisions: Vec<GuardDecision>,
+    /// Host-only descriptors in exactly the same order as the visible tools.
+    pub tool_contracts: Vec<ToolContract>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -333,14 +339,17 @@ impl Renderer {
         payload.messages.extend(assistant_messages);
 
         // Extract tool definitions from @interface blocks
-        let (tools, mut tool_guard_decisions) = extract_included_tools(
+        let (tool_contracts, mut tool_guard_decisions) = extract_included_tools(
             document,
             &mode,
             &host_profile_id,
             computed_vars.as_ref(),
             Some(&system_included),
         )?;
-        payload.tools = tools;
+        payload.tools = tool_contracts
+            .iter()
+            .map(ToolDefinition::try_from)
+            .collect::<Result<_, _>>()?;
         let mut guard_decisions = Vec::new();
         guard_decisions.append(&mut message_guard_decisions);
         guard_decisions.append(&mut tool_guard_decisions);
@@ -351,6 +360,7 @@ impl Renderer {
         Ok(RenderOutput {
             payload,
             guard_decisions,
+            tool_contracts,
         })
     }
 }
@@ -628,6 +638,23 @@ pub struct ToolDefinition {
     pub parameters: ParametersSchema,
 }
 
+impl TryFrom<&ToolContract> for ToolDefinition {
+    type Error = RenderError;
+
+    fn try_from(contract: &ToolContract) -> Result<Self, Self::Error> {
+        let name = contract.name();
+        let (interface, function) = name
+            .split_once('.')
+            .ok_or_else(|| RenderError::ConversionError("Invalid tool name".into()))?;
+        Ok(Self {
+            name: name.into(),
+            description: format!("Function {function} of interface {interface}"),
+            // The 2.1.3 wire shape omits root closure; dispatch uses the full schema.
+            parameters: serde_json::from_value(contract.input_schema().clone())?,
+        })
+    }
+}
+
 /// Parameters schema for functions
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ParametersSchema {
@@ -789,7 +816,7 @@ fn extract_tools_with_guard(
     mode: &str,
     host_profile_id: &str,
     computed_vars: Option<&HashMap<String, ValueNode>>,
-) -> Result<(Vec<ToolDefinition>, Vec<GuardDecision>), RenderError> {
+) -> Result<(Vec<ToolContract>, Vec<GuardDecision>), RenderError> {
     extract_included_tools(document, mode, host_profile_id, computed_vars, None)
 }
 
@@ -799,7 +826,7 @@ fn extract_included_tools(
     host_profile_id: &str,
     computed_vars: Option<&HashMap<String, ValueNode>>,
     system_included: Option<&[bool]>,
-) -> Result<(Vec<ToolDefinition>, Vec<GuardDecision>), RenderError> {
+) -> Result<(Vec<ToolContract>, Vec<GuardDecision>), RenderError> {
     let mut tools = Vec::new();
     let mut guard_decisions = Vec::new();
     let mut seq = 1usize;
@@ -871,13 +898,13 @@ fn extract_included_tools(
             if has_tool_refs && !referenced_interfaces.contains(&interface_block.name) {
                 continue;
             }
-            // Convert FACET interface to OpenAI function format
             for function in &interface_block.functions {
-                let canonical_name = format!("{}.{}", interface_block.name, function.name);
+                let contract = ToolContract::from_signature(&interface_block.name, function)?;
+                let canonical_name = contract.name().to_owned();
                 let guard = evaluate_tool_expose(
                     effective_policy.as_ref(),
                     &canonical_name,
-                    function.effect.as_deref(),
+                    Some(contract.effect()),
                     mode,
                     computed_vars,
                 )?;
@@ -886,7 +913,7 @@ fn extract_included_tools(
                     seq,
                     op: "tool_expose".to_string(),
                     name: canonical_name.clone(),
-                    effect_class: function.effect.clone(),
+                    effect_class: Some(contract.effect().to_owned()),
                     mode: mode.to_string(),
                     decision: if guard.allowed {
                         "allowed".to_string()
@@ -911,32 +938,7 @@ fn extract_included_tools(
                     continue;
                 }
 
-                let mut properties = serde_json::Map::new();
-                let mut required = Vec::new();
-
-                for param in &function.params {
-                    // Convert FACET parameter to JSON schema property
-                    let param_schema = type_node_to_json_schema(&param.type_node)?;
-                    properties.insert(param.name.clone(), param_schema);
-
-                    // For now, assume all parameters are required
-                    // In a real implementation, we'd handle optional parameters
-                    required.push(param.name.clone());
-                }
-
-                let tool = ToolDefinition {
-                    name: canonical_name.clone(),
-                    description: format!(
-                        "Function {} of interface {}",
-                        function.name, interface_block.name
-                    ),
-                    parameters: ParametersSchema {
-                        schema_type: "object".to_string(),
-                        properties,
-                        required,
-                    },
-                };
-                tools.push(tool);
+                tools.push(contract);
             }
         }
     }
@@ -948,61 +950,7 @@ fn extract_included_tools(
 pub fn type_node_to_json_schema(
     type_node: &fct_ast::TypeNode,
 ) -> Result<serde_json::Value, RenderError> {
-    match type_node {
-        fct_ast::TypeNode::Primitive(primitive) => {
-            match primitive.as_str() {
-                "string" | "String" => Ok(serde_json::json!({"type": "string"})),
-                "int" | "Int" => Ok(serde_json::json!({"type": "integer"})),
-                "float" | "Float" => Ok(serde_json::json!({"type": "number"})),
-                "bool" | "Bool" => Ok(serde_json::json!({"type": "boolean"})),
-                "null" | "Null" => Ok(serde_json::json!({"type": "null"})),
-                "any" | "Any" => Ok(serde_json::json!({})),
-                _ => Ok(serde_json::json!({"type": "string"})), // fallback for legacy unknown primitives
-            }
-        }
-        fct_ast::TypeNode::Struct(fields) => {
-            let mut properties = serde_json::Map::new();
-            let mut required = Vec::new();
-            for (field_name, field_type) in fields {
-                properties.insert(field_name.clone(), type_node_to_json_schema(field_type)?);
-                required.push(field_name.clone());
-            }
-            Ok(serde_json::json!({
-                "type": "object",
-                "properties": properties,
-                "required": required,
-                "additionalProperties": false
-            }))
-        }
-        fct_ast::TypeNode::List(item_type) => Ok(serde_json::json!({
-            "type": "array",
-            "items": type_node_to_json_schema(item_type)?
-        })),
-        fct_ast::TypeNode::Map(value_type) => Ok(serde_json::json!({
-            "type": "object",
-            "additionalProperties": type_node_to_json_schema(value_type)?
-        })),
-        fct_ast::TypeNode::Union(types) => {
-            let mut one_of = Vec::new();
-            for ty in types {
-                one_of.push(type_node_to_json_schema(ty)?);
-            }
-            Ok(serde_json::json!({
-                "oneOf": one_of
-            }))
-        }
-        fct_ast::TypeNode::Embedding { size } => Ok(serde_json::json!({
-            "type": "array",
-            "items": { "type": "number" },
-            "minItems": size,
-            "maxItems": size
-        })),
-        // Appendix D does not define image/audio mapping; keep deterministic fallback.
-        fct_ast::TypeNode::Image { .. } | fct_ast::TypeNode::Audio { .. } => {
-            // For now, render complex types as their string representation
-            Ok(serde_json::json!({"type": "complex", "description": format!("{:?}", type_node)}))
-        }
-    }
+    Ok(fct_validator::type_node_to_json_schema(type_node)?)
 }
 
 #[derive(Debug, Clone)]

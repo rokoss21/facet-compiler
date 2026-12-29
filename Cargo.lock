@@ -666,6 +666,7 @@ dependencies = [
  "fct-ast",
  "fct-engine",
  "fct-std",
+ "fct-validator",
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
@@ -707,6 +708,9 @@ dependencies = [
  "fct-std",
  "regex",
  "serde",
+ "serde_json",
+ "serde_json_canonicalizer",
+ "sha2",
  "thiserror",
 ]
 

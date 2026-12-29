@@ -1142,29 +1142,7 @@ fn matcher_matches(pattern: &str, value: &str) -> bool {
     }
 }
 
-pub(crate) fn is_valid_effect_class(effect: &str) -> bool {
-    matches!(
-        effect,
-        "read" | "write" | "external" | "payment" | "filesystem" | "network"
-    ) || {
-        let mut parts = effect.split('.');
-        matches!(parts.next(), Some("x"))
-            && parts.next().map(is_identifier).unwrap_or(false)
-            && parts.next().map(is_identifier).unwrap_or(false)
-            && parts.next().is_none()
-    }
-}
-
-fn is_identifier(s: &str) -> bool {
-    let mut chars = s.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !(first.is_ascii_alphabetic() || first == '_') {
-        return false;
-    }
-    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
+pub(crate) use fct_validator::is_valid_effect_class;
 
 fn value_nodes_to_json(items: &[ValueNode]) -> EngineResult<serde_json::Value> {
     let mut out = Vec::with_capacity(items.len());

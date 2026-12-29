@@ -1,7 +1,7 @@
 # Offline runtime review: trust and compatibility
 
 Engineering decision for BASE-10 / BASE-11 (R-01, R-09, R-16). Applies to
-the **local review branch**, not the published v0.1.4 binary. The
+the **review branch**, not the published v0.1.4 binary. The
 [manifest](baseline.json) pins the initial locked build and its upstream
 parent. It is not a release manifest for the current tip.
 
@@ -34,7 +34,7 @@ an OS sandbox. The following are required controls, not all implemented.
 ## Version decision
 
 1. Keep the current package version and FACET 2.1.3 / policy version `"1"`
-   while reviewing hardening for a possible 0.1.x patch. Keep the parser,
+   while reviewing hardening for a possible 0.1.x patch. Keep the grammar,
    request serialization and Appendix F chain format unchanged. Preserve
    historical artifacts. Do not overwrite an existing tag.
 2. Keep new FTS mappings, trusted predicates, continuation and lifecycle
@@ -55,7 +55,21 @@ visibility. For guarded execution, replace permissive contract defaults with sco
 `allow` rules. A separate `tool_expose` rule is not a call grant. Existing
 explicit deny rules still win.
 
-**Rust migration.** Use `register_interface_tool` and `execute_recorded`.
+**Typed operation review (SPEC-04, TYPE-01).** The host-only
+[RFC 0002 descriptor](https://github.com/rokoss21/facet-standard/tree/469d287c0a351265c855d77738b4c144571ef6f0/rfcs/0002-typed-operations)
+binds the canonical name, effect and ordered input and return schemas.
+The [golden fixture](../../tests/fixtures/typed_operations.json) is copied
+from that revision, not from a released standard. The renderer retains
+the v2.1.3 parameters projection. Root closure and the result schema stay
+on the host. Media return types with an effect now produce F452 (unmappable)
+rather than losing the function attribute and producing F456.
+
+**Rust migration.** Pass each `RenderOutput.tool_contracts` entry to
+`register_contract` with the corresponding description. If supplying a
+`ToolDefinition` via `register_interface_tool`, give the exact closed
+input schema and the declared output schema. The caller of this lower-level
+API is responsible for the interface namespace and exposure decision.
+Missing or substituted schemas fail before registration. Use `execute_recorded`.
 The executor validates the invocation, evaluates the guard and passes the
 decision to the host callback before the only handler dispatch. A callback
 error stops dispatch (F455). The CLI and test runner collect decisions in
@@ -68,12 +82,12 @@ policy nor an in-memory recording proves trusted identity or durable state.
 
 Build the old revision in a separate checkout. The upstream parent did
 not track a lockfile. Seed it from the review lock and let offline Cargo
-remove the added parser dev-dependency. Compare **outputs**, not executable file bytes.
+reconcile the workspace dependency lists. Compare **outputs**, not executable file bytes.
 With dependencies available locally, from the compiler root:
 
 ```bash
 base=$(jq -er '.upstream_snapshot["facet-compiler"].sha' docs/conformance/baseline.json)
-git diff --exit-code "$base" HEAD -- crates/fct-parser/src examples/spec \
+git diff --exit-code "$base" HEAD -- examples/spec \
   conformance/second_impl FACET-v2.1.3-Production-Language-Specification.md
 old=$(mktemp -d)
 git clone --no-local --no-checkout . "$old"

@@ -84,7 +84,7 @@ fn typed_executor_does_not_accept_a_substituted_effect() {
     let definition = ToolDefinition {
         name: name.into(),
         description: String::new(),
-        input_schema: serde_json::json!({"type":"object"}),
+        input_schema: serde_json::json!({"type":"object","properties":{},"required":[],"additionalProperties":false}),
         output_schema: Some(serde_json::json!({"type":"string"})),
     };
     let signature = &api.functions[0];

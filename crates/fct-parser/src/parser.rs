@@ -337,6 +337,11 @@ fn parse_media_constraints(input: SpanInput, image: bool) -> ParseResult<TypeNod
             }
 
             let (after_key, key) = identifier(after_ws)?;
+            // After a bare media return type these are function attributes,
+            // not media constraints. Leave the parentheses for interface_fn.
+            if key == "effect" {
+                break;
+            }
             let (after_key, _) = multispace0(after_key)?;
             let (after_eq, _) = char('=')(after_key)?;
             let (after_eq, _) = multispace0(after_eq)?;

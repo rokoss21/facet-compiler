@@ -29,7 +29,7 @@ use tracing::info;
 pub(crate) struct CompiledContract {
     pub payload: CanonicalPayload,
     pub guard_decisions: Vec<GuardDecision>,
-    pub resolved: FacetDocument,
+    pub tool_contracts: Vec<fct_validator::ToolContract>,
     pub computed_vars: std::collections::HashMap<String, fct_ast::ValueNode>,
     pub effective_policy: Option<fct_ast::OrderedMap<String, fct_ast::ValueNode>>,
 }
@@ -110,7 +110,7 @@ pub(crate) fn compile_contract(
     Ok(CompiledContract {
         payload: render_output.payload,
         guard_decisions,
-        resolved,
+        tool_contracts: render_output.tool_contracts,
         computed_vars: exec_ctx.variables.clone(),
         effective_policy: exec_ctx.effective_policy.clone(),
     })

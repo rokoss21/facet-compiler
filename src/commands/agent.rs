@@ -12,10 +12,9 @@
 
 use anyhow::{Context, Result};
 use fct_adapter::{AdapterError, AnthropicMessagesAdapter, OpenAiCompatAdapter, ProviderAdapter};
-use fct_ast::{FacetNode, OrderedMap, ScalarValue, ValueNode};
+use fct_ast::{OrderedMap, ScalarValue, ValueNode};
 use fct_engine::{
-    EngineError, ExecutionGuardDecision, ExecutionMode, ToolDefinition, ToolExecutor,
-    ToolInvocation,
+    EngineError, ExecutionGuardDecision, ExecutionMode, ToolExecutor, ToolInvocation,
 };
 use fct_render::{CanonicalMessage, CanonicalPayload, Content, GuardDecision};
 use serde::{Deserialize, Serialize};
@@ -318,7 +317,6 @@ pub fn drive(
 
     let mut payload = compiled.payload;
     let mut decisions = compiled.guard_decisions;
-    let document = compiled.resolved;
     let policy = compiled.effective_policy;
     let computed_vars = compiled.computed_vars;
 
@@ -326,31 +324,15 @@ pub fn drive(
 
     // A GuardDecision records permission, not whether a handler actually ran.
     let dispatch_count = Arc::new(AtomicUsize::new(0));
-    let mut signatures = HashMap::new();
-    for node in &document.blocks {
-        if let FacetNode::Interface(interface) = node {
-            for function in &interface.functions {
-                signatures.insert(format!("{}.{}", interface.name, function.name), function);
-            }
-        }
-    }
-    // A mock result or a declaration alone must never widen canonical.tools.
-    for tool in &payload.tools {
+    // The renderer filters descriptors and canonical schemas in the same pass.
+    anyhow::ensure!(
+        payload.tools.len() == compiled.tool_contracts.len(),
+        "mismatched tool count"
+    );
+    for (tool, contract) in payload.tools.iter().zip(compiled.tool_contracts) {
         let name = &tool.name;
-        let signature = signatures
-            .get(name)
-            .context("exposed tool lacks a declaration")?;
-        executor.register_interface_tool(
-            ToolDefinition {
-                name: name.clone(),
-                description: tool.description.clone(),
-                input_schema: serde_json::to_value(&tool.parameters)?,
-                output_schema: Some(fct_render::type_node_to_json_schema(
-                    &signature.return_type,
-                )?),
-            },
-            signature,
-        )?;
+        anyhow::ensure!(name == contract.name(), "mismatched exposed tool");
+        executor.register_contract(contract, tool.description.clone())?;
         let Some(result) = tool_results.get(name) else {
             continue;
         };
@@ -400,7 +382,7 @@ pub fn drive(
         };
         for invocation in prepared {
             let name = invocation.tool_name.clone();
-            let effect = signatures[&name].effect.as_deref();
+            let effect = executor.contract(&name).map(|contract| contract.effect());
 
             let result = match executor.execute_recorded(
                 invocation,

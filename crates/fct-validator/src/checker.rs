@@ -3,13 +3,14 @@
 //! This module contains the main TypeChecker implementation for FACET validation.
 
 use crate::constraints::TypeConstraints;
+use crate::contract::{is_identifier, ToolContract};
 use crate::errors::{ValidationError, ValidationResult};
 use crate::types::FacetType;
 use crate::VarTypeDecl;
 use fct_ast::types::FacetType as AstFacetType;
 use fct_ast::{
     BodyNode, FacetBlock, FacetDocument, FacetNode, KeyValueNode, LensSignatureProvider,
-    LensSignatureRegistry, MapKeyKind, OrderedMap, ScalarValue, TypeNode, ValueNode,
+    LensSignatureRegistry, MapKeyKind, OrderedMap, ScalarValue, ValueNode,
 };
 use fct_resolver::{Resolver, ResolverConfig, ResolverError};
 use std::collections::{HashMap, HashSet};
@@ -745,41 +746,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                         ));
                     }
 
-                    let effect = func.effect.as_ref().ok_or_else(|| {
-                        ValidationError::InvalidEffectDeclaration {
-                            message: format!(
-                                "Missing required effect for {}.{}",
-                                interface.name, func.name
-                            ),
-                        }
-                    })?;
-                    if !Self::is_valid_effect_class(effect) {
-                        return Err(ValidationError::InvalidEffectDeclaration {
-                            message: format!(
-                                "Invalid effect '{}' for {}.{}",
-                                effect, interface.name, func.name
-                            ),
-                        });
-                    }
-
-                    Self::validate_interface_type_mappable(
-                        &func.return_type,
-                        &format!("{}.{} return type", interface.name, func.name),
-                    )?;
-
-                    let mut param_names = HashSet::new();
-                    for param in &func.params {
-                        if !param_names.insert(param.name.clone()) {
-                            return Err(Self::policy_err(
-                                "Duplicate parameter name in function",
-                                &format!("{}.{}.{}", interface.name, func.name, param.name),
-                            ));
-                        }
-                        Self::validate_interface_type_mappable(
-                            &param.type_node,
-                            &format!("{}.{}.{} parameter", interface.name, func.name, param.name),
-                        )?;
-                    }
+                    ToolContract::from_signature(&interface.name, func)?;
                 }
             }
         }
@@ -1386,7 +1353,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         match value {
             ValueNode::Map(map) => {
                 for (key, nested) in map {
-                    if !allow_string_keys && !Self::is_identifier(key) {
+                    if !allow_string_keys && !is_identifier(key) {
                         return Err(Self::policy_err(
                             "String-keyed maps are only allowed in @meta",
                             key,
@@ -1672,7 +1639,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
             "tool_expose" | "tool_call" => {
                 if name.ends_with(".*") {
                     let iface = &name[..name.len().saturating_sub(2)];
-                    if !Self::is_identifier(iface) {
+                    if !is_identifier(iface) {
                         return Err(Self::policy_err(
                             "Tool name wildcard matcher must be <InterfaceName>.*",
                             name,
@@ -1688,10 +1655,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                     let mut parts = name.split('.');
                     let iface = parts.next().unwrap_or_default();
                     let func = parts.next().unwrap_or_default();
-                    if parts.next().is_some()
-                        || !Self::is_identifier(iface)
-                        || !Self::is_identifier(func)
-                    {
+                    if parts.next().is_some() || !is_identifier(iface) || !is_identifier(func) {
                         return Err(Self::policy_err(
                             "Tool name must be canonical <InterfaceName>.<fn_name>",
                             name,
@@ -1717,10 +1681,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                 if candidate.is_empty() {
                     return Err(Self::policy_err("Lens matcher cannot be empty", name));
                 }
-                if !candidate
-                    .split('.')
-                    .all(|segment| Self::is_identifier(segment))
-                {
+                if !candidate.split('.').all(is_identifier) {
                     return Err(Self::policy_err(
                         "Lens name must be canonical identifier(.identifier)*",
                         name,
@@ -1930,81 +1891,10 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         }
     }
 
-    fn validate_interface_type_mappable(ty: &TypeNode, location: &str) -> ValidationResult<()> {
-        match ty {
-            TypeNode::Primitive(name) => match name.as_str() {
-                "string" | "int" | "float" | "bool" | "null" | "any" => Ok(()),
-                _ => Err(Self::policy_err(
-                    "Interface type is not mappable to JSON Schema (Appendix D)",
-                    location,
-                )),
-            },
-            TypeNode::Struct(fields) => {
-                for field_ty in fields.values() {
-                    Self::validate_interface_type_mappable(field_ty, location)?;
-                }
-                Ok(())
-            }
-            TypeNode::List(item_ty) | TypeNode::Map(item_ty) => {
-                Self::validate_interface_type_mappable(item_ty, location)
-            }
-            TypeNode::Union(types) => {
-                if types.is_empty() {
-                    return Err(Self::policy_err(
-                        "Union type must contain at least one member",
-                        location,
-                    ));
-                }
-                for member in types {
-                    Self::validate_interface_type_mappable(member, location)?;
-                }
-                Ok(())
-            }
-            TypeNode::Embedding { size } => {
-                if *size == 0 {
-                    return Err(Self::policy_err(
-                        "Embedding size must be a positive integer",
-                        location,
-                    ));
-                }
-                Ok(())
-            }
-            // Appendix D does not define JSON Schema mapping for these forms.
-            TypeNode::Image { .. } | TypeNode::Audio { .. } => Err(Self::policy_err(
-                "Interface type is not mappable to JSON Schema (Appendix D)",
-                location,
-            )),
-        }
-    }
-
     fn policy_err(constraint: &str, value: &str) -> ValidationError {
         ValidationError::ConstraintViolation {
             constraint: constraint.to_string(),
             value: value.to_string(),
-        }
-    }
-
-    fn is_identifier(s: &str) -> bool {
-        let mut chars = s.chars();
-        let Some(first) = chars.next() else {
-            return false;
-        };
-        if !(first.is_ascii_alphabetic() || first == '_') {
-            return false;
-        }
-        chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-    }
-
-    fn is_valid_effect_class(effect: &str) -> bool {
-        matches!(
-            effect,
-            "read" | "write" | "external" | "payment" | "filesystem" | "network"
-        ) || {
-            let mut parts = effect.split('.');
-            matches!(parts.next(), Some("x"))
-                && parts.next().map(Self::is_identifier).unwrap_or(false)
-                && parts.next().map(Self::is_identifier).unwrap_or(false)
-                && parts.next().is_none()
         }
     }
 }

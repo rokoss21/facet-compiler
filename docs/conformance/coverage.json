@@ -457,10 +457,28 @@
     ],
     "note": "§13.1 duplicate interface names raise F452"
   },
+  "3e89054d266566a3": {
+    "tests": ["tool_contract_tests::invalid_interface_names_and_duplicate_parameters_are_not_registrable", "tool_contract_tests::params_return_descriptor_parity"],
+    "note": "Reject invalid interface identifiers even on a host-constructed descriptor."
+  },
+  "6be669561c527be8": {
+    "tests": ["tool_contract_tests::invalid_interface_names_and_duplicate_parameters_are_not_registrable"],
+    "note": "A repeated parameter cannot overwrite the first property."
+  },
+  "8f8b60cd0f0f147c": {
+    "tests": ["tool_contract_tests::params_return_descriptor_parity", "tool_contract_tests::unsupported_types_never_become_string_or_complex_schemas"],
+    "note": "Both parameter and return types must be known and mappable."
+  },
+  "b63974df03f2f1eb": {
+    "tests": ["tool_contract_tests::params_return_descriptor_parity", "agent_loop_tests::typed_turn_rejects_bad_second_arguments_before_the_first_handler"],
+    "note": "Explicit null is represented by oneOf; a missing required member is not a null value."
+  },
   "821e1a4ca559a51e": {
     "tests": [
       "interface_tools_tests::validator_rejects_unmappable_interface_primitive_type",
-      "interface_tools_tests::validator_rejects_unmappable_interface_image_type"
+      "interface_tools_tests::validator_rejects_unmappable_interface_image_type",
+      "tool_contract_tests::unsupported_types_never_become_string_or_complex_schemas",
+      "tool_contract_tests::media_return_attributes_are_not_treated_as_media_constraints"
     ],
     "note": "§13.2 interface types must map to JSON Schema"
   },
