@@ -7,6 +7,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from conformance_coverage import run_mapped
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,6 +53,100 @@ class SpecSyncTests(unittest.TestCase):
                 self.assertIn(name, result.stderr)
                 self.assertEqual(path.read_bytes(), b"stale")
                 path.write_bytes(original)
+
+    def check_mapping(self, mutate, error):
+        path = self.docs / "coverage.json"
+        mapping = json.loads(path.read_text(encoding="utf-8"))
+        mutate(mapping)
+        path.write_text(json.dumps(mapping), encoding="utf-8")
+        result = self.gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(error, result.stdout + result.stderr)
+
+    def test_no_waiver_for_safety_even_with_an_owner(self):
+        self.check_mapping(lambda m: m.update({
+            "316cae5a787dd2dc": {"untestable": "host", "owner": "team"}
+        }), "Safety waiver prohibited")
+
+    def test_waiver_needs_owner_and_reason(self):
+        self.check_mapping(lambda m: m.update({
+            "7c71e8d17f990635": {"untestable": "reference only"}
+        }), "Waiver needs an owner and reason")
+
+    def test_critical_negative_case_must_be_a_mapped_test(self):
+        self.check_mapping(lambda m: m["316cae5a787dd2dc"].update(
+            negative="fake::absent"), "Missing negative case")
+
+    def test_deleting_a_critical_mapping_fails_even_without_baseline(self):
+        path = self.docs / "coverage.json"
+        mapping = json.loads(path.read_text(encoding="utf-8"))
+        del mapping["316cae5a787dd2dc"]
+        path.write_text(json.dumps(mapping), encoding="utf-8")
+        result = self.coverage()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing negative case", result.stdout)
+
+    def coverage(self, *args):
+        return subprocess.run(
+            [sys.executable, "scripts/conformance_coverage.py", *args],
+            cwd=self.root, text=True, capture_output=True, check=False,
+        )
+
+    def test_risk_review_is_exhaustive_and_unique(self):
+        path = self.docs / "risk.json"
+        snapshot = path.read_text(encoding="utf-8")
+
+        def downgrade(groups):
+            groups["safety"].remove("316cae5a787dd2dc")
+            groups["other"].append("316cae5a787dd2dc")
+
+        for fault, change in [
+            ("missing", lambda groups: groups["other"].pop()),
+            ("duplicate", lambda groups: groups["safety"].append(groups["safety"][0])),
+            ("stale", lambda groups: groups["interoperability"].append("stale")),
+            ("downgrade", downgrade),
+        ]:
+            with self.subTest(fault=fault):
+                original = json.loads(snapshot)
+                change(original)
+                path.write_text(json.dumps(original), encoding="utf-8")
+                result = self.coverage()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Invalid risk inventory", result.stdout)
+
+    def test_backlog_has_stable_ids_categories_and_full_text(self):
+        result = self.coverage("--list-uncovered")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("[safety] 501451e774d14f4c", result.stdout)
+        self.assertIn("default SHOULD be DENY.", result.stdout)
+        self.assertIn("[safety] 560efd3b725b6046", result.stdout)
+        self.assertIn("[safety] 2782554ab62437f5", result.stdout)
+        self.assertIn("interoperability", result.stdout)
+        self.assertIn("not covered", result.stdout)
+        self.assertNotIn("316cae5a787dd2dc", result.stdout)
+
+    def test_floor_cannot_be_disabled_by_a_lower_argument(self):
+        self.check_mapping(lambda m: m.pop("065b6b45f0c48598"), "Coverage regressed")
+        result = self.coverage("--baseline", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Coverage regressed", result.stdout)
+
+    def test_successful_cargo_exit_cannot_hide_a_skipped_case(self):
+        for stdout in ["running 0 tests", "test denied ... ignored", "test denied_extra ... ok"]:
+            with self.subTest(stdout=stdout), patch("subprocess.run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, stdout, "")
+                with self.assertRaisesRegex(ValueError, "did not pass: .*denied"):
+                    run_mapped({"guard::denied"})
+                self.assertIn("--exact", run.call_args.args[0])
+                self.assertIn("--offline", run.call_args.args[0])
+
+    def test_invalid_mapping_does_not_write_a_report(self):
+        target = self.root / "report.md"
+        target.write_bytes(b"preserve")
+        result = self.coverage("--baseline", "212", "--markdown", str(target))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Coverage regressed", result.stdout)
+        self.assertEqual(target.read_bytes(), b"preserve")
 
     def test_missing_test_function_is_not_coverage(self):
         path = self.docs / "coverage.json"

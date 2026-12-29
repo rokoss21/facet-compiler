@@ -1,138 +1,185 @@
 #!/usr/bin/env python3
-"""Report how much of the specification is actually covered by tests.
-
-Reads the requirement inventory produced by `extract_requirements.py` and the
-coverage map in `docs/conformance/coverage.json`, which points each covered
-requirement at the tests that exercise it:
-
-    {
-      "9a1f...": { "tests": ["spec_conformance_regressions::min_clamp"] },
-      "4c2b...": { "untestable": "host-defined; no observable behaviour here" }
-    }
-
-Fails when the coverage map references a requirement that no longer exists (the
-statement was reworded or removed) or when coverage falls below the recorded
-baseline, so the number can only move one way.
-
-Usage:
-    python3 scripts/conformance_coverage.py [--baseline N] [--markdown out.md]
-"""
+"""Validate the risk inventory and named regression tests for the pinned spec."""
 
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 import json
-import pathlib
+from pathlib import Path
 import re
+import subprocess
 import sys
 
-HERE = pathlib.Path(__file__).parent
-REQUIREMENTS = HERE.parent / "docs" / "conformance" / "requirements.json"
-COVERAGE = HERE.parent / "docs" / "conformance" / "coverage.json"
-TESTS_DIR = HERE.parent / "tests"
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs" / "conformance"
+BASELINE = 98
+CATEGORIES = ("safety", "interoperability", "other")
+# F.5 applies only to non-null attestations. Keep both visible in the backlog.
+ATTESTATION_ONLY = {"560efd3b725b6046", "2782554ab62437f5"}
 
 
 def known_tests() -> set[str]:
-    """Every `file::test_name` in tests/, so the map cannot cite a test that
-    does not exist — a coverage map full of fictional references is worse than
-    no map at all."""
-    found: set[str] = set()
-    for path in TESTS_DIR.glob("*.rs"):
-        for name in re.findall(r"#\[test\]\s*\nfn (\w+)", path.read_text(encoding="utf-8")):
+    found = set()
+    for path in (ROOT / "tests").glob("*.rs"):
+        for name in re.findall(r"^#\[test\]\s*\nfn (\w+)\(", path.read_text(encoding="utf-8"), re.M):
             found.add(f"{path.stem}::{name}")
     return found
 
 
-def chapter_of(section: str) -> str:
-    return section.split(".")[0]
+def classify(requirements, inventory):
+    if not isinstance(inventory, dict) or set(inventory) != set(CATEGORIES):
+        raise ValueError("Invalid risk inventory: expected safety, interoperability, other")
+    risk = {}
+    for category, ids in inventory.items():
+        if not isinstance(ids, list):
+            raise ValueError(f"Invalid risk inventory: {category} must list statement IDs")
+        for rid in ids:
+            if not isinstance(rid, str) or rid in risk:
+                raise ValueError(f"Invalid risk inventory: duplicate or invalid ID {rid!r}")
+            risk[rid] = category
+
+    mismatch = risk.keys() ^ requirements.keys()
+    if mismatch:
+        raise ValueError(f"Invalid risk inventory: missing or stale IDs {sorted(mismatch)}")
+    guard_scope = {
+        rid for rid, req in requirements.items()
+        if req["section"].startswith(("16.6.", "17.")) or req["section"] == "Appendix F"
+    }
+    misplaced = sorted(rid for rid in guard_scope if risk[rid] != "safety")
+    if misplaced:
+        raise ValueError(f"Invalid risk inventory: safety IDs reclassified {misplaced}")
+    critical = {
+        rid for rid in guard_scope
+        if requirements[rid]["strength"].startswith("MUST") and rid not in ATTESTATION_ONLY
+    }
+    return risk, critical
 
 
-def sort_key(chapter: str) -> tuple:
-    return (1, chapter) if chapter.startswith("Appendix") else (0, int(chapter)) if chapter.isdigit() else (2, chapter)
+def validate(coverage, risk, critical, baseline):
+    if not isinstance(coverage, dict):
+        raise ValueError("Invalid coverage map")
+    known = known_tests()
+    covered, waived, mapped = set(), set(), set()
+    for rid, entry in coverage.items():
+        if rid not in risk or not isinstance(entry, dict):
+            raise ValueError(f"Stale or invalid coverage entry: {rid}")
+        if "untestable" in entry:
+            if risk[rid] == "safety":
+                raise ValueError(f"Safety waiver prohibited: {rid}")
+            if "tests" in entry or "negative" in entry or not all(
+                isinstance(entry.get(key), str) and entry[key].strip() for key in ("owner", "untestable")
+            ):
+                raise ValueError(f"Waiver needs an owner and reason instead of tests: {rid}")
+            waived.add(rid)
+            continue
+
+        tests = entry.get("tests")
+        if not isinstance(tests, list) or not tests or not all(isinstance(t, str) for t in tests):
+            raise ValueError(f"Expected a nonempty test list: {rid}")
+        if len(tests) != len(set(tests)):
+            raise ValueError(f"Duplicate tests: {rid}")
+        missing = set(tests) - known
+        if missing:
+            raise ValueError(f"Unknown tests for {rid}: {sorted(missing)}")
+        if "negative" in entry and entry["negative"] not in tests:
+            raise ValueError(f"Missing negative case: {rid} {entry['negative']}")
+        mapped.update(tests)
+        covered.add(rid)
+
+    missing = sorted(rid for rid in critical if not coverage.get(rid, {}).get("negative"))
+    if missing:
+        raise ValueError(f"Missing negative case: {missing}")
+    if len(covered) < baseline:
+        raise ValueError(f"Coverage regressed: {len(covered)} mapped, baseline is {baseline}")
+    return covered, waived, mapped
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", type=int, default=None, help="fail if fewer requirements are covered")
-    parser.add_argument("--markdown", help="also write a report to this path")
-    parser.add_argument("--list-uncovered", action="store_true", help="print every uncovered requirement")
-    args = parser.parse_args()
+def run_mapped(mapped):
+    """Require an explicit passing libtest result, not just a zero Cargo exit."""
+    suites = defaultdict(list)
+    for test in sorted(mapped):
+        suite, name = test.split("::")
+        suites[suite].append(name)
+    for suite, names in suites.items():
+        result = subprocess.run(
+            ["cargo", "test", "--locked", "--offline", "-q", "--test", suite,
+             "--", "--format", "pretty", "--color", "never", "--exact", *names],
+            cwd=ROOT, text=True, capture_output=True,
+        )
+        passed = set(re.findall(r"^test (\w+) \.\.\. ok$", result.stdout, re.M))
+        missing = set(names) - passed
+        if result.returncode or missing:
+            raise ValueError(f"{result.stdout}{result.stderr}\n{suite}: did not pass: {sorted(missing)}")
+        print(f"{suite}: {len(names)} mapped tests passed")
+    print(f"{len(mapped)} mapped tests passed in {len(suites)} suites.")
 
-    requirements = json.loads(REQUIREMENTS.read_text(encoding="utf-8"))["requirements"]
-    coverage = json.loads(COVERAGE.read_text(encoding="utf-8")) if COVERAGE.exists() else {}
 
-    by_id = {r["id"]: r for r in requirements}
-
-    stale = [rid for rid in coverage if rid not in by_id]
-
-    existing = known_tests()
-    missing_tests = sorted(
-        {
-            test
-            for entry in coverage.values()
-            for test in entry.get("tests", [])
-            if test not in existing
-        }
-    )
-    covered = {rid for rid, entry in coverage.items() if rid in by_id and entry.get("tests")}
-    waived = {rid for rid, entry in coverage.items() if rid in by_id and entry.get("untestable")}
-
-    chapters: dict[str, dict[str, int]] = {}
-    for req in requirements:
-        chapter = chapter_of(req["section"])
-        stats = chapters.setdefault(chapter, {"total": 0, "covered": 0, "waived": 0})
-        stats["total"] += 1
-        if req["id"] in covered:
-            stats["covered"] += 1
-        elif req["id"] in waived:
-            stats["waived"] += 1
-
+def render(requirements, risk, critical, covered, waived):
     total = len(requirements)
     lines = [
         "# Specification coverage",
         "",
-        f"{len(covered)} of {total} normative statements are exercised by a named test "
-        f"({len(covered) * 100 // total}%); {len(waived)} are recorded as not testable here.",
+        f"{len(covered)} of {total} extracted statements map to named tests "
+        f"({len(covered) * 100 // total}%); {len(waived)} waived.",
+        "Mapping is not a conformance verdict. See [scope and verification](README.md).",
         "",
-        "| Chapter | Requirements | Covered | Waived |",
-        "|---------|-------------:|--------:|-------:|",
+        f"All {len(critical)} applicable guard, I/O and evidence MUST / MUST NOT statements "
+        "in §16.6, §17 and Appendix F have named negative cases. Conditional signing "
+        "requirements (F.5) remain in the backlog, not waived.",
+        "",
     ]
-    for chapter in sorted(chapters, key=sort_key):
-        stats = chapters[chapter]
-        lines.append(
-            f"| §{chapter} | {stats['total']} | {stats['covered']} | {stats['waived']} |"
-        )
-    report = "\n".join(lines) + "\n"
+    chapters = defaultdict(set)
+    for rid, req in requirements.items():
+        chapters[req["section"].split(".")[0]].add(rid)
+    groups = {category: {rid for rid in risk if risk[rid] == category} for category in CATEGORIES}
+    for column, table in [("Risk class", groups), ("Chapter", chapters)]:
+        lines.extend([f"| {column} | Total | Mapped | Waived | Unmapped |", "|---|---:|---:|---:|---:|"])
+        for label, ids in table.items():
+            if label.isdigit():
+                label = f"§{label}"
+            lines.append(f"| {label} | {len(ids)} | {len(ids & covered)} | {len(ids & waived)} "
+                         f"| {len(ids - covered - waived)} |")
+        lines.append("")
+    return "\n".join(lines)
 
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline", type=int, default=BASELINE, help="optionally raise the coverage floor")
+    parser.add_argument("--markdown", type=Path, help="write the verified report to this path")
+    parser.add_argument("--list-uncovered", action="store_true", help="print the risk-ordered backlog")
+    parser.add_argument("--run-mapped", action="store_true", help="execute all mapped tests offline")
+    args = parser.parse_args()
+
+    def read(name):
+        return json.loads((DOCS / name).read_text(encoding="utf-8"))
+
+    try:
+        statements = read("requirements.json")["requirements"]
+        requirements = {r["id"]: r for r in statements}
+        if len(statements) != len(requirements):
+            raise ValueError("Duplicate statement IDs")
+        risk, critical = classify(requirements, read("risk.json"))
+        covered, waived, mapped = validate(read("coverage.json"), risk, critical, max(BASELINE, args.baseline))
+        if args.run_mapped:
+            run_mapped(mapped)
+    except (ValueError, OSError) as err:
+        print(err)
+        return 1
+
+    report = render(requirements, risk, critical, covered, waived)
     print(report)
-
     if args.list_uncovered:
-        print("Uncovered:")
-        for req in requirements:
-            if req["id"] not in covered and req["id"] not in waived:
-                print(f"  {req['id']}  §{req['section']:<10} {req['text'][:90]}")
-
+        print("Statements not covered by a named test or waiver:")
+        for category in CATEGORIES:
+            for rid, req in requirements.items():
+                if risk[rid] == category and rid not in covered and rid not in waived:
+                    section = req["section"]
+                    print(f"[{category}] {rid}  {section} ({req['strength']}) {req['text']}")
     if args.markdown:
-        pathlib.Path(args.markdown).write_text(report, encoding="utf-8")
-
-    failed = False
-    if stale:
-        print("Coverage map points at statements that no longer exist:")
-        for rid in stale:
-            print(f"  {rid} — re-run extract_requirements.py and re-point this entry")
-        failed = True
-
-    if missing_tests:
-        print("Coverage map cites tests that do not exist:")
-        for test in missing_tests:
-            print(f"  {test}")
-        failed = True
-
-    if args.baseline is not None and len(covered) < args.baseline:
-        print(f"Coverage regressed: {len(covered)} covered, baseline is {args.baseline}")
-        failed = True
-
-    return 1 if failed else 0
+        args.markdown.write_text(report, encoding="utf-8")
+    return 0
 
 
 if __name__ == "__main__":

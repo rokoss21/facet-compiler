@@ -299,6 +299,7 @@ fn pure_lens_modes_never_dispatch_and_record_volatile_denials() {
             let event = &ctx.guard_decisions[0];
             assert_eq!(event.decision, "denied");
             assert_eq!(event.mode, "pure");
+            assert_eq!(event.effect_class.as_deref(), Some("network"));
             assert_eq!(event.seq, 1);
             assert_eq!(event.input_hash, format!("sha256:{key}"));
             assert_eq!(event.error_code.as_deref(), Some("F801"));
@@ -309,6 +310,48 @@ fn pure_lens_modes_never_dispatch_and_record_volatile_denials() {
             assert!(result.unwrap_err().to_string().contains("F803"));
         }
     }
+}
+
+#[test]
+fn denied_outer_lens_never_evaluates_an_allowed_bounded_argument() {
+    use fct_ast::{BodyNode, FacetNode};
+    // Exercise the executor directly: the current lens-argument parser accepts only atoms.
+    let mut doc = fct_parser::parse_document(
+        r#"@vars
+  answer: "hello" |> llm_call()
+  inner: "inner" |> counted()
+@policy
+  allow: [{ op: "lens_call", name: "counted", effect: "network" }]
+"#,
+    )
+    .unwrap();
+    let FacetNode::Vars(block) = &mut doc.blocks[0] else {
+        panic!("vars")
+    };
+    let BodyNode::KeyValue(inner) = block.body.pop().unwrap() else {
+        panic!("inner")
+    };
+    let BodyNode::KeyValue(outer) = &mut block.body[0] else {
+        panic!("outer")
+    };
+    let ValueNode::Pipeline(pipeline) = &mut outer.value else {
+        panic!("pipeline")
+    };
+    pipeline.lenses[0].args.push(inner.value);
+    let mut engine = RDagEngine::new();
+    engine.build(&doc).unwrap();
+    let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
+    let calls = Arc::new(AtomicUsize::new(0));
+    ctx.lens_registry.register(Box::new(CountingLens(
+        TrustLevel::Bounded,
+        Arc::clone(&calls),
+    )));
+    let result = engine.execute(&mut ctx);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert!(matches!(result, Err(EngineError::PolicyDenied { .. })));
+    assert_eq!(ctx.guard_decisions.len(), 1);
+    assert_eq!(ctx.guard_decisions[0].name, "llm_call");
+    assert_eq!(ctx.guard_decisions[0].decision, "denied");
 }
 
 #[test]
@@ -325,6 +368,10 @@ fn lens_guard_requires_a_name_and_evaluates_only_active_conditions() {
             None,
         ),
         (r#", name: "counted", unless: true"#, Some("F454")),
+        (
+            r#", name: "counted", unless: {all: [false, $absent]}"#,
+            None,
+        ),
         (r#", name: "counted", effect: "read""#, Some("F454")),
     ] {
         let doc = fct_parser::parse_document(&format!(

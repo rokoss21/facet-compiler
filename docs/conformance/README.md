@@ -46,44 +46,69 @@ python3 scripts/extract_requirements.py \
   --out docs/conformance/requirements.json
 ```
 
-Report coverage, and list what is still unattributed:
+## Risk and negative cases
 
-```bash
-python3 scripts/conformance_coverage.py --baseline 70 --list-uncovered \
-  --markdown docs/conformance/coverage-report.md
-```
+[Risk inventory](risk.json) assigns each extracted ID to exactly one group:
 
-Add a mapping when a test pins a requirement:
+- **Safety:** a failure can change authorization, permit I/O, bypass a resource
+  limit or make an operation or its evidence misleading.
+- **Interoperability:** implementations may disagree on the document, values,
+  order, representation or diagnostics.
+- **Other:** general introductions, broad feature lists and recommendations
+  that need more precise assertions before attribution.
+
+Where the categories overlap, safety takes priority. They describe risk, not
+severity of a known bug. Classifications are review inputs, not generated
+from the presence of tests.
+
+The **blocking subset** is the applicable MUST and MUST NOT statements of
+§16.6, §17 and Appendix F in the pinned offline build. Each requires a
+`negative` test name also present in its `tests` list. For example:
 
 ```json
-"667e77f193b55504": {
-  "tests": ["spec_conformance_regressions::input_accepts_list_type"],
-  "note": "§14.3 runtime input validation against the declared FTS type"
+{
+  "2955b348b8de1b20": {
+    "tests": ["guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow"],
+    "negative": "guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow"
+  }
 }
 ```
 
-Record a statement that genuinely cannot be tested here — a host obligation, or
-a requirement on a different layer — with a reason instead of a test list:
+[Guard fixtures](../../tests/guard_defaults_tests.rs) count actual handler
+entries. [Evidence fixtures](../../tests/evidence_tests.rs) replay the chain,
+exercise denials and check the head seen by a failing assertion. They also
+pin `attestation` to explicit JSON null. F.5 signing and key discovery are
+conditional, **unmapped**, not waived. Before emitting signatures, remove the
+two conditional IDs from `ATTESTATION_ONLY` and add their own tests. The §16.6.3
+recommendation to deny tool exposure by default is also open. Do not confuse
+exposing a schema with granting permission to invoke it.
 
-```json
-"4c2b...": { "untestable": "host profile obligation; no observable behaviour in this implementation" }
+The tests cover recorded inputs and synthetic handlers. The import fixture
+does not prove process isolation, and the AST-level nested argument test
+does not imply that source syntax is accepted. A mapping alone cannot tell
+whether a test checks every clause. Review the assertions as well as the IDs.
+
+## Verify and update
+
+```bash
+# Read-only: full text and stable IDs, highest risk first.
+python3 scripts/conformance_coverage.py --list-uncovered
+
+# After cargo fetch --locked, no network is needed for this step.
+python3 scripts/conformance_coverage.py --run-mapped
+
+# Regenerate only after reviewing changes to the inventory or mappings.
+python3 scripts/conformance_coverage.py --markdown docs/conformance/coverage-report.md
+python3 scripts/check_spec_sync.py --standard ../facet-standard
 ```
 
-## Guardrails
+CI requires each mapped Rust integration test to report an explicit pass,
+not just a successful Cargo exit. The offline sync gate separately rejects
+stale files, duplicate or missing risk assignments, missing tests, lost
+critical negatives and fewer than **98** mapped statements. `--baseline`
+can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
+new high-water mark.
 
-The report fails when:
-
-- a mapping points at a statement that no longer exists (the text was reworded,
-  so the mapping has to be re-pointed rather than silently drifting)
-- a mapping cites a test that does not exist — a coverage map full of fictional
-  references is worse than no map
-- coverage falls below the baseline recorded in CI
-
-The sync tests use temporary copies to check drift and invalid mappings.
-
-## Priority
-
-Start with guard timing and decisions (§16.6), I/O and import boundaries
-(§17), and event integrity (Appendix F). Include negative cases and actual
-handler counts. No safety-critical waiver is acceptable. Continue with syntax,
-types, layout and cross-implementation interoperability.
+Safety requirements cannot be waived. For a non-safety obligation that is
+not observable here, a reviewer may replace the test list with a nonempty
+`owner` and an `untestable` reason. Waivers do not count towards the floor.

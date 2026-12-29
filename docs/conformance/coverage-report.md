@@ -1,29 +1,38 @@
 # Specification coverage
 
-70 of 211 normative statements are exercised by a named test (33%); 0 are recorded as not testable here.
+98 of 211 extracted statements map to named tests (46%); 0 waived.
+Mapping is not a conformance verdict. See [scope and verification](README.md).
 
-| Chapter | Requirements | Covered | Waived |
-|---------|-------------:|--------:|-------:|
-| §2 | 10 | 0 | 0 |
-| §3 | 3 | 1 | 0 |
-| §4 | 4 | 0 | 0 |
-| §5 | 9 | 2 | 0 |
-| §6 | 4 | 0 | 0 |
-| §7 | 15 | 5 | 0 |
-| §8 | 1 | 1 | 0 |
-| §9 | 11 | 1 | 0 |
-| §10 | 7 | 0 | 0 |
-| §11 | 7 | 3 | 0 |
-| §12 | 17 | 9 | 0 |
-| §13 | 9 | 6 | 0 |
-| §14 | 13 | 9 | 0 |
-| §15 | 3 | 3 | 0 |
-| §16 | 65 | 23 | 0 |
-| §17 | 5 | 1 | 0 |
-| §18 | 11 | 3 | 0 |
-| §19 | 1 | 0 | 0 |
-| §20 | 2 | 0 | 0 |
-| §Appendix A | 1 | 0 | 0 |
-| §Appendix C | 2 | 0 | 0 |
-| §Appendix D | 1 | 0 | 0 |
-| §Appendix F | 10 | 3 | 0 |
+All 30 applicable guard, I/O and evidence MUST / MUST NOT statements in §16.6, §17 and Appendix F have named negative cases. Conditional signing requirements (F.5) remain in the backlog, not waived.
+
+| Risk class | Total | Mapped | Waived | Unmapped |
+|---|---:|---:|---:|---:|
+| safety | 128 | 77 | 0 | 51 |
+| interoperability | 73 | 21 | 0 | 52 |
+| other | 10 | 0 | 0 | 10 |
+
+| Chapter | Total | Mapped | Waived | Unmapped |
+|---|---:|---:|---:|---:|
+| §2 | 10 | 0 | 0 | 10 |
+| §3 | 3 | 1 | 0 | 2 |
+| §4 | 4 | 0 | 0 | 4 |
+| §5 | 9 | 2 | 0 | 7 |
+| §6 | 4 | 0 | 0 | 4 |
+| §7 | 15 | 5 | 0 | 10 |
+| §8 | 1 | 1 | 0 | 0 |
+| §9 | 11 | 3 | 0 | 8 |
+| §10 | 7 | 0 | 0 | 7 |
+| §11 | 7 | 3 | 0 | 4 |
+| §12 | 17 | 9 | 0 | 8 |
+| §13 | 9 | 6 | 0 | 3 |
+| §14 | 13 | 9 | 0 | 4 |
+| §15 | 3 | 3 | 0 | 0 |
+| §16 | 65 | 38 | 0 | 27 |
+| §17 | 5 | 5 | 0 | 0 |
+| §18 | 11 | 4 | 0 | 7 |
+| §19 | 1 | 0 | 0 | 1 |
+| §20 | 2 | 0 | 0 | 2 |
+| Appendix A | 1 | 0 | 0 | 1 |
+| Appendix C | 2 | 1 | 0 | 1 |
+| Appendix D | 1 | 0 | 0 | 1 |
+| Appendix F | 10 | 8 | 0 | 2 |

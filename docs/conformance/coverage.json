@@ -1,6 +1,234 @@
 {
+  "fa3dd6213f4d11b2": {
+    "tests": [
+      "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials"
+    ],
+    "negative": "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials",
+    "note": "Pure rejects volatile lenses before dispatch even with a matching allow."
+  },
+  "59a87bb0baa18c0a": {
+    "tests": [
+      "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials"
+    ],
+    "negative": "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials",
+    "note": "A bounded lens serves a cache hit or returns F803 without invoking its handler."
+  },
+  "b6baf2471f9cb4a5": {
+    "tests": [
+      "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers",
+      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
+      "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect"
+    ],
+    "negative": "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers",
+    "note": "No implicit authority from registration or a partial rule."
+  },
+  "ef50f1a8004341e0": {
+    "tests": [
+      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions"
+    ],
+    "negative": "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
+    "note": "Guard conditions stop before a missing reference can be evaluated."
+  },
+  "f3309cfddfd386a2": {
+    "tests": [
+      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions"
+    ],
+    "negative": "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
+    "note": "A false all operand stops evaluation, including in unless."
+  },
+  "fb8238be103fb452": {
+    "tests": [
+      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions"
+    ],
+    "negative": "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
+    "note": "A true any operand stops evaluation before a missing path."
+  },
+  "976e98c0d7130bbf": {
+    "tests": [
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers"
+    ],
+    "negative": "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+    "note": "Null-effect messages are guarded; a denied message is not rendered."
+  },
+  "89d6fe9da590016e": {
+    "tests": [
+      "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials",
+      "guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow"
+    ],
+    "negative": "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials",
+    "note": "The volatile denial records the registered effect class."
+  },
+  "f05a73af0fbe4587": {
+    "tests": [
+      "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers",
+      "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect",
+      "guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow"
+    ],
+    "negative": "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers",
+    "note": "Unverified invocation, substituted effect and missing lens grants cannot reach a handler."
+  },
+  "5e2e62f43aad0b17": {
+    "tests": [
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "agent_loop_tests::scripted_turn_cannot_call_hidden_or_unhandled_tools"
+    ],
+    "negative": "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+    "note": "Check both exposure and message decisions, including omissions and gating."
+  },
+  "a9cb7bb036848003": {
+    "tests": [
+      "guard_defaults_tests::denied_outer_lens_never_evaluates_an_allowed_bounded_argument",
+      "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect"
+    ],
+    "negative": "guard_defaults_tests::denied_outer_lens_never_evaluates_an_allowed_bounded_argument",
+    "note": "A denied outer step cannot dispatch a bounded argument, even in a directly constructed AST."
+  },
+  "3cf5f3e19bca6414": {
+    "tests": [
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers"
+    ],
+    "negative": "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+    "note": "Null-effect message gating and missing guard evidence."
+  },
+  "4aaa13500cf1da0c": {
+    "tests": [
+      "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers",
+      "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect"
+    ],
+    "negative": "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers",
+    "note": "Direct calls and evidence failure stop before dispatch with F455."
+  },
+  "57a893a941811f59": {
+    "tests": [
+      "test_runner_tests::test_runner_mock_tool_call_undecidable_policy",
+      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions"
+    ],
+    "negative": "test_runner_tests::test_runner_mock_tool_call_undecidable_policy",
+    "note": "Evaluation failure denies the attempt; skipped branches do not fail."
+  },
+  "815d53995885e329": {
+    "tests": [
+      "evidence_tests::test_default_read_denial_is_repeatable_without_a_call_grant",
+      "agent_loop_tests::tool_defaults_cannot_grant_dispatch_without_a_matching_allow",
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain"
+    ],
+    "negative": "evidence_tests::test_default_read_denial_is_repeatable_without_a_call_grant",
+    "note": "No default tool-call grant in this configuration: repeat @test and compare the denial bytes. Render defaults are checked separately."
+  },
+  "33fd5ff9b0b52d40": {
+    "tests": [
+      "agent_loop_tests::second_denial_does_not_undo_the_first_dispatch_in_the_same_turn",
+      "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials",
+      "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
+      "agent_loop_tests::recorded_batch_replay_preserves_call_order_and_evidence"
+    ],
+    "negative": "agent_loop_tests::second_denial_does_not_undo_the_first_dispatch_in_the_same_turn",
+    "note": "Allowed and denied attempts remain ordered, including volatile denials and rejected mocks."
+  },
+  "e4559665489993a7": {
+    "tests": [
+      "test_runner_tests::test_runner_mode_policy_interaction_matrix",
+      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions"
+    ],
+    "negative": "test_runner_tests::test_runner_mode_policy_interaction_matrix",
+    "note": "F454 for a known deny, F455 when evaluation cannot complete."
+  },
+  "2085fd8b6071957b": {
+    "tests": [
+      "import_validation_tests::compile_and_run_limit_imports_to_the_same_hermetic_root"
+    ],
+    "negative": "import_validation_tests::compile_and_run_limit_imports_to_the_same_hermetic_root",
+    "note": "CLI fixture checks allowed imports and stable results across environment changes, not OS-level isolation."
+  },
+  "00a4c3a6b33ede97": {
+    "tests": [
+      "import_validation_tests::compile_and_run_limit_imports_to_the_same_hermetic_root"
+    ],
+    "negative": "import_validation_tests::compile_and_run_limit_imports_to_the_same_hermetic_root",
+    "note": "Resolve inside the import root; reject absolute, parent and URL paths, plus symlink escapes on Unix."
+  },
+  "91e4b5d68d6ecc31": {
+    "tests": [
+      "import_validation_tests::compile_and_run_limit_imports_to_the_same_hermetic_root"
+    ],
+    "negative": "import_validation_tests::compile_and_run_limit_imports_to_the_same_hermetic_root",
+    "note": "Build and run report F601 for sandbox violations."
+  },
+  "8ee3ad91f1c1d9e8": {
+    "tests": [
+      "agent_loop_tests::pure_agent_does_not_invoke_a_handler_even_for_a_matching_rule",
+      "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials"
+    ],
+    "negative": "agent_loop_tests::pure_agent_does_not_invoke_a_handler_even_for_a_matching_rule",
+    "note": "Pure mode blocks handler I/O and volatile lenses even when allowed by policy."
+  },
+  "2d6bb1639b471d39": {
+    "tests": [
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "agent_loop_tests::scripted_turn_cannot_call_hidden_or_unhandled_tools"
+    ],
+    "negative": "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+    "note": "Omit denied schemas and retain the decision before any attempted dispatch."
+  },
+  "4610d8de0ee1f5ed": {
+    "tests": [
+      "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials"
+    ],
+    "negative": "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials",
+    "note": "A counted network lens is never invoked on a Pure hit or miss."
+  },
+  "c68078c96ed89fa0": {
+    "tests": [
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
+      "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials"
+    ],
+    "negative": "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+    "note": "Independently recompute input hashes for exposure, messages, mock calls and volatile lenses."
+  },
+  "4053942c55bb1483": {
+    "tests": [
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial"
+    ],
+    "negative": "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+    "note": "Compare compact sorted bytes on the ASCII-key fixture subset, not an exhaustive RFC 8785 suite."
+  },
+  "d08661e039165317": {
+    "tests": [
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
+      "evidence_tests::test_json_is_machine_readable_even_without_matches"
+    ],
+    "negative": "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+    "note": "Verify algorithm and head for nonempty and empty traces."
+  },
+  "bd733ab2b6b0bd0a": {
+    "tests": [
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
+      "evidence_tests::test_json_is_machine_readable_even_without_matches",
+      "agent_loop_tests::recorded_batch_replay_preserves_call_order_and_evidence"
+    ],
+    "negative": "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+    "note": "Replay the seed and ordered chain; changing mode or event order must change the head."
+  },
+  "b9d4a2ceeb23acc1": {
+    "tests": [
+      "evidence_tests::test_json_is_machine_readable_even_without_matches",
+      "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial"
+    ],
+    "negative": "evidence_tests::test_json_is_machine_readable_even_without_matches",
+    "note": "A deliberately wrong assertion must report the emitted head as its actual value."
+  },
   "316cae5a787dd2dc": {
-    "tests": ["guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers", "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect"],
+    "tests": [
+      "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers",
+      "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect"
+    ],
+    "negative": "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers",
     "note": "Section 17.3: Rust direct and batch tool paths fail closed with F455 without guard evidence. A failed decision sink also prevents dispatch."
   },
   "89a96a4d14ca3149": {
@@ -12,23 +240,44 @@
     "note": "Guard uses the registered interface effect; a caller cannot present a payment as a read."
   },
   "1a6c0bb0ebcebe9b": {
-    "tests": ["guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect", "guard_defaults_tests::raw_guard_distinguishes_absent_from_malformed_defaults"],
+    "tests": [
+      "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect",
+      "guard_defaults_tests::raw_guard_distinguishes_absent_from_malformed_defaults",
+      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
+      "test_runner_tests::test_runner_mode_policy_interaction_matrix"
+    ],
+    "negative": "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect",
     "note": "A deterministic rejection remains F454. Conflicting runtime evidence that would otherwise authorize a call fails with F455."
   },
   "38ad7a578cfd0b53": {
-    "tests": ["agent_loop_tests::scripted_turn_cannot_call_hidden_or_unhandled_tools", "agent_loop_tests::disabled_system_does_not_steal_the_following_tool_reference"],
+    "tests": [
+      "agent_loop_tests::scripted_turn_cannot_call_hidden_or_unhandled_tools",
+      "agent_loop_tests::disabled_system_does_not_steal_the_following_tool_reference"
+    ],
+    "negative": "agent_loop_tests::scripted_turn_cannot_call_hidden_or_unhandled_tools",
     "note": "Section 16.6.4: literal and computed false gates omit message_emit and tool_expose, without hiding the next enabled system's tools."
   },
   "110bf47fcc09a0d4": {
-    "tests": ["agent_loop_tests::tool_defaults_cannot_grant_dispatch_without_a_matching_allow"],
+    "tests": [
+      "agent_loop_tests::tool_defaults_cannot_grant_dispatch_without_a_matching_allow"
+    ],
+    "negative": "agent_loop_tests::tool_defaults_cannot_grant_dispatch_without_a_matching_allow",
     "note": "Section 16.6.3: write, payment and filesystem attempts without a matched call rule enter zero handlers, including under permissive document defaults."
   },
   "ecaed022d167c87d": {
-    "tests": ["agent_loop_tests::tool_defaults_cannot_grant_dispatch_without_a_matching_allow", "agent_loop_tests::allowed_tool_call_is_executed_and_recorded"],
+    "tests": [
+      "agent_loop_tests::tool_defaults_cannot_grant_dispatch_without_a_matching_allow",
+      "agent_loop_tests::allowed_tool_call_is_executed_and_recorded",
+      "evidence_tests::test_default_read_denial_is_repeatable_without_a_call_grant"
+    ],
+    "negative": "agent_loop_tests::tool_defaults_cannot_grant_dispatch_without_a_matching_allow",
     "note": "No implicit host allow, including read, external and network. An explicit matching read rule permits the mock."
   },
   "2955b348b8de1b20": {
-    "tests": ["guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow"],
+    "tests": [
+      "guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow"
+    ],
+    "negative": "guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow",
     "note": "Level 1 and 2 in exec: count invocations and assert F454 unless a lens rule matches."
   },
   "667e77f193b55504": {
@@ -382,40 +631,60 @@
   "9494d30f50b323dd": {
     "tests": [
       "agent_loop_tests::allowed_tool_call_is_executed_and_recorded",
-      "agent_loop_tests::denied_tool_call_stops_the_run_and_is_still_recorded"
+      "agent_loop_tests::denied_tool_call_stops_the_run_and_is_still_recorded",
+      "guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow",
+      "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials"
     ],
+    "negative": "guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow",
     "note": "§16.6.1 the guard runs on every tool_call, allowed and denied alike"
   },
   "d937a7d07bc662de": {
     "tests": [
       "agent_loop_tests::denied_tool_call_stops_the_run_and_is_still_recorded",
-      "agent_loop_tests::an_undeclared_tool_cannot_be_called"
+      "agent_loop_tests::an_undeclared_tool_cannot_be_called",
+      "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect",
+      "guard_defaults_tests::denied_outer_lens_never_evaluates_an_allowed_bounded_argument"
     ],
+    "negative": "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect",
     "note": "§16.6.1a the decision precedes execution: a denied call never runs"
   },
   "997c6920fd1fc224": {
     "tests": [
-      "agent_loop_tests::denied_tool_call_stops_the_run_and_is_still_recorded"
+      "agent_loop_tests::denied_tool_call_stops_the_run_and_is_still_recorded",
+      "agent_loop_tests::second_denial_does_not_undo_the_first_dispatch_in_the_same_turn"
     ],
+    "negative": "agent_loop_tests::denied_tool_call_stops_the_run_and_is_still_recorded",
     "note": "§16.6.6 a deterministic deny is F454"
   },
   "2bea6c78116dc1ac": {
     "tests": [
-      "agent_loop_tests::allowed_tool_call_is_executed_and_recorded"
+      "agent_loop_tests::allowed_tool_call_is_executed_and_recorded",
+      "agent_loop_tests::second_denial_does_not_undo_the_first_dispatch_in_the_same_turn",
+      "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials"
     ],
+    "negative": "agent_loop_tests::second_denial_does_not_undo_the_first_dispatch_in_the_same_turn",
     "note": "Appendix F.3 GuardDecision shape: op, name, effect_class, decision, input_hash"
   },
   "632a37ff15ef05d7": {
     "tests": [
       "agent_loop_tests::every_turn_shares_one_hash_chain",
-      "agent_loop_tests::replaying_the_same_script_reproduces_the_chain_head"
+      "agent_loop_tests::replaying_the_same_script_reproduces_the_chain_head",
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial"
     ],
+    "negative": "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
     "note": "Appendix F.2 artifact shape; contiguous seq and a chain over the whole run"
   },
   "3a81c34d065c7024": {
     "tests": [
-      "agent_loop_tests::replaying_the_same_script_reproduces_the_chain_head"
+      "agent_loop_tests::replaying_the_same_script_reproduces_the_chain_head",
+      "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "evidence_tests::test_default_read_denial_is_repeatable_without_a_call_grant"
     ],
+    "negative": "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
     "note": "Appendix F.1 identical inputs reproduce the artifact"
   },
   "ff2962f25dcd294b": {

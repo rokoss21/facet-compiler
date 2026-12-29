@@ -113,6 +113,39 @@ fn test_json_is_machine_readable_even_without_matches() {
 }
 
 #[test]
+fn test_default_read_denial_is_repeatable_without_a_call_grant() {
+    let case = Fixture::new("default");
+    fs::write(
+        case.0.join("main.facet"),
+        r#"@interface Catalog
+  fn stock() -> string (effect="read")
+@system
+  content: "Check catalog."
+@test "no grant"
+  mock:
+    "Catalog.stock": "available"
+  assert:
+    - "canonical.messages[0].role == \"system\""
+"#,
+    )
+    .unwrap();
+    let mut first = None;
+    for _ in 0..2 {
+        let report = case.invoke("test", &["--exec", "--output", "json"], false);
+        let test = &report["tests"][0];
+        assert!(test["error"].as_str().unwrap().contains("F454"));
+        let raw = test["execution"].as_str().unwrap();
+        assert_eq!(first.get_or_insert(raw.to_string()), raw);
+        let evidence: Value = serde_json::from_str(raw).unwrap();
+        let events = evidence["provenance"]["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["name"], "Catalog.stock");
+        assert_eq!(events[0]["decision"], "denied");
+        assert_eq!(events[0].get("policy_rule_id"), Some(&Value::Null));
+    }
+}
+
+#[test]
 fn test_assertions_and_reports_share_resolved_evidence_even_on_denial() {
     let case = Fixture::new("test");
     fs::write(case.0.join("tools.facet"), TOOLS.replace('\n', "\r\n")).unwrap();
@@ -139,6 +172,7 @@ fn test_assertions_and_reports_share_resolved_evidence_even_on_denial() {
         let test = &report["tests"][0];
         let raw = test["execution"].as_str().unwrap();
         let evidence: Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(evidence.get("attestation"), Some(&Value::Null));
         assert_eq!(raw, serde_json::to_string(&evidence).unwrap());
         for key in [
             "document_hash",
@@ -199,7 +233,7 @@ fn denied_exposure_and_null_effect_messages_are_bound_to_the_chain() {
     let bytes = fs::read(case.0.join("execution.json")).unwrap();
     let mut evidence: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(bytes, serde_json::to_vec(&evidence).unwrap());
-    assert_eq!(evidence["attestation"], Value::Null);
+    assert_eq!(evidence.get("attestation"), Some(&Value::Null));
     let head = replay(&evidence, "exec");
     assert_eq!(
         evidence["provenance"]["hash_chain"],
