@@ -6,7 +6,8 @@ pub const FACET_VERSION: &str = "2.1.3";
 pub const ALPHA1_VERSION: &str = "2.2.0-alpha.1";
 pub const ALPHA2_VERSION: &str = "2.2.0-alpha.2";
 pub const ALPHA3_VERSION: &str = "2.2.0-alpha.3";
-pub const PREVIEW_VERSION: &str = "2.2.0-alpha.4";
+pub const ALPHA4_VERSION: &str = "2.2.0-alpha.4";
+pub const PREVIEW_VERSION: &str = "2.2.0-alpha.5";
 pub const POLICY_VERSION: &str = "1";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -16,6 +17,7 @@ pub enum Edition {
     Alpha1,
     Alpha2,
     Alpha3,
+    Alpha4,
     Preview,
 }
 
@@ -26,6 +28,7 @@ impl Edition {
             ALPHA1_VERSION => Some(Self::Alpha1),
             ALPHA2_VERSION => Some(Self::Alpha2),
             ALPHA3_VERSION => Some(Self::Alpha3),
+            ALPHA4_VERSION => Some(Self::Alpha4),
             PREVIEW_VERSION => Some(Self::Preview),
             _ => None,
         }
@@ -37,6 +40,7 @@ impl Edition {
             Self::Alpha1 => ALPHA1_VERSION,
             Self::Alpha2 => ALPHA2_VERSION,
             Self::Alpha3 => ALPHA3_VERSION,
+            Self::Alpha4 => ALPHA4_VERSION,
             Self::Preview => PREVIEW_VERSION,
         }
     }

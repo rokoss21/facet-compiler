@@ -7,13 +7,15 @@
 [![Rust](https://img.shields.io/badge/rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](./LICENSE-MIT)
 
-**Default language: FACET 2.1.3.** This review branch builds **fct 0.2.0-alpha.4**.
-The [FACET 2.2.0-alpha.4 specification](./FACET-v2.2.0-alpha.4-Language-Specification.md) adds
+**Default language: FACET 2.1.3.** This review branch builds **fct 0.2.0-alpha.5**.
+The [FACET 2.2.0-alpha.5 specification](./FACET-v2.2.0-alpha.5-Language-Specification.md) adds
 [constrained tool signatures](./docs/04-type-system.md#preview-constrained-interfaces)
 with [typed outcomes](./docs/19-agent-loop.md#tool-outcomes),
 [logical operation identity](./docs/conformance/offline-review.md#logical-operation-identity)
 and an opt-in [SQLite ledger for native Rust hosts](./docs/conformance/offline-review.md#durable-operation-ledger).
-The review compiler still accepts all three earlier preview selectors.
+[Retry safety](./docs/conformance/offline-review.md#retry-safety) adds a shared budget
+and a fresh authorization check for each bounded retry. A lost reply is not a retry signal.
+The review compiler still accepts all four earlier preview selectors.
 Upgrading does not change your source or create a database.
 
 `facet-fct` compiles `.facet` contracts into canonical, policy-aware AI request context with explicit failure semantics (`F*` codes), deterministic ordering, and bounded execution behavior.
@@ -45,7 +47,7 @@ alias fct=facet-fct
 
 ```bash
 facet-fct --version
-# fct 0.1.4 on master; fct 0.2.0-alpha.4 on this review branch
+# fct 0.1.4 on master; fct 0.2.0-alpha.5 on this review branch
 ```
 
 ### 2) Create a minimal contract
@@ -90,10 +92,10 @@ facet-fct run --input hello.facet --runtime-input hello.input.json --exec --form
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
   --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.4
+# fct 0.2.0-alpha.5
 ```
 
-Set `facet_version: "2.2.0-alpha.4"` in the entry file's `@meta` only.
+Set `facet_version: "2.2.0-alpha.5"` in the entry file's `@meta` only.
 See [compatibility and verification](./docs/conformance/offline-review.md#version-decision).
 
 ### Option B: Download release binary

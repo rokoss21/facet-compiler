@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "facet-compiler"
-version = "0.2.0-alpha.4"
+version = "0.2.0-alpha.5"
 dependencies = [
  "anyhow",
  "atty",
@@ -632,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "fct-ast"
-version = "0.2.0-alpha.4"
+version = "0.2.0-alpha.5"
 dependencies = [
  "indexmap",
  "serde",
@@ -641,7 +641,7 @@ dependencies = [
 
 [[package]]
 name = "fct-engine"
-version = "0.2.0-alpha.4"
+version = "0.2.0-alpha.5"
 dependencies = [
  "fct-ast",
  "fct-parser",
@@ -655,6 +655,7 @@ dependencies = [
  "serde_json",
  "serde_json_canonicalizer",
  "sha2",
+ "tempfile",
  "thiserror",
  "unicode-normalization",
 ]
@@ -716,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "fct-validator"
-version = "0.2.0-alpha.4"
+version = "0.2.0-alpha.5"
 dependencies = [
  "fct-ast",
  "fct-resolver",

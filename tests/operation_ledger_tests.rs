@@ -45,7 +45,7 @@ fn executor(
     handler: impl Fn(&ToolInvocation) -> EngineResult<ValueNode> + Send + Sync + 'static,
 ) -> ToolExecutor {
     let c = typed::contract(v["ledger"]["source"].as_str().unwrap());
-    let mut exec = ToolExecutor::for_edition(Edition::Preview);
+    let mut exec = ToolExecutor::for_edition(Edition::from_version(c.facet_version()).unwrap());
     exec.register_contract(c, String::new()).unwrap();
     exec.register_handler("Stock.reserve".into(), handler)
         .unwrap();

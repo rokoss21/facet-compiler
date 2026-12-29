@@ -7,7 +7,7 @@
 use crate::call_guard::{evaluate_call, CallDecision};
 use crate::errors::{EngineError, EngineResult};
 #[cfg(not(target_family = "wasm"))]
-use crate::ledger::{ConfirmedOutcome, OperationLedger};
+use crate::ledger::{ConfirmedOutcome, Downstream, Idempotency, OperationLedger};
 use crate::operation::{OperationClaims, OperationContext, OperationProposal};
 use crate::r_dag::ExecutionGuardDecision;
 #[cfg(test)]
@@ -65,6 +65,16 @@ pub type ToolHandler = Box<dyn Fn(&ToolInvocation) -> EngineResult<ValueNode> + 
 // TOOL EXECUTOR
 // ============================================================================
 
+#[cfg(not(target_family = "wasm"))]
+type DurableHandler =
+    Box<dyn Fn(&ToolInvocation, Option<&str>) -> EngineResult<ValueNode> + Send + Sync>;
+
+enum Handler {
+    Plain(ToolHandler),
+    #[cfg(not(target_family = "wasm"))]
+    Durable(Downstream, DurableHandler),
+}
+
 /// Tool execution engine
 /// Manages tool registration, validation, and execution
 pub struct ToolExecutor {
@@ -73,7 +83,7 @@ pub struct ToolExecutor {
     tools: HashMap<String, ToolDefinition>,
     contracts: HashMap<String, ToolContract>,
     /// Tool handlers (runtime implementations)
-    handlers: HashMap<String, ToolHandler>,
+    handlers: HashMap<String, Handler>,
 }
 
 /// Single-use capability tied to the authorized invocation, executor and store.
@@ -90,6 +100,10 @@ pub struct ReservedOperation<'a> {
 
 #[cfg(not(target_family = "wasm"))]
 impl ReservedOperation<'_> {
+    pub fn attempt_id(&self) -> i64 {
+        self.id
+    }
+
     pub fn proposal(&self) -> &OperationProposal {
         &self.proposal
     }
@@ -105,7 +119,9 @@ impl ReservedOperation<'_> {
         confirm: impl FnOnce(&OperationProposal, &ToolResult) -> Option<ConfirmedOutcome>,
     ) -> EngineResult<ToolResult> {
         self.ledger.transition(self.id, "reserved", "dispatching")?;
-        let result = self.executor.dispatch_authorized(self.invocation);
+        let result = self
+            .executor
+            .dispatch_bound(self.invocation, Some(self.proposal.operation_id()));
         let outcome = match &result {
             Ok(value) => confirm(&self.proposal, value),
             Err(_) => None,
@@ -225,7 +241,31 @@ impl ToolExecutor {
             });
         }
 
-        self.handlers.insert(tool_name, Box::new(handler));
+        self.handlers
+            .insert(tool_name, Handler::Plain(Box::new(handler)));
+        Ok(())
+    }
+
+    /// Durable-only registration. The optional key is separate from provider correlation.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn register_downstream<F>(
+        &mut self,
+        name: String,
+        downstream: Downstream,
+        handler: F,
+    ) -> EngineResult<()>
+    where
+        F: Fn(&ToolInvocation, Option<&str>) -> EngineResult<ValueNode> + Send + Sync + 'static,
+    {
+        if self.edition != fct_ast::Edition::Preview
+            || self.contract(&name).is_none()
+            || downstream.service.trim().is_empty()
+            || downstream.limit() == 0
+        {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        self.handlers
+            .insert(name, Handler::Durable(downstream, Box::new(handler)));
         Ok(())
     }
 
@@ -416,6 +456,22 @@ impl ToolExecutor {
         )
     }
 
+    /// The host must ensure a registered read really is observational.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn execute_read(
+        &self,
+        invocation: ToolInvocation,
+        context: &OperationContext<'_>,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
+    ) -> EngineResult<ToolResult> {
+        let contract = self.operation_contract(&invocation)?;
+        if self.edition != fct_ast::Edition::Preview || contract.effect() != "read" {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        self.authorize_operation(&invocation, context, contract, record)?;
+        self.dispatch_authorized(invocation)
+    }
+
     /// Reserve one call after host preflight of the complete turn. Charge is
     /// chosen by the trusted host, never read from unvalidated provider data.
     #[cfg(not(target_family = "wasm"))]
@@ -427,7 +483,47 @@ impl ToolExecutor {
         charge: i64,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<ReservedOperation<'a>> {
+        self.reserve_attempt(invocation, context, ledger, charge, None, record)
+    }
+
+    /// Only after authoritative confirmation of no effect. No automatic redelivery.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn retry_operation<'a>(
+        &'a self,
+        invocation: ToolInvocation,
+        context: &OperationContext<'_>,
+        ledger: &'a mut OperationLedger,
+        charge: i64,
+        failed_attempt: i64,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
+    ) -> EngineResult<ReservedOperation<'a>> {
         if self.edition != fct_ast::Edition::Preview {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        self.reserve_attempt(
+            invocation,
+            context,
+            ledger,
+            charge,
+            Some(failed_attempt),
+            record,
+        )
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn reserve_attempt<'a>(
+        &'a self,
+        invocation: ToolInvocation,
+        context: &OperationContext<'_>,
+        ledger: &'a mut OperationLedger,
+        charge: i64,
+        retry_of: Option<i64>,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
+    ) -> EngineResult<ReservedOperation<'a>> {
+        if !matches!(
+            self.edition,
+            fct_ast::Edition::Alpha4 | fct_ast::Edition::Preview
+        ) {
             return Err(EngineError::InvalidOperationContext);
         }
         ledger.check_scope(context.scope_hash, charge)?;
@@ -452,7 +548,11 @@ impl ToolExecutor {
             }
             Err(e) => return Err(e),
         }
-        let id = ledger.reserve(&proposal, charge)?;
+        let downstream = match self.handlers.get(&invocation.tool_name) {
+            Some(Handler::Durable(downstream, _)) => Some(downstream),
+            _ => None,
+        };
+        let id = ledger.reserve(&proposal, charge, downstream, retry_of)?;
         Ok(ReservedOperation {
             executor: self,
             invocation,
@@ -465,7 +565,7 @@ impl ToolExecutor {
     fn operation_contract(&self, invocation: &ToolInvocation) -> EngineResult<&ToolContract> {
         if !matches!(
             self.edition,
-            fct_ast::Edition::Alpha3 | fct_ast::Edition::Preview
+            fct_ast::Edition::Alpha3 | fct_ast::Edition::Alpha4 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
         }
@@ -524,6 +624,14 @@ impl ToolExecutor {
     }
 
     fn dispatch_authorized(&self, invocation: ToolInvocation) -> EngineResult<ToolResult> {
+        self.dispatch_bound(invocation, None)
+    }
+
+    fn dispatch_bound(
+        &self,
+        invocation: ToolInvocation,
+        _key: Option<&str>,
+    ) -> EngineResult<ToolResult> {
         let handler = self.handlers.get(&invocation.tool_name).ok_or_else(|| {
             EngineError::ExecutionError {
                 message: format!("No handler for tool '{}'", invocation.tool_name),
@@ -531,7 +639,18 @@ impl ToolExecutor {
         })?;
 
         // Handler errors may contain secrets or impersonate a pre-dispatch denial.
-        let result = handler(&invocation).map_err(|_| EngineError::HandlerFailed {
+        let result = match handler {
+            Handler::Plain(call) => call(&invocation),
+            #[cfg(not(target_family = "wasm"))]
+            Handler::Durable(config, call) => {
+                let key = _key.ok_or(EngineError::InvalidOperationContext)?;
+                call(
+                    &invocation,
+                    (config.idempotency == Idempotency::OperationKey).then_some(key),
+                )
+            }
+        }
+        .map_err(|_| EngineError::HandlerFailed {
             name: invocation.tool_name.clone(),
         })?;
         if let Some(contract) = self.contract(&invocation.tool_name) {

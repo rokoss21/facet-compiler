@@ -101,7 +101,9 @@ pub use box_model::{AllocatedSection, AllocationResult, Section, TokenBoxModel};
 pub use errors::{EngineError, EngineResult};
 pub use evidence::{execution_chain_head, execution_provenance};
 #[cfg(not(target_family = "wasm"))]
-pub use ledger::{Attempt, ConfirmedOutcome, OperationLedger};
+pub use ledger::{
+    Attempt, ConfirmedOutcome, Downstream, Idempotency, OperationLedger, RecoveryPlan, RetryPolicy,
+};
 pub use local_value::{resolve_message_value, resolve_variable_ref};
 pub use mock_system::{EnhancedMockRegistry, MockBehavior, MockBuilder, MockDefinition};
 pub use operation::{operation_id, OperationClaims, OperationContext, OperationProposal};

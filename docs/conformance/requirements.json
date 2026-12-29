@@ -71,11 +71,11 @@
       "text": "A host MAY include a secondary legacy code in auxiliary diagnostics, but the primary error identifier MUST be namespaced."
     },
     {
-      "id": "f9d24a28c921f25e",
+      "id": "b1b00358d65cf07b",
       "section": "2.3",
       "section_title": "Edition selection (Normative)",
       "strength": "MUST",
-      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.4\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"` and `\"2.2.0-alpha.3\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
+      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.5\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"`, `\"2.2.0-alpha.3\"` and `\"2.2.0-alpha.4\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
     },
     {
       "id": "2050ef539e91b275",
@@ -827,6 +827,34 @@
       "text": "Recovery MUST run without concurrent execution of the affected attempts and without invoking handlers. Cancel orphaned pre-dispatch reservations and refund them once. Convert interrupted `dispatching` to `unknown`. Keep terminal outcomes and unconfirmed claims across restart; do not retry automatically. Reconcile only an `unknown` operation, once, against trusted evidence bound to the operation, proposal and charge. Append `reconciled` with the confirmed outcome. Successful charges stay consumed. Refund confirmed failures exactly once, atomically with their transition. A repeated recovery cannot change the accounting."
     },
     {
+      "id": "076d94375911f605",
+      "section": "13.9",
+      "section_title": "Retry and contention (Normative when used)",
+      "strength": "MUST",
+      "text": "For durable mutations the trusted host MUST freeze the downstream identity, stable-key support and a positive total dispatch limit with the first reservation that is not cancelled. Default to no retry and no key support. A key-aware handler receives the §13.7 operation_id, never a provider correlation ID, as the downstream idempotency key. Changing this binding is a conflict. Do not change intent or document to evade an outstanding claim."
+    },
+    {
+      "id": "fcda9f62e86eb873",
+      "section": "13.9",
+      "section_title": "Retry and contention (Normative when used)",
+      "strength": "MUST NOT",
+      "text": "An unknown result MUST NOT trigger another dispatch. With matching declared support, query status by the same key and reconcile only with trusted evidence for that specific attempt. Otherwise stop for manual reconciliation. A missing response or inconclusive lookup proves nothing. Reject stale or reused receipts. Lookup is not permission to mutate or bypass the guard."
+    },
+    {
+      "id": "ad801794c2692885",
+      "section": "13.9",
+      "section_title": "Retry and contention (Normative when used)",
+      "strength": "MUST",
+      "text": "The only retry exception to §§13.7–13.8 MUST require an explicit request naming the latest dispatched attempt, confirmed absence of effect (directly or by reconciliation), remaining capacity under the frozen limit including the first dispatch, identical bindings and a fresh recorded allow. Reserve the charge again. Preserve prior history. Denied or cancelled attempts neither count as dispatches nor erase a prior claim. No automatic retry loop."
+    },
+    {
+      "id": "7ecf61a11cc538cf",
+      "section": "13.9",
+      "section_title": "Retry and contention (Normative when used)",
+      "strength": "MUST",
+      "text": "Workers sharing a scope MUST serialize the predecessor check, claim and aggregate budget reservation as one atomic decision. At most one dispatched successor can consume a given failure. Contention without a committed reservation or dispatch transition stops before handler entry; uncertainty after entry follows §13.8. Only a trusted registered read effect may use a guarded read-only path outside mutation accounting. A zero charge does not make a mutation a read."
+    },
+    {
       "id": "efcede82f2a66d10",
       "section": "14.1",
       "section_title": "`@vars` (Normative)",
@@ -911,11 +939,11 @@
       "text": "Any dependency cycle MUST raise `F505`."
     },
     {
-      "id": "089af4dcec3dfc1d",
+      "id": "f70d38be96511a76",
       "section": "14.8",
       "section_title": "Variable path traversal (Normative)",
       "strength": "MUST",
-      "text": "list indexing is not standardized in v2.2.0-alpha.4; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
+      "text": "list indexing is not standardized in v2.2.0-alpha.5; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
     },
     {
       "id": "0534e54f2886bf3f",
@@ -1436,11 +1464,11 @@
       "text": "Phase 5 MUST produce a provider-agnostic Canonical JSON object with:"
     },
     {
-      "id": "30df9f71eb8124cc",
+      "id": "6138e395d79f695a",
       "section": "18.1",
       "section_title": "Canonical JSON model (Normative)",
       "strength": "MUST",
-      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.4. MUST be incremented by the FACET standard if policy semantics change in a future version."
+      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.5. MUST be incremented by the FACET standard if policy semantics change in a future version."
     },
     {
       "id": "ff2962f25dcd294b",

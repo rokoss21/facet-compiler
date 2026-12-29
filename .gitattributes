@@ -6,5 +6,7 @@
 /tests/fixtures/operation_identity.json -text
 /FACET-v2.2.0-alpha.4-Language-Specification.md -text whitespace=-blank-at-eol
 /tests/fixtures/operation_ledger.json -text
+/FACET-v2.2.0-alpha.5-Language-Specification.md -text whitespace=-blank-at-eol
+/tests/fixtures/operation_retry.json -text
 /tests/fixtures/interface_constraints.json -text
 /tests/fixtures/tool_outcomes.json -text

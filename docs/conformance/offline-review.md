@@ -33,13 +33,13 @@ an OS sandbox. The following are required controls, not all implemented.
 
 ## Version decision
 
-The [current pin](edition.json) pairs **fct 0.2.0-alpha.4** with
-[FACET 2.2.0-alpha.4](https://github.com/rokoss21/facet-standard/blob/c586ecd38eb8119ae06aa1f684c0d7b256110aeb/SPECIFICATION.md). This is a review build, not an RC or production release.
+The [current pin](edition.json) pairs **fct 0.2.0-alpha.5** with
+[FACET 2.2.0-alpha.5](https://github.com/rokoss21/facet-standard/blob/2d62d534236a8b6b5018dd7551553998490271df/SPECIFICATION.md). This is a review build, not an RC or production release.
 The selector and constrained signatures add syntax; they cannot be a
 silent 2.1.3 patch. Dropping the selector does not translate a constrained
 signature to a legacy one. Remove the new syntax too or expect F452.
 
-The alpha.1, alpha.2 and alpha.3 selectors remain valid. Alpha.2 specifies the distinction
+The alpha.1, alpha.2, alpha.3 and alpha.4 selectors remain valid. Alpha.2 specifies the distinction
 between a returned value and a tool error, including what to report after
 an unconfirmed outcome (§13.6). The [RFC 0008 corpus](../../tests/fixtures/tool_outcomes.json)
 runs through the [offline agent tests](../../tests/agent_loop_tests.rs).
@@ -160,7 +160,7 @@ and [Rust integration checks](../../tests/operation_identity_tests.rs).
 
 ## Durable operation ledger
 
-**Native Rust hosts, §13.8, FACET 2.2.0-alpha.4.** Use this path instead of
+**Native Rust hosts, §13.8, introduced in FACET 2.2.0-alpha.4.** Use this path instead of
 `OperationClaims` when a new process must recognize a previous attempt.
 The ordinary CLI, WebAssembly and other execution paths do not acquire
 durability by setting the source edition. A SQLite file is not an Appendix F
@@ -195,10 +195,10 @@ does not call handlers and can be repeated.
 | Success committed before a reply | Preserve success | 6 |
 
 Only after verifying a trusted receipt against the original operation,
-proposal and charge may the host use `reconcile(&proposal, charge, outcome, receipt_hash)`.
+proposal and charge may a single-shot host with a plain handler use `reconcile(&proposal, charge, outcome, receipt_hash)`.
 The ledger checks the binding and accepts only one transition from unknown.
 It does not verify the receipt's authenticity. Confirmed failure releases
-the charge, success consumes it. Neither permits a second dispatch on that key.
+the charge, success consumes it. Neither permits a second dispatch via ordinary reservation.
 An unreadable or stale store requires investigation, not a blind retry.
 
 Run `cargo test --locked --offline --test operation_ledger_tests` for the
@@ -207,6 +207,51 @@ Run `cargo test --locked --offline --test operation_ledger_tests` for the
 The fixture uses synthetic tools, a file and an in-memory SQLite database.
 Only the file survives process exit. This test covers process loss, not
 power loss, distributed locking, provider idempotency or exactly-once delivery.
+
+## Retry safety
+
+**Native Rust, §13.9, FACET 2.2.0-alpha.5.** Suppose a stock reservation
+costs 4 units from a budget of 10. The service commits but the reply is lost.
+Even if the provider issues a different call ID after restart, only 6 units
+are available. The safe next action is to check the first attempt, not resend it.
+
+1. Register the typed contract, then use `register_downstream` for durable-only
+   mutations. Supply a trusted `Downstream`: stable service identity,
+   `Idempotency::OperationKey` or `Unsupported`, and `RetryPolicy::Never` or
+   `AfterConfirmedFailure { max_calls: 2 }`. The limit includes the first call.
+   The handler receives the operation key separately from the provider ID
+   when supported, otherwise `None`. Plain handlers default to one attempt.
+2. Use the reservation steps above and keep the ticket's `attempt_id()`.
+   After restart, inspect `attempts(operation_id)`. For unknown outcomes,
+   `recovery_plan(&proposal, charge, attempt, service)` returns
+   `QueryByKey` only for a matching service and binding. It performs no I/O.
+   Authorize any real lookup separately. On `ManualStop` or inconclusive
+   evidence keep the charge held. Never infer failure from a timeout.
+3. Verify the receipt against the specific attempt outside the ledger.
+   Call `reconcile_attempt(&proposal, charge, attempt, outcome, receipt_hash)`.
+   Success keeps the balance at 6. Confirmed absence of effect restores 10.
+   A receipt digest already used for this operation cannot settle another attempt.
+4. Only after a confirmed failure, request `retry_operation(invocation, &context,
+   &mut ledger, charge, failed_attempt, record)`. A new recorded allow,
+   matching bindings, the latest failed predecessor and enough budget and
+   attempts are required. Dispatch the new ticket once. No loop runs automatically.
+
+Workers use individual connections to **one local store**. A busy pre-entry
+transaction grants no permission to dispatch. Investigate the last committed
+state; do not retry on contention alone. An uncommitted outcome after entry
+requires reconciliation. For observational calls use `execute_read`, which
+checks the registered read effect and the guard without claiming mutation funds.
+The host must ensure that the implementation actually is read-only.
+
+**Storage upgrade:** stop old workers and back up the store first. On opening
+a matching v1 store the new engine upgrades it transactionally to v2. Old
+claims stay single-shot. Do not mix binaries or switch the document version
+of an outstanding intent: the document hash participates in the key.
+
+Run `cargo test --locked --offline --test operation_retry_tests` for
+[the synthetic host and worker races](../../tests/operation_retry_tests.rs)
+using [RFC 0011 vectors](../../tests/fixtures/operation_retry.json).
+These checks do not certify a live service or a distributed database.
 
 ## RFC 0003: offline guard-context experiment
 

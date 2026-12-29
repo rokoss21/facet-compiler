@@ -1,6 +1,6 @@
 [package]
 name = "fct-engine"
-version = "0.2.0-alpha.4"
+version = "0.2.0-alpha.5"
 edition = "2021"
 
 [dependencies]
@@ -21,6 +21,7 @@ getrandom = { version = "0.2", optional = true }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 
 [dev-dependencies]
+tempfile = "3"
 fct-parser = { workspace = true }
 
 [features]

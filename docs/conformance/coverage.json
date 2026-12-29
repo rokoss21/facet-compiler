@@ -1,4 +1,42 @@
 {
+  "076d94375911f605": {
+    "tests": [
+      "operation_retry_tests::rfc_0011_restarts_query_or_stop_and_retry_only_confirmed_failures",
+      "operation_retry_tests::retry_rejects_binding_changes_stale_evidence_and_limit_escalation"
+    ],
+    "positive": "operation_retry_tests::rfc_0011_restarts_query_or_stop_and_retry_only_confirmed_failures",
+    "negative": "operation_retry_tests::retry_rejects_binding_changes_stale_evidence_and_limit_escalation",
+    "note": "Pass a stable key separately from correlation and reject service, key support or limit changes."
+  },
+  "fcda9f62e86eb873": {
+    "tests": [
+      "operation_retry_tests::rfc_0011_restarts_query_or_stop_and_retry_only_confirmed_failures",
+      "operation_retry_tests::retry_rejects_binding_changes_stale_evidence_and_limit_escalation"
+    ],
+    "positive": "operation_retry_tests::rfc_0011_restarts_query_or_stop_and_retry_only_confirmed_failures",
+    "negative": "operation_retry_tests::retry_rejects_binding_changes_stale_evidence_and_limit_escalation",
+    "note": "Reopen after a lost reply. Require a matching service to query; refuse stale attempt identifiers and reused receipts."
+  },
+  "ad801794c2692885": {
+    "tests": [
+      "operation_retry_tests::rfc_0011_restarts_query_or_stop_and_retry_only_confirmed_failures",
+      "operation_retry_tests::retry_rejects_binding_changes_stale_evidence_and_limit_escalation",
+      "operation_retry_tests::racing_retries_consume_a_failed_predecessor_only_once_even_if_successor_fails"
+    ],
+    "positive": "operation_retry_tests::rfc_0011_restarts_query_or_stop_and_retry_only_confirmed_failures",
+    "negative": "operation_retry_tests::retry_rejects_binding_changes_stale_evidence_and_limit_escalation",
+    "note": "Retry only on fresh authorization of a confirmed absence of effect. Check the latest dispatched predecessor and original limit."
+  },
+  "7ecf61a11cc538cf": {
+    "tests": [
+      "operation_retry_tests::workers_serialize_duplicates_and_distinct_budget_claims",
+      "operation_retry_tests::racing_retries_consume_a_failed_predecessor_only_once_even_if_successor_fails",
+      "operation_retry_tests::read_path_checks_effect_and_guard_and_durable_handlers_need_a_reservation"
+    ],
+    "positive": "operation_retry_tests::workers_serialize_duplicates_and_distinct_budget_claims",
+    "negative": "operation_retry_tests::racing_retries_consume_a_failed_predecessor_only_once_even_if_successor_fails",
+    "note": "Race 2, 10 and 100 independent connections for claims and shared capacity. Reject competing successors and mutations on the read path."
+  },
   "a004fe65e8660f52": {
     "tests": [
       "operation_ledger_tests::rfc_0010_balances_and_transitions_match_on_disk_and_in_memory",
@@ -976,7 +1014,7 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "30df9f71eb8124cc": {
+  "6138e395d79f695a": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
@@ -984,7 +1022,7 @@
     ],
     "note": "Pin policy_version to string 1 for all supported editions and verify consistency between canonical metadata and evidence."
   },
-  "f9d24a28c921f25e": {
+  "b1b00358d65cf07b": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"

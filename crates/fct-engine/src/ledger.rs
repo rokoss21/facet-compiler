@@ -1,4 +1,4 @@
-//! Native §13.8 ledger. One trusted scope and fixed budget per store.
+//! Native §§13.8-13.9 ledger. One trusted scope and fixed budget per store.
 //! All writers use short transactions; no transaction spans a handler call.
 use crate::operation::check_digest;
 use crate::{EngineError, EngineResult, OperationProposal};
@@ -21,6 +21,42 @@ impl ConfirmedOutcome {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Idempotency {
+    Unsupported,
+    OperationKey,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RetryPolicy {
+    #[default]
+    Never,
+    /// Total permitted dispatches, including the first.
+    AfterConfirmedFailure { max_calls: u32 },
+}
+
+/// Trusted registration, never deserialized from provider input.
+pub struct Downstream {
+    pub service: String,
+    pub idempotency: Idempotency,
+    pub retry: RetryPolicy,
+}
+
+impl Downstream {
+    pub(crate) fn limit(&self) -> u32 {
+        match self.retry {
+            RetryPolicy::Never => 1,
+            RetryPolicy::AfterConfirmedFailure { max_calls } => max_calls,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RecoveryPlan<'a> {
+    QueryByKey(&'a str),
+    ManualStop,
+}
+
 /// The ordered history is retained even after cancellation or reconciliation.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Attempt {
@@ -40,12 +76,17 @@ pub struct OperationLedger {
 
 // Database diagnostics may contain local paths or sensitive parameters.
 impl From<rusqlite::Error> for EngineError {
-    fn from(_: rusqlite::Error) -> Self {
-        Self::LedgerUnavailable
+    fn from(error: rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+        match error.sqlite_error_code() {
+            Some(DatabaseBusy | DatabaseLocked) => Self::LedgerBusy,
+            _ => Self::LedgerUnavailable,
+        }
     }
 }
 
 fn configure(db: &Connection) -> EngineResult<()> {
+    db.busy_timeout(std::time::Duration::from_secs(5))?;
     db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL;")?;
     Ok(())
 }
@@ -93,6 +134,7 @@ impl OperationLedger {
         configure(&db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(include_str!("ledger.sql"))?;
+        tx.execute_batch(include_str!("ledger_v2.sql"))?;
         tx.execute(
             "INSERT INTO config VALUES(1, ?1, ?2)",
             params![scope, budget],
@@ -107,7 +149,7 @@ impl OperationLedger {
     /// Never create, replenish or automatically recover on reopen.
     pub fn open(path: &Path, scope: &str, budget: i64) -> EngineResult<Self> {
         Self::check_config(scope, budget)?;
-        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         configure(&db)?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let valid: bool = db.query_row(
@@ -115,8 +157,17 @@ impl OperationLedger {
             params![scope, budget],
             |r| r.get(0),
         )?;
-        if version != 1 || !valid {
+        if !matches!(version, 1 | 2) || !valid {
             return Err(EngineError::LedgerUnavailable);
+        }
+        if version == 1 {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+                1 => tx.execute_batch(include_str!("ledger_v2.sql"))?,
+                2 => (),
+                _ => return Err(EngineError::LedgerUnavailable),
+            }
+            tx.commit()?;
         }
         Ok(Self {
             db,
@@ -180,31 +231,58 @@ impl OperationLedger {
         &mut self,
         proposal: &OperationProposal,
         charge: i64,
+        downstream: Option<&Downstream>,
+        retry_of: Option<i64>,
     ) -> EngineResult<i64> {
+        let service = downstream.map(|d| d.service.as_str());
+        let keyed = downstream.is_some_and(|d| d.idempotency == Idempotency::OperationKey);
+        let limit = downstream.map_or(1, Downstream::limit);
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let previous: Option<(String, i64)> = tx
+        // Failed attempts retain the binding even when they no longer hold funds.
+        let previous = tx
             .query_row(
-                "SELECT proposal_hash, charge FROM attempts
-             WHERE operation_id=?1 AND state NOT IN ('cancelled','denied')",
-                [proposal.operation_id()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                "SELECT id, call_no, coalesce(outcome,state)='failed_confirmed',
+                    proposal_hash=?2 AND charge=?3 AND service IS ?4 AND keyed=?5 AND max_calls=?6
+             FROM attempts WHERE operation_id=?1 AND state NOT IN ('cancelled','denied')
+             ORDER BY id DESC LIMIT 1",
+                params![
+                    proposal.operation_id(),
+                    proposal.proposal_hash(),
+                    charge,
+                    service,
+                    keyed,
+                    limit
+                ],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, u32>(1)?,
+                        r.get::<_, bool>(2)?,
+                        r.get::<_, bool>(3)?,
+                    ))
+                },
             )
             .optional()?;
-        if let Some((hash, cost)) = previous {
-            return Err(if hash == proposal.proposal_hash() && charge == cost {
-                EngineError::DuplicateOperation
-            } else {
-                EngineError::OperationConflict
-            });
-        }
+        let call_no = match (previous, retry_of) {
+            (None, None) => 1,
+            (Some((_, _, _, false)), _) => return Err(EngineError::OperationConflict),
+            (Some(_), None) => return Err(EngineError::DuplicateOperation),
+            (Some((id, n, true, true)), Some(expected)) if id == expected && n < limit => n + 1,
+            _ => return Err(EngineError::RetryRejected),
+        };
         if charge > balance(&tx)? {
             insert(&tx, proposal, charge, "cancelled", None)?;
             tx.commit()?;
             return Err(EngineError::InsufficientBudget);
         }
-        let id = insert(&tx, proposal, charge, "reserved", None)?;
+        tx.execute(
+            "INSERT INTO attempts(operation_id,proposal_hash,charge,state,service,keyed,max_calls,call_no)
+             VALUES(?1,?2,?3,'reserved',?4,?5,?6,?7)",
+            params![proposal.operation_id(),proposal.proposal_hash(),charge,service,keyed,limit,call_no],
+        )?;
+        let id = tx.last_insert_rowid();
         tx.commit()?;
         Ok(id)
     }
@@ -236,6 +314,33 @@ impl OperationLedger {
         Ok(count)
     }
 
+    /// This plan authorizes no I/O. The host verifies the service and receipt.
+    pub fn recovery_plan<'a>(
+        &self,
+        proposal: &'a OperationProposal,
+        charge: i64,
+        attempt: i64,
+        service: &str,
+    ) -> EngineResult<RecoveryPlan<'a>> {
+        let supported: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attempts WHERE id=?1 AND operation_id=?2
+             AND proposal_hash=?3 AND charge=?4 AND state='unknown' AND service=?5 AND keyed=1)",
+            params![
+                attempt,
+                proposal.operation_id(),
+                proposal.proposal_hash(),
+                charge,
+                service
+            ],
+            |r| r.get(0),
+        )?;
+        Ok(if supported {
+            RecoveryPlan::QueryByKey(proposal.operation_id())
+        } else {
+            RecoveryPlan::ManualStop
+        })
+    }
+
     /// The host verifies the external receipt and its binding before calling.
     /// A stale, conflicting or second resolution cannot change the balance.
     pub fn reconcile(
@@ -245,16 +350,43 @@ impl OperationLedger {
         outcome: ConfirmedOutcome,
         receipt_hash: &str,
     ) -> EngineResult<()> {
+        // The original single-shot API can never settle a successor.
+        self.settle(proposal, charge, None, outcome, receipt_hash)
+    }
+
+    /// Bind independent evidence to one particular dispatch, not just its intent.
+    pub fn reconcile_attempt(
+        &self,
+        proposal: &OperationProposal,
+        charge: i64,
+        attempt: i64,
+        outcome: ConfirmedOutcome,
+        receipt_hash: &str,
+    ) -> EngineResult<()> {
+        self.settle(proposal, charge, Some(attempt), outcome, receipt_hash)
+    }
+
+    fn settle(
+        &self,
+        proposal: &OperationProposal,
+        charge: i64,
+        attempt: Option<i64>,
+        outcome: ConfirmedOutcome,
+        receipt_hash: &str,
+    ) -> EngineResult<()> {
         check_digest(receipt_hash)?;
         let changed = self.db.execute(
             "UPDATE attempts SET state='reconciled',outcome=?4,receipt_hash=?5
-             WHERE operation_id=?1 AND proposal_hash=?2 AND charge=?3 AND state='unknown'",
+             WHERE operation_id=?1 AND proposal_hash=?2 AND charge=?3 AND state='unknown'
+               AND (id=?6 OR (?6 IS NULL AND call_no=1 AND service IS NULL))
+               AND NOT EXISTS (SELECT 1 FROM attempts WHERE operation_id=?1 AND receipt_hash=?5)",
             params![
                 proposal.operation_id(),
                 proposal.proposal_hash(),
                 charge,
                 outcome.state(),
-                receipt_hash
+                receipt_hash,
+                attempt
             ],
         )?;
         if changed != 1 {
@@ -303,6 +435,59 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
         Arc,
     };
+
+    #[test]
+    fn migration_preserves_pending_v1_claims_and_contention_stops_before_dispatch() {
+        let scope = format!("sha256:{}", "3".repeat(64));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger.db");
+        let mut original = Connection::open(&path).unwrap();
+        original.execute_batch(include_str!("ledger.sql")).unwrap();
+        original
+            .execute("INSERT INTO config VALUES(1, ?1, 10)", [&scope])
+            .unwrap();
+        original.execute("INSERT INTO attempts(operation_id, proposal_hash, charge, state) VALUES(?1,?1,4,'dispatching')", [&scope]).unwrap();
+        assert!(OperationLedger::open(&path, &scope, 11).is_err());
+        assert_eq!(
+            original
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        let mut db = OperationLedger::open(&path, &scope, 10).unwrap();
+        assert_eq!(db.available().unwrap(), 6);
+        let (service, keyed, limit): (Option<String>, bool, u32) = db
+            .db
+            .query_row("SELECT service,keyed,max_calls FROM attempts", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert_eq!((service, keyed, limit), (None, false, 1));
+        assert_eq!(db.recover_quiescent().unwrap(), 1);
+        assert_eq!(
+            db.attempts(&scope).unwrap()[0].states,
+            ["proposed", "authorized", "dispatching", "unknown"]
+        );
+
+        db.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let lock = original
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        assert!(matches!(
+            db.transition(1, "unknown", "succeeded"),
+            Err(EngineError::LedgerBusy)
+        ));
+        assert!(matches!(
+            db.recover_quiescent(),
+            Err(EngineError::LedgerBusy)
+        ));
+        lock.rollback().unwrap();
+        assert_eq!(db.available().unwrap(), 6);
+        assert_eq!(
+            db.attempts(&scope).unwrap()[0].states.last().unwrap(),
+            "unknown"
+        );
+    }
 
     #[test]
     fn writes_must_commit_before_entry_and_before_returning_success() {

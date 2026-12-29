@@ -19,6 +19,10 @@ pub enum EngineError {
     OperationStoreFull,
     #[error("operation ledger unavailable or incompatible; stop execution")]
     LedgerUnavailable,
+    #[error("operation ledger busy; no permission to enter a handler")]
+    LedgerBusy,
+    #[error("no matching confirmed failure with retry capacity")]
+    RetryRejected,
     #[error("operation ledger transition rejected; check the current state")]
     LedgerStateMismatch,
     #[error("operation outcome unknown; reconcile before continuing")]
