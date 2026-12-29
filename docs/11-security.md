@@ -43,9 +43,16 @@ Hypervisor must enforce fail-closed runtime guard for guarded operations:
 
 - `tool_call`
 - `lens_call` (Level-2 always; Level-1 in exec mode)
-- optionally `tool_expose` / `message_emit` (if host enables)
+- `tool_expose` before emitting schemas: omit denied tools and record the decision (§18.1.3)
+- `message_emit` if enabled by the host
 
 Guard decision must happen **before** prohibited external initiation.
+
+**Compiler behavior (§16.6.3).** The reference host has no implicit read
+allowlist. Without a matching active `allow` rule, guarded tool and lens calls
+are denied, even if the document sets the operation default to `true` or
+`"allow"`. Exposure alone never authorizes execution. A matching active
+`deny` rule takes precedence.
 
 ## 5) Fail-closed error split
 

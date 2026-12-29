@@ -1,4 +1,16 @@
 {
+  "110bf47fcc09a0d4": {
+    "tests": ["agent_loop_tests::tool_defaults_cannot_grant_dispatch_without_a_matching_allow"],
+    "note": "Section 16.6.3: write, payment and filesystem attempts without a matched call rule enter zero handlers, including under permissive document defaults."
+  },
+  "ecaed022d167c87d": {
+    "tests": ["agent_loop_tests::tool_defaults_cannot_grant_dispatch_without_a_matching_allow", "agent_loop_tests::allowed_tool_call_is_executed_and_recorded"],
+    "note": "No implicit host allow, including read, external and network. An explicit matching read rule permits the mock."
+  },
+  "2955b348b8de1b20": {
+    "tests": ["guard_defaults_tests::guarded_lens_defaults_never_replace_an_explicit_allow"],
+    "note": "Level 1 and 2 in exec: count invocations and assert F454 unless a lens rule matches."
+  },
   "667e77f193b55504": {
     "tests": [
       "spec_conformance_regressions::input_accepts_list_type",

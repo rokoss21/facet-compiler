@@ -322,7 +322,11 @@ fn evaluate_tool_call(
         }
     }
 
-    default_guard_decision(policy_map, "tool_call", false)
+    ToolPolicyDecision {
+        allowed: false,
+        policy_rule_id: None,
+        error_code: Some(crate::call_default_error(policy_map, "tool_call").into()),
+    }
 }
 
 fn as_rule_list(value: &ValueNode) -> Option<&Vec<ValueNode>> {
@@ -479,65 +483,6 @@ fn resolve_policy_var<'a>(
     }
 
     Ok(current)
-}
-
-fn default_guard_decision(
-    policy_map: &OrderedMap<String, ValueNode>,
-    op: &str,
-    fallback_allow: bool,
-) -> ToolPolicyDecision {
-    if let Some(defaults_node) = policy_map.get("defaults") {
-        let defaults_map = match defaults_node {
-            ValueNode::Map(map) => map,
-            _ => {
-                return ToolPolicyDecision {
-                    allowed: false,
-                    policy_rule_id: None,
-                    error_code: Some("F455".to_string()),
-                };
-            }
-        };
-
-        if let Some(op_default) = defaults_map.get(op) {
-            return match op_default {
-                ValueNode::String(s) if s == "allow" => ToolPolicyDecision {
-                    allowed: true,
-                    policy_rule_id: None,
-                    error_code: None,
-                },
-                ValueNode::String(s) if s == "deny" => ToolPolicyDecision {
-                    allowed: false,
-                    policy_rule_id: None,
-                    error_code: Some("F454".to_string()),
-                },
-                ValueNode::Scalar(ScalarValue::Bool(true)) => ToolPolicyDecision {
-                    allowed: true,
-                    policy_rule_id: None,
-                    error_code: None,
-                },
-                ValueNode::Scalar(ScalarValue::Bool(false)) => ToolPolicyDecision {
-                    allowed: false,
-                    policy_rule_id: None,
-                    error_code: Some("F454".to_string()),
-                },
-                _ => ToolPolicyDecision {
-                    allowed: false,
-                    policy_rule_id: None,
-                    error_code: Some("F455".to_string()),
-                },
-            };
-        }
-    }
-
-    ToolPolicyDecision {
-        allowed: fallback_allow,
-        policy_rule_id: None,
-        error_code: if fallback_allow {
-            None
-        } else {
-            Some("F454".to_string())
-        },
-    }
 }
 
 fn matcher_matches(pattern: &str, value: &str) -> bool {

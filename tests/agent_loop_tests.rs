@@ -192,6 +192,44 @@ fn denied_tool_call_stops_the_run_and_is_still_recorded() {
 }
 
 #[test]
+fn tool_defaults_cannot_grant_dispatch_without_a_matching_allow() {
+    for effect in [
+        "payment",
+        "write",
+        "filesystem",
+        "read",
+        "external",
+        "network",
+    ] {
+        for default in [r#""allow""#, "true", r#""deny""#, "false"] {
+            let contract = CONTRACT_NO_CALL_RULE
+                .replace("\"read\"", &format!("\"{effect}\""))
+                .replace(
+                    "@policy",
+                    &format!("@policy\n  defaults: {{ tool_call: {default} }}"),
+                );
+            let case = Case::new("tool_default", &contract, SCRIPT);
+            let (ok, stdout, artifact) = case.run("execution.json");
+            let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(
+                report["dispatch_count"], 0,
+                "{effect} / {default}: {stdout}"
+            );
+            assert!(!ok);
+            assert_eq!(report["stop"], "policy_denied:WeatherAPI.get_current");
+            let calls: Vec<_> = events(&artifact)
+                .into_iter()
+                .filter(|e| e["op"] == "tool_call")
+                .collect();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0]["effect_class"], effect);
+            assert_eq!(calls[0]["decision"], "denied");
+            assert!(calls[0]["policy_rule_id"].is_null());
+        }
+    }
+}
+
+#[test]
 fn every_turn_shares_one_hash_chain() {
     let case = Case::new("multiturn", CONTRACT, SCRIPT_TWO_CALLS);
     let (ok, _stdout, artifact) = case.run("execution.json");

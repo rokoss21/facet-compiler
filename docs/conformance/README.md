@@ -46,7 +46,7 @@ python3 scripts/extract_requirements.py \
 Report coverage, and list what is still unattributed:
 
 ```bash
-python3 scripts/conformance_coverage.py --baseline 62 --list-uncovered \
+python3 scripts/conformance_coverage.py --baseline 65 --list-uncovered \
   --markdown docs/conformance/coverage-report.md
 ```
 

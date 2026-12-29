@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
   target instead of `unknown-provider`. See `docs/20-adapters.md`.
 
 ### Changed
+- **Unmatched guarded calls now fail closed (§16.6.3).** A document setting
+  `defaults.tool_call` or `defaults.lens_call` to `true` / `"allow"` no longer
+  grants execution. Add an explicit, scoped allow rule for each intended call.
 - **Breaking — provider recordings** require explicit terminal status, assistant role,
   and well-formed client calls with unique IDs. Incomplete responses and unsupported
   media/content blocks fail closed; do not infer missing status or arguments.

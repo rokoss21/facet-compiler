@@ -823,7 +823,11 @@ impl RDagEngine {
             }
         }
 
-        Ok(default_guard_decision(policy_map, "lens_call", false))
+        Ok(LensPolicyDecision {
+            allowed: false,
+            policy_rule_id: None,
+            error_code: Some(crate::call_default_error(policy_map, "lens_call").into()),
+        })
     }
 
     fn lens_call_input_hash(
@@ -1057,65 +1061,6 @@ fn rule_matches_lens_call(
     }
 
     RuleMatch::Matched(rule_id)
-}
-
-fn default_guard_decision(
-    policy_map: &OrderedMap<String, ValueNode>,
-    op: &str,
-    fallback_allow: bool,
-) -> LensPolicyDecision {
-    if let Some(defaults_node) = policy_map.get("defaults") {
-        let defaults_map = match defaults_node {
-            ValueNode::Map(map) => map,
-            _ => {
-                return LensPolicyDecision {
-                    allowed: false,
-                    policy_rule_id: None,
-                    error_code: Some("F455".to_string()),
-                }
-            }
-        };
-
-        if let Some(op_default) = defaults_map.get(op) {
-            return match op_default {
-                ValueNode::String(s) if s == "allow" => LensPolicyDecision {
-                    allowed: true,
-                    policy_rule_id: None,
-                    error_code: None,
-                },
-                ValueNode::String(s) if s == "deny" => LensPolicyDecision {
-                    allowed: false,
-                    policy_rule_id: None,
-                    error_code: Some("F454".to_string()),
-                },
-                ValueNode::Scalar(ScalarValue::Bool(true)) => LensPolicyDecision {
-                    allowed: true,
-                    policy_rule_id: None,
-                    error_code: None,
-                },
-                ValueNode::Scalar(ScalarValue::Bool(false)) => LensPolicyDecision {
-                    allowed: false,
-                    policy_rule_id: None,
-                    error_code: Some("F454".to_string()),
-                },
-                _ => LensPolicyDecision {
-                    allowed: false,
-                    policy_rule_id: None,
-                    error_code: Some("F455".to_string()),
-                },
-            };
-        }
-    }
-
-    LensPolicyDecision {
-        allowed: fallback_allow,
-        policy_rule_id: None,
-        error_code: if fallback_allow {
-            None
-        } else {
-            Some("F454".to_string())
-        },
-    }
 }
 
 fn eval_policy_cond(
