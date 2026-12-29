@@ -79,6 +79,7 @@ mod box_model;
 mod call_guard;
 mod errors;
 mod evidence;
+mod local_value;
 mod mock_system;
 mod r_dag;
 mod test_reporter;
@@ -95,6 +96,7 @@ mod tool_schemas;
 pub use box_model::{AllocatedSection, AllocationResult, Section, TokenBoxModel};
 pub use errors::{EngineError, EngineResult};
 pub use evidence::{execution_chain_head, execution_provenance};
+pub use local_value::{resolve_message_value, resolve_variable_ref};
 pub use mock_system::{EnhancedMockRegistry, MockBehavior, MockBuilder, MockDefinition};
 pub use r_dag::{ExecutionContext, ExecutionGuardDecision, ExecutionMode, GasContext, RDagEngine};
 pub use test_reporter::{

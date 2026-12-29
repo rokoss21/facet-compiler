@@ -628,96 +628,112 @@ impl RDagEngine {
                 }
             }
 
-            let pre_lens_input = current_value.clone();
-
-            if ctx.mode == ExecutionMode::Pure && signature.trust_level == TrustLevel::Bounded {
-                let cache_key = self.level1_cache_key(
-                    &lens_call.name,
-                    &lens_version,
-                    &pre_lens_input,
-                    &lens_call.args,
-                    &lens_call.kwargs,
-                    &ctx.host_profile_id,
-                )?;
-                if let Some(cached) = ctx.get_lens_cache_entry(&cache_key).cloned() {
-                    current_value = cached;
-                    continue;
-                }
-                return Err(EngineError::ExecutionError {
-                    message: format!(
-                        "Pure cache miss (Level-1 lens '{}' requires cache-only hit)",
-                        lens_call.name
-                    ),
-                });
-            }
-
-            // A volatile attempt is still a guarded operation in Pure mode.
-            if self.should_guard_lens_call(signature.trust_level, ctx.mode) {
-                let guard = if ctx.mode == ExecutionMode::Pure {
-                    CallDecision::denied("F801", None)
-                } else {
-                    evaluate_call(
-                        self.effective_policy.as_ref(),
-                        "lens_call",
-                        &lens_call.name,
-                        effect_class.as_deref(),
-                        Some(&ctx.variables),
-                    )
-                };
-                let input_hash = self.lens_call_input_hash(
-                    &lens_call.name,
-                    &lens_version,
-                    &pre_lens_input,
-                    &lens_call.args,
-                    &lens_call.kwargs,
-                    &ctx.host_profile_id,
-                )?;
-                ctx.record_guard_decision(ExecutionGuardDecision {
-                    seq: 0,
-                    op: "lens_call".to_string(),
-                    name: lens_call.name.clone(),
-                    effect_class: effect_class.clone(),
-                    mode: match ctx.mode {
-                        ExecutionMode::Pure => "pure".to_string(),
-                        ExecutionMode::Exec => "exec".to_string(),
-                    },
-                    decision: if guard.allowed {
-                        "allowed".to_string()
+            // Policy v1 uses the operation and computed variables, not future argument values.
+            // A denied parent must not enter a child operation to prepare its evidence.
+            let guard = self
+                .should_guard_lens_call(signature.trust_level, ctx.mode)
+                .then(|| {
+                    if ctx.mode == ExecutionMode::Pure {
+                        CallDecision::denied("F801", None)
                     } else {
-                        "denied".to_string()
-                    },
-                    policy_rule_id: guard.policy_rule_id.clone(),
-                    input_hash,
-                    error_code: guard.error_code.clone(),
+                        evaluate_call(
+                            self.effective_policy.as_ref(),
+                            "lens_call",
+                            &lens_call.name,
+                            effect_class.as_deref(),
+                            Some(&ctx.variables),
+                        )
+                    }
                 });
-
-                if guard.error_code.as_deref() == Some("F801") {
-                    return Err(EngineError::LensExecutionFailed {
-                        message: format!("Lens '{}' is disallowed in pure mode", lens_call.name),
-                    });
+            let denied = guard.as_ref().is_some_and(|g| !g.allowed);
+            let deferred = denied
+                && !lens_call
+                    .args
+                    .iter()
+                    .chain(lens_call.kwargs.values())
+                    .all(|arg| is_local_argument(arg, &ctx.lens_registry));
+            let evaluate = |ctx: &mut ExecutionContext| -> EngineResult<_> {
+                let args = lens_call
+                    .args
+                    .iter()
+                    .map(|arg| self.evaluate_value(arg, ctx, current_var))
+                    .collect::<EngineResult<Vec<_>>>()?;
+                let kwargs = lens_call
+                    .kwargs
+                    .iter()
+                    .map(|(key, arg)| {
+                        Ok((key.clone(), self.evaluate_value(arg, ctx, current_var)?))
+                    })
+                    .collect::<EngineResult<OrderedMap<_, _>>>()?;
+                Ok((args, kwargs))
+            };
+            let (evaluated_args, named) = if deferred {
+                // Legacy denied-attempt evidence only; never use it to read or fill a cache.
+                (lens_call.args.clone(), lens_call.kwargs.clone())
+            } else {
+                match evaluate(ctx) {
+                    Ok(values) => values,
+                    Err(_) if denied => (lens_call.args.clone(), lens_call.kwargs.clone()),
+                    Err(error) => return Err(error),
                 }
-                if guard.error_code.as_deref() == Some("F455") {
-                    return Err(EngineError::GuardUndecidable {
+            };
+
+            let mut cache_key = None;
+            if signature.trust_level != TrustLevel::Pure {
+                let digest = self.level1_cache_key(
+                    &lens_call.name,
+                    &lens_version,
+                    &current_value,
+                    &evaluated_args,
+                    &named,
+                    &ctx.host_profile_id,
+                )?;
+                if let Some(guard) = guard {
+                    let input_hash = format!("sha256:{digest}");
+                    ctx.record_guard_decision(ExecutionGuardDecision {
+                        seq: 0,
+                        op: "lens_call".to_string(),
                         name: lens_call.name.clone(),
+                        effect_class: effect_class.clone(),
+                        mode: match ctx.mode {
+                            ExecutionMode::Pure => "pure".to_string(),
+                            ExecutionMode::Exec => "exec".to_string(),
+                        },
+                        decision: if guard.allowed {
+                            "allowed".to_string()
+                        } else {
+                            "denied".to_string()
+                        },
+                        policy_rule_id: guard.policy_rule_id.clone(),
+                        input_hash,
+                        error_code: guard.error_code.clone(),
                     });
-                }
-                if !guard.allowed {
-                    return Err(EngineError::PolicyDenied {
-                        name: lens_call.name.clone(),
-                    });
-                }
-            }
 
-            // Evaluate arguments
-            let mut evaluated_args = Vec::new();
-            for arg in &lens_call.args {
-                evaluated_args.push(self.evaluate_value(arg, ctx, current_var)?);
-            }
+                    if guard.error_code.as_deref() == Some("F801") {
+                        return Err(EngineError::LensExecutionFailed {
+                            message: format!(
+                                "Lens '{}' is disallowed in pure mode",
+                                lens_call.name
+                            ),
+                        });
+                    }
+                    if guard.error_code.as_deref() == Some("F455") {
+                        return Err(EngineError::GuardUndecidable {
+                            name: lens_call.name.clone(),
+                        });
+                    }
+                    if !guard.allowed {
+                        return Err(EngineError::PolicyDenied {
+                            name: lens_call.name.clone(),
+                        });
+                    }
+                }
 
-            let mut evaluated_kwargs = HashMap::new();
-            for (key, val) in &lens_call.kwargs {
-                evaluated_kwargs.insert(key.clone(), self.evaluate_value(val, ctx, current_var)?);
+                if signature.trust_level == TrustLevel::Bounded {
+                    cache_key = Some(digest);
+                }
             }
+            let evaluated_kwargs = named.into_iter().collect();
 
             // Look up lens in registry
             let lens =
@@ -730,6 +746,17 @@ impl RDagEngine {
             let lens_gas_cost = lens.gas_cost(&current_value, &evaluated_args, &evaluated_kwargs);
             ctx.gas.consume(lens_gas_cost)?;
 
+            if let (ExecutionMode::Pure, Some(key)) = (ctx.mode, &cache_key) {
+                current_value = ctx.get_lens_cache_entry(key).cloned().ok_or_else(|| {
+                    EngineError::ExecutionError {
+                        message: format!(
+                            "Pure cache miss (Level-1 lens '{}' requires cache-only hit)",
+                            lens_call.name
+                        ),
+                    }
+                })?;
+                continue;
+            }
             // Execute lens
             current_value = lens
                 .execute(current_value, evaluated_args, evaluated_kwargs, &lens_ctx)
@@ -737,18 +764,8 @@ impl RDagEngine {
                     message: format!("Lens '{}' failed: {}", lens_call.name, e),
                 })?;
 
-            if ctx.mode == ExecutionMode::Exec
-                && matches!(signature.trust_level, TrustLevel::Bounded)
-            {
-                let cache_key = self.level1_cache_key(
-                    &lens_call.name,
-                    &lens_version,
-                    &pre_lens_input,
-                    &lens_call.args,
-                    &lens_call.kwargs,
-                    &ctx.host_profile_id,
-                )?;
-                ctx.set_lens_cache_entry(cache_key, current_value.clone());
+            if let Some(key) = cache_key {
+                ctx.set_lens_cache_entry(key, current_value.clone());
             }
         }
 
@@ -758,26 +775,6 @@ impl RDagEngine {
     fn should_guard_lens_call(&self, trust_level: TrustLevel, mode: ExecutionMode) -> bool {
         matches!(trust_level, TrustLevel::Volatile)
             || (matches!(trust_level, TrustLevel::Bounded) && mode == ExecutionMode::Exec)
-    }
-
-    fn lens_call_input_hash(
-        &self,
-        lens_name: &str,
-        lens_version: &str,
-        input: &ValueNode,
-        args: &[ValueNode],
-        named_args: &OrderedMap<String, ValueNode>,
-        host_profile_id: &str,
-    ) -> EngineResult<String> {
-        let cache_key = self.level1_cache_key(
-            lens_name,
-            lens_version,
-            input,
-            args,
-            named_args,
-            host_profile_id,
-        )?;
-        Ok(format!("sha256:{}", cache_key))
     }
 
     fn level1_cache_key(
@@ -802,6 +799,28 @@ impl RDagEngine {
         });
         let canonical = canonicalize_json(&envelope)?;
         Ok(format!("{:x}", Sha256::digest(canonical.as_bytes())))
+    }
+}
+
+fn is_local_argument(value: &ValueNode, registry: &LensRegistry) -> bool {
+    match value {
+        ValueNode::Scalar(_) | ValueNode::String(_) | ValueNode::Variable(_) => true,
+        ValueNode::Directive(_) => false,
+        ValueNode::List(items) => items.iter().all(|item| is_local_argument(item, registry)),
+        ValueNode::Map(map) => map.values().all(|item| is_local_argument(item, registry)),
+        ValueNode::Pipeline(p) => {
+            is_local_argument(&p.initial, registry)
+                && p.lenses.iter().all(|step| {
+                    registry
+                        .get_signature(&step.name)
+                        .is_some_and(|s| s.trust_level == TrustLevel::Pure && s.deterministic)
+                        && step
+                            .args
+                            .iter()
+                            .chain(step.kwargs.values())
+                            .all(|item| is_local_argument(item, registry))
+                })
+        }
     }
 }
 

@@ -429,76 +429,46 @@ fn directive(input: SpanInput) -> ParseResult<DirectiveNode> {
 }
 
 // Parse lens arguments: positional and named
-fn lens_args(input: SpanInput) -> ParseResult<(Vec<ValueNode>, OrderedMap<String, ValueNode>)> {
-    let (input, _) = space0(input)?;
-
-    // Empty args case - check for ')' but DON'T consume it (lens_call will consume it)
-    if char::<_, nom::error::VerboseError<SpanInput>>(')')(input).is_ok() {
-        return Ok((input, (vec![], OrderedMap::new())));
-    }
-
-    let mut positional = vec![];
+fn lens_args(
+    input: SpanInput,
+    depth: usize,
+) -> ParseResult<(Vec<ValueNode>, OrderedMap<String, ValueNode>)> {
+    let (mut input, _) = space0(input)?;
+    let mut positional = Vec::new();
     let mut named = OrderedMap::new();
-    let mut input = input;
-
-    loop {
-        let (inp, _) = space0(input)?;
-
-        // Try named argument (key=value)
-        if let Ok((inp2, key)) = identifier(inp) {
-            let (inp3, _) = space0(inp2)?;
-            if let Ok((inp4, _)) = char::<_, nom::error::VerboseError<SpanInput>>('=')(inp3) {
-                let (inp5, _) = space0(inp4)?;
-                let (inp6, value) = parse_value_simple(inp5)?;
-                named.insert(key, value);
-                input = inp6;
-
-                // Check for comma or end
-                let (inp6, _) = space0(input)?;
-                if let Ok((inp7, _)) = char::<_, nom::error::VerboseError<SpanInput>>(',')(inp6) {
-                    input = inp7;
-                    continue;
-                } else {
-                    input = inp6;
-                    break;
+    if !input.fragment().starts_with(')') {
+        loop {
+            let (rest, key) =
+                opt(terminated(identifier, delimited(space0, char('='), space0)))(input)?;
+            let (rest, value) = parse_value_at(rest, depth + 1)?;
+            if let Some(key) = key {
+                if named.insert(key, value).is_some() {
+                    return Err(nom::Err::Failure(nom::error::VerboseError {
+                        errors: vec![(
+                            input,
+                            nom::error::VerboseErrorKind::Context("duplicate lens argument"),
+                        )],
+                    }));
                 }
+            } else {
+                positional.push(value);
+            }
+            let (rest, _) = space0(rest)?;
+            let (rest, comma) = opt(terminated(char(','), space0))(rest)?;
+            input = rest;
+            if comma.is_none() {
+                break;
             }
         }
-
-        // Try positional argument
-        let (inp2, value) = parse_value_simple(inp)?;
-        positional.push(value);
-        input = inp2;
-
-        // Check for comma or end
-        let (inp3, _) = space0(input)?;
-        if let Ok((inp4, _)) = char::<_, nom::error::VerboseError<SpanInput>>(',')(inp3) {
-            input = inp4;
-            continue;
-        } else {
-            input = inp3;
-            break;
-        }
     }
-
     Ok((input, (positional, named)))
 }
 
-// Simple value parser (no pipeline support to avoid recursion issues)
-fn parse_value_simple(input: SpanInput) -> ParseResult<ValueNode> {
-    alt((
-        map(scalar_value, ValueNode::Scalar),
-        map(string_literal, ValueNode::String),
-        map(variable_ref, ValueNode::Variable),
-        map(directive, ValueNode::Directive),
-    ))(input)
-}
-
-fn lens_call(input: SpanInput) -> ParseResult<LensCallNode> {
+fn lens_call(input: SpanInput, depth: usize) -> ParseResult<LensCallNode> {
     let start = input;
     let (input, name) = identifier(input)?;
     let (input, _) = char('(')(input)?;
-    let (input, (args, kwargs)) = lens_args(input)?;
+    let (input, (args, kwargs)) = lens_args(input, depth)?;
     let (input, _) = space0(input)?;
     let (input, _) = char(')')(input)?;
 
@@ -513,7 +483,7 @@ fn lens_call(input: SpanInput) -> ParseResult<LensCallNode> {
     ))
 }
 
-fn list_literal(input: SpanInput) -> ParseResult<ValueNode> {
+fn list_literal(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
     let (input, _) = char('[')(input)?;
     let (input, _) = multispace0(input)?;
     // Allow separation by comma or newline, with arbitrary whitespace
@@ -521,7 +491,10 @@ fn list_literal(input: SpanInput) -> ParseResult<ValueNode> {
         value((), delimited(multispace0, char(','), multispace0)),
         value((), line_ending),
     ));
-    let (input, items) = separated_list0(separator, preceded(multispace0, parse_value))(input)?;
+    let (input, items) = separated_list0(
+        separator,
+        preceded(multispace0, |i| parse_value_at(i, depth + 1)),
+    )(input)?;
     let (input, _) = multispace0(input)?;
     if input.fragment().starts_with(',') {
         return Err(nom::Err::Error(nom::error::VerboseError {
@@ -535,7 +508,7 @@ fn list_literal(input: SpanInput) -> ParseResult<ValueNode> {
     Ok((input, ValueNode::List(items)))
 }
 
-fn map_literal(input: SpanInput) -> ParseResult<ValueNode> {
+fn map_literal(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
     let (input, _) = char('{')(input)?;
     let (input, _) = multispace0(input)?;
     // Support comma or newline separated entries (newline more common in FACET)
@@ -543,8 +516,10 @@ fn map_literal(input: SpanInput) -> ParseResult<ValueNode> {
         value((), delimited(multispace0, char(','), multispace0)),
         value((), line_ending),
     ));
-    let (input, entries) =
-        separated_list0(separator, preceded(multispace0, map_key_value_pair))(input)?;
+    let (input, entries) = separated_list0(
+        separator,
+        preceded(multispace0, |i| map_key_value_pair(i, depth + 1)),
+    )(input)?;
     let (input, _) = multispace0(input)?;
     if input.fragment().starts_with(',') {
         return Err(nom::Err::Error(nom::error::VerboseError {
@@ -590,21 +565,36 @@ fn horizontal_space(input: SpanInput) -> ParseResult<SpanInput> {
 }
 
 fn parse_value(input: SpanInput) -> ParseResult<ValueNode> {
-    // Parse a base value first
-    let (input, base) = alt((
-        map_literal,
-        list_literal,
-        map(scalar_value, ValueNode::Scalar),
-        map(string_literal, ValueNode::String),
-        map(variable_ref, ValueNode::Variable),
-        map(directive, ValueNode::Directive),
-    ))(input)?;
+    parse_value_at(input, 0)
+}
+
+// Bound recursive values, not the number of sequential pipeline steps.
+fn parse_value_at(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
+    if depth > 24 {
+        return Err(nom::Err::Failure(nom::error::VerboseError {
+            errors: vec![(
+                input,
+                nom::error::VerboseErrorKind::Context("expression nesting limit"),
+            )],
+        }));
+    }
+    let start = input;
+    let (input, base) = match input.fragment().as_bytes().first() {
+        Some(b'{') => map_literal(input, depth)?,
+        Some(b'[') => list_literal(input, depth)?,
+        _ => alt((
+            map(scalar_value, ValueNode::Scalar),
+            map(string_literal, ValueNode::String),
+            map(variable_ref, ValueNode::Variable),
+            map(directive, ValueNode::Directive),
+        ))(input)?,
+    };
 
     // Optionally parse a pipeline tail
     // Use horizontal_space to consume only spaces/tabs, NOT newlines
     let (input, lenses) = many0(preceded(
         tuple((horizontal_space, tag("|>"), horizontal_space)),
-        lens_call,
+        |i| lens_call(i, depth),
     ))(input)?;
 
     if lenses.is_empty() {
@@ -615,7 +605,7 @@ fn parse_value(input: SpanInput) -> ParseResult<ValueNode> {
             ValueNode::Pipeline(PipelineNode {
                 initial: Box::new(base),
                 lenses,
-                span: to_span(input), // Span is approximate here
+                span: to_span(start),
             }),
         ))
     }
@@ -684,12 +674,12 @@ fn attributes(input: SpanInput) -> ParseResult<OrderedMap<String, ValueNode>> {
 }
 
 // Helper for map entries where key may be identifier or string
-fn map_key_value_pair(input: SpanInput) -> ParseResult<(String, ValueNode)> {
+fn map_key_value_pair(input: SpanInput, depth: usize) -> ParseResult<(String, ValueNode)> {
     let (input, (key, _key_kind)) = map_key(input)?;
     let (input, _) = space0(input)?;
     let (input, _) = alt((char(':'), char('=')))(input)?;
     let (input, _) = space0(input)?;
-    let (input, value) = parse_value(input)?;
+    let (input, value) = parse_value_at(input, depth)?;
     Ok((input, (key, value)))
 }
 
@@ -779,7 +769,7 @@ fn block_map_list_item(input: SpanInput, level: usize) -> ParseResult<Option<Bod
     let Ok((after_dash, _)) = list_item_dash(input) else {
         return Ok((input, None));
     };
-    let Ok((after_pair, (key, value))) = map_key_value_pair(after_dash) else {
+    let Ok((after_pair, (key, value))) = map_key_value_pair(after_dash, 0) else {
         return Ok((input, None));
     };
     let Ok((after_eol, _)) = line_end(after_pair) else {

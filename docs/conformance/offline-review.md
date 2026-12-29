@@ -55,6 +55,21 @@ visibility. For guarded execution, replace permissive contract defaults with sco
 `allow` rules. A separate `tool_expose` rule is not a call grant. Existing
 explicit deny rules still win.
 
+**Lens inputs (SPEC-08).** Positional and named arguments now accept
+expressions, including nested pipelines. Duplicate named arguments and
+inline expression nesting beyond 24 levels are rejected by this parser.
+Messages and layout only dispatch deterministic Level-0 lenses, even in
+Exec: those paths have no external call guard. Use guarded variables for
+external work. The R-DAG charges a bounded cache hit, and uses the actual
+evaluated values for the cache and event digest. Discard old cache entries
+keyed by argument syntax before upgrading; the host owns cache isolation.
+
+An outer denial must not run an external argument. If the inputs cannot be
+materialized locally the historical denied-event digest commits to the
+unevaluated argument nodes, not to a dispatched value. Never use it to
+replay a call or fill a cache. [Draft RFC 0006](https://github.com/rokoss21/facet-standard/tree/7db2e488e869dd6aa219829df028e33951eeafa7/rfcs/0006-lens-inputs)
+discusses the missing distinction. No new wire format is enabled here.
+
 **Typed operation review (SPEC-04, TYPE-01, TYPE-04).** The host-only
 [RFC 0002 descriptor](https://github.com/rokoss21/facet-standard/tree/8123f5725d94ca6a58a6f2504b0b392f994505e5/rfcs/0002-typed-operations)
 binds the canonical name, effect and ordered input and return schemas.

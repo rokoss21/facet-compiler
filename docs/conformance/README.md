@@ -88,8 +88,9 @@ recommendation to deny tool exposure by default is also open. Do not confuse
 exposing a schema with granting permission to invoke it.
 
 The tests cover recorded inputs and synthetic handlers. The import fixture
-does not prove process isolation, and the AST-level nested argument test
-does not imply that source syntax is accepted. A mapping alone cannot tell
+does not prove process isolation. The [source-level lens cases](../../tests/guard_defaults_tests.rs)
+check argument evaluation, gas, cache identity and zero dispatch on denial.
+A mapping alone cannot tell
 whether a test checks every clause. Review the assertions as well as the IDs.
 
 ## Verify and update

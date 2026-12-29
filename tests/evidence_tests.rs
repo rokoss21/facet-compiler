@@ -82,6 +82,49 @@ const TEST_DOC: &str = r#"@import "tools.facet"
 "#;
 
 #[test]
+fn nested_lens_arguments_work_in_resolved_commands() {
+    let case = Fixture::new("arguments");
+    let main = case.0.join("main.facet");
+    let source = r#"@vars
+  answer: "aXb" |> replace($needle |> trim(), " c " |> trim() |> uppercase())
+  needle: " X "
+@user
+  content: $answer
+@test "nested"
+  assert:
+    - "canonical.messages[0].content == \"aCb\""
+"#;
+    fs::write(&main, source).unwrap();
+    for mode in ["--exec", "--pure"] {
+        let request = case.invoke("run", &["--format", "json", mode], true);
+        assert_eq!(request["messages"][0]["content"], "aCb");
+        let report = case.invoke("test", &["--output", "json", mode], true);
+        assert_eq!(report["tests"][0]["status"], "passed");
+    }
+    for (step, code) in [
+        ("1 |> trim()", "F451"),
+        ("$missing |> trim()", "F401"),
+        ("$answer |> trim()", "F505"),
+        (r#""inner" |> llm_call()"#, "F803"),
+    ] {
+        fs::write(&main, source.replace("$needle |> trim()", step)).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+            .current_dir(&case.0)
+            .args(["run", "--input", "main.facet", "--pure", "--format", "json"])
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(code),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
 fn test_json_is_machine_readable_even_without_matches() {
     let case = Fixture::new("json");
     fs::write(case.0.join("main.facet"), "@system\n  content: \"ok\"\n").unwrap();

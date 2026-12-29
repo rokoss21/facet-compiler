@@ -7,11 +7,12 @@ use crate::{
     count_facet_units_in_value, derive_message_section_id, value_node_to_json, ExecutionContext,
     RDagEngine, Section, TokenBoxModel, ToolDefinition, ToolExecutor, ToolInvocation,
 };
+use crate::{resolve_message_value, resolve_variable_ref};
 use fct_ast::{
     Assertion, AssertionKind, BodyNode, FacetBlock, FacetDocument, FacetNode, KeyValueNode,
     MockDefinition, OrderedMap, PipelineNode, ScalarValue, TestBlock, ValueNode, FACET_VERSION,
 };
-use fct_std::{LensContext, LensRegistry, TrustLevel};
+use fct_std::LensRegistry;
 use serde_json::json;
 use std::collections::HashMap;
 use std::time::Instant;
@@ -1196,7 +1197,7 @@ fn extract_message_content(
     for body in &block.body {
         if let BodyNode::KeyValue(kv) = body {
             if kv.key == "content" {
-                return resolve_message_value_for_test(&kv.value, computed_vars, lens_registry);
+                return resolve_message_value(&kv.value, computed_vars, lens_registry);
             }
         }
     }
@@ -1231,142 +1232,16 @@ fn eval_when_atom_for_test(
 ) -> EngineResult<bool> {
     match when_value {
         ValueNode::Scalar(ScalarValue::Bool(v)) => Ok(*v),
-        ValueNode::Variable(var_ref) => {
-            match resolve_variable_ref_for_test(var_ref, computed_vars)? {
-                ValueNode::Scalar(ScalarValue::Bool(v)) => Ok(v),
-                _ => Err(EngineError::TypeMismatch {
-                    message: "'when' must evaluate to bool".to_string(),
-                }),
-            }
-        }
+        ValueNode::Variable(var_ref) => match resolve_variable_ref(var_ref, computed_vars)? {
+            ValueNode::Scalar(ScalarValue::Bool(v)) => Ok(v),
+            _ => Err(EngineError::TypeMismatch {
+                message: "'when' must evaluate to bool".to_string(),
+            }),
+        },
         _ => Err(EngineError::TypeMismatch {
             message: "'when' must be bool or variable reference".to_string(),
         }),
     }
-}
-
-fn resolve_message_value_for_test(
-    value: &ValueNode,
-    computed_vars: &HashMap<String, ValueNode>,
-    lens_registry: &LensRegistry,
-) -> EngineResult<ValueNode> {
-    match value {
-        ValueNode::Variable(var_ref) => resolve_variable_ref_for_test(var_ref, computed_vars),
-        ValueNode::List(items) => {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                out.push(resolve_message_value_for_test(
-                    item,
-                    computed_vars,
-                    lens_registry,
-                )?);
-            }
-            Ok(ValueNode::List(out))
-        }
-        ValueNode::Map(map) => {
-            let mut out = OrderedMap::new();
-            for (k, v) in map {
-                out.insert(
-                    k.clone(),
-                    resolve_message_value_for_test(v, computed_vars, lens_registry)?,
-                );
-            }
-            Ok(ValueNode::Map(out))
-        }
-        ValueNode::Pipeline(pipeline) => {
-            let mut current =
-                resolve_message_value_for_test(&pipeline.initial, computed_vars, lens_registry)?;
-            let ctx = LensContext {
-                variables: computed_vars.clone(),
-            };
-
-            for lens_call in &pipeline.lenses {
-                let lens =
-                    lens_registry
-                        .get(&lens_call.name)
-                        .ok_or_else(|| EngineError::UnknownLens {
-                            name: lens_call.name.clone(),
-                        })?;
-                let signature = lens.signature();
-                if signature.trust_level != TrustLevel::Pure {
-                    return Err(EngineError::LensExecutionFailed {
-                        message: format!(
-                            "Message content lens '{}' must be Level-0 (pure)",
-                            lens_call.name
-                        ),
-                    });
-                }
-
-                let mut resolved_args = Vec::with_capacity(lens_call.args.len());
-                for arg in &lens_call.args {
-                    resolved_args.push(resolve_message_value_for_test(
-                        arg,
-                        computed_vars,
-                        lens_registry,
-                    )?);
-                }
-                let mut resolved_kwargs = HashMap::with_capacity(lens_call.kwargs.len());
-                for (k, v) in &lens_call.kwargs {
-                    resolved_kwargs.insert(
-                        k.clone(),
-                        resolve_message_value_for_test(v, computed_vars, lens_registry)?,
-                    );
-                }
-
-                current = lens
-                    .execute(current, resolved_args, resolved_kwargs, &ctx)
-                    .map_err(|e| EngineError::LensExecutionFailed {
-                        message: format!("Message content lens execution failed: {}", e),
-                    })?;
-            }
-
-            Ok(current)
-        }
-        ValueNode::Directive(_) => Err(EngineError::ExecutionError {
-            message: "Unresolved directive in message content".to_string(),
-        }),
-        _ => Ok(value.clone()),
-    }
-}
-
-fn resolve_variable_ref_for_test(
-    var_ref: &str,
-    computed_vars: &HashMap<String, ValueNode>,
-) -> EngineResult<ValueNode> {
-    let mut parts = var_ref.split('.');
-    let base = parts.next().unwrap_or(var_ref);
-    let mut current =
-        computed_vars
-            .get(base)
-            .cloned()
-            .ok_or_else(|| EngineError::VariableNotFound {
-                var: base.to_string(),
-            })?;
-
-    for segment in parts {
-        if segment.chars().all(|c| c.is_ascii_digit()) {
-            return Err(EngineError::InvalidVariablePath {
-                path: var_ref.to_string(),
-            });
-        }
-
-        current = match current {
-            ValueNode::Map(map) => {
-                map.get(segment)
-                    .cloned()
-                    .ok_or_else(|| EngineError::InvalidVariablePath {
-                        path: var_ref.to_string(),
-                    })?
-            }
-            _ => {
-                return Err(EngineError::InvalidVariablePath {
-                    path: var_ref.to_string(),
-                });
-            }
-        };
-    }
-
-    Ok(current)
 }
 
 #[derive(Debug, Clone)]

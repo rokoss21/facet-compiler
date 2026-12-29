@@ -481,46 +481,222 @@ fn pure_lens_modes_never_dispatch_and_record_volatile_denials() {
     }
 }
 
-#[test]
-fn denied_outer_lens_never_evaluates_an_allowed_bounded_argument() {
-    use fct_ast::{BodyNode, FacetNode};
-    // Exercise the executor directly: the current lens-argument parser accepts only atoms.
-    let mut doc = fct_parser::parse_document(
-        r#"@vars
-  answer: "hello" |> llm_call()
-  inner: "inner" |> counted()
-@policy
-  allow: [{ op: "lens_call", name: "counted", effect: "network" }]
-"#,
-    )
-    .unwrap();
-    let FacetNode::Vars(block) = &mut doc.blocks[0] else {
-        panic!("vars")
-    };
-    let BodyNode::KeyValue(inner) = block.body.pop().unwrap() else {
-        panic!("inner")
-    };
-    let BodyNode::KeyValue(outer) = &mut block.body[0] else {
-        panic!("outer")
-    };
-    let ValueNode::Pipeline(pipeline) = &mut outer.value else {
-        panic!("pipeline")
-    };
-    pipeline.lenses[0].args.push(inner.value);
+fn counted_context(
+    mode: ExecutionMode,
+    level: TrustLevel,
+    calls: &Arc<AtomicUsize>,
+) -> ExecutionContext {
+    let mut ctx = ExecutionContext::new_with_mode(1_000, mode);
+    ctx.lens_registry
+        .register(Box::new(CountingLens(level, Arc::clone(calls))));
+    ctx
+}
+
+fn argument_engine(source: &str) -> RDagEngine {
+    let doc = fct_parser::parse_document(source).unwrap();
     let mut engine = RDagEngine::new();
     engine.build(&doc).unwrap();
-    let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
+    engine
+}
+
+#[test]
+fn denied_outer_lens_never_evaluates_an_allowed_bounded_argument() {
+    for arg in [
+        r#""inner" |> counted()"#,
+        r#"key=[{nested: "inner" |> counted()}]"#,
+    ] {
+        let engine = argument_engine(&format!(
+            r#"@vars
+  answer: "hello" |> llm_call({arg})
+@policy
+  allow: [{{ op: "lens_call", name: "counted", effect: "network" }}]
+"#
+        ));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut ctx = counted_context(ExecutionMode::Exec, TrustLevel::Bounded, &calls);
+        let result = engine.execute(&mut ctx);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert!(matches!(result, Err(EngineError::PolicyDenied { .. })));
+        assert!(ctx.lens_cache.is_empty());
+        assert_eq!(ctx.guard_decisions.len(), 1);
+        let decision = &ctx.guard_decisions[0];
+        assert_eq!(decision.name, "llm_call");
+        assert_eq!(decision.decision, "denied");
+        assert_eq!(decision.error_code.as_deref(), Some("F454"));
+    }
+}
+
+#[test]
+fn guarded_arguments_use_materialized_values_for_hash_cache_and_gas() {
+    // RFC 0006: independent digests computed in facet-standard.
+    let alpha = "021f7b413041cd9941041fe435a3eae1a18753af89c2784267e5f0071c2007f8";
+    let beta = "afbc9beef7f6d7fd0248db40d716c9ecd3f20f15cc15b78fa825e829a5055d80";
+    let engine = argument_engine(
+        r#"@vars
+  answer: "hello" |> counted($query |> trim(), tags=[{name: $query |> trim()}])
+  query: @input(type="string")
+@policy
+  allow: [{op: "lens_call", name: "counted", effect: "network"}]
+"#,
+    );
     let calls = Arc::new(AtomicUsize::new(0));
-    ctx.lens_registry.register(Box::new(CountingLens(
-        TrustLevel::Bounded,
-        Arc::clone(&calls),
-    )));
-    let result = engine.execute(&mut ctx);
-    assert_eq!(calls.load(Ordering::Relaxed), 0);
-    assert!(matches!(result, Err(EngineError::PolicyDenied { .. })));
-    assert_eq!(ctx.guard_decisions.len(), 1);
-    assert_eq!(ctx.guard_decisions[0].name, "llm_call");
-    assert_eq!(ctx.guard_decisions[0].decision, "denied");
+    for (query, key) in [(" alpha ", alpha), ("alpha", alpha), ("beta", beta)] {
+        let mut ctx = counted_context(ExecutionMode::Exec, TrustLevel::Bounded, &calls);
+        ctx.set_input("query".into(), ValueNode::String(query.into()));
+        engine.execute(&mut ctx).unwrap();
+        assert_eq!(ctx.gas.consumed, 5);
+        assert_eq!(ctx.guard_decisions.len(), 1);
+        assert_eq!(ctx.guard_decisions[0].input_hash, format!("sha256:{key}"));
+        assert_eq!(ctx.guard_decisions[0].decision, "allowed");
+        assert!(ctx.lens_cache.contains_key(key));
+    }
+    for (query, limit, error) in [
+        ("alpha", 5, None),
+        ("beta", 5, Some("F803")),
+        (" alpha ", 4, Some("F902")),
+    ] {
+        let mut ctx = counted_context(ExecutionMode::Pure, TrustLevel::Bounded, &calls);
+        ctx.set_input("query".into(), ValueNode::String(query.into()));
+        ctx.set_lens_cache_entry(alpha.into(), ValueNode::String("cached".into()));
+        ctx.gas.limit = limit;
+        let result = engine.execute(&mut ctx);
+        if let Some(code) = error {
+            assert!(result.unwrap_err().to_string().contains(code));
+            assert!(!ctx.variables.contains_key("answer"));
+        } else {
+            result.unwrap();
+            assert_eq!(ctx.variables["answer"], ValueNode::String("cached".into()));
+            assert_eq!(ctx.gas.consumed, 5);
+        }
+        assert!(ctx.guard_decisions.is_empty());
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn variable_argument_does_not_alias_a_different_pure_cache_entry() {
+    let engine = argument_engine(
+        r#"@vars
+  value: @input(type="string")
+  result: "hello" |> counted(name=$value)
+@policy
+  allow: [{op: "lens_call", name: "counted"}]
+"#,
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut exec = counted_context(ExecutionMode::Exec, TrustLevel::Bounded, &calls);
+    exec.set_input("value".into(), ValueNode::String("first".into()));
+    engine.execute(&mut exec).unwrap();
+    let mut pure = counted_context(ExecutionMode::Pure, TrustLevel::Bounded, &calls);
+    pure.lens_cache = exec.lens_cache;
+    pure.set_input("value".into(), ValueNode::String("second".into()));
+    assert!(engine
+        .execute(&mut pure)
+        .unwrap_err()
+        .to_string()
+        .contains("F803"));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn nested_calls_have_independent_permissions_and_pure_mode_checks() {
+    for (mode, level, grant, failure) in [
+        (ExecutionMode::Pure, TrustLevel::Bounded, true, Some("F803")),
+        (
+            ExecutionMode::Pure,
+            TrustLevel::Volatile,
+            true,
+            Some("F801"),
+        ),
+        (
+            ExecutionMode::Exec,
+            TrustLevel::Bounded,
+            false,
+            Some("F454"),
+        ),
+        (ExecutionMode::Exec, TrustLevel::Bounded, true, None),
+    ] {
+        let outer = if mode == ExecutionMode::Pure {
+            "default"
+        } else {
+            "llm_call"
+        };
+        let allow = if grant {
+            r#", {op:"lens_call", name:"counted"}"#
+        } else {
+            ""
+        };
+        let engine = argument_engine(&format!(
+            r#"@vars
+  result: "hello" |> {outer}("inner" |> counted())
+@policy
+  allow: [{{op:"lens_call", name:"llm_call"}}{allow}]
+"#
+        ));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut ctx = counted_context(mode, level, &calls);
+        let result = engine.execute(&mut ctx);
+        if let Some(code) = failure {
+            assert!(result.unwrap_err().to_string().contains(code));
+            assert_eq!(calls.load(Ordering::Relaxed), 0);
+            assert!(ctx.lens_cache.is_empty());
+            assert!(!ctx.variables.contains_key("result"));
+            if code != "F803" {
+                assert_eq!(ctx.guard_decisions[0].name, "counted");
+                assert_eq!(ctx.guard_decisions[0].error_code.as_deref(), Some(code));
+            }
+        } else {
+            result.unwrap();
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+            assert_eq!(ctx.guard_decisions.len(), 2);
+            assert_eq!(ctx.guard_decisions[0].name, "counted");
+            assert_eq!(ctx.guard_decisions[1].name, "llm_call");
+            assert!(
+                matches!(&ctx.variables["result"], ValueNode::String(s) if s.contains("'inner'"))
+            );
+        }
+    }
+}
+
+#[test]
+fn layout_has_no_unguarded_route_into_bounded_lenses() {
+    use fct_ast::{BodyNode, FacetNode};
+    use fct_engine::{Section, TokenBoxModel};
+    let calls = Arc::new(AtomicUsize::new(0));
+    for mode in [ExecutionMode::Pure, ExecutionMode::Exec] {
+        let ctx = counted_context(mode, TrustLevel::Bounded, &calls);
+        let model = TokenBoxModel::new(4);
+        for (source, allowed) in [
+            ("counted()", false),
+            (r#"default(value="x" |> counted())"#, false),
+            (r#"replace(" X " |> trim(), "")"#, true),
+        ] {
+            let doc = fct_parser::parse_document(&format!("@vars\n  compress: \"\" |> {source}\n"))
+                .unwrap();
+            let FacetNode::Vars(block) = &doc.blocks[0] else {
+                panic!("vars")
+            };
+            let BodyNode::KeyValue(kv) = &block.body[0] else {
+                panic!("strategy")
+            };
+            let ValueNode::Pipeline(strategy) = &kv.value else {
+                panic!("pipeline")
+            };
+            let section = Section::from_content(
+                "user#1".into(),
+                ValueNode::String("aXbcX".into()),
+                model.tokenizer(),
+            )
+            .with_strategy(strategy.clone());
+            let result = section.apply_compression(&ctx.lens_registry, model.tokenizer(), mode);
+            assert_eq!(calls.load(Ordering::Relaxed), 0, "{source} {mode:?}");
+            if allowed {
+                assert_eq!(result.unwrap(), (ValueNode::String("abc".into()), 3));
+            } else {
+                assert!(result.unwrap_err().to_string().contains("F801"));
+            }
+        }
+    }
 }
 
 #[test]

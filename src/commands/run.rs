@@ -13,12 +13,13 @@ use fct_engine::{
     count_facet_units_in_value, derive_message_section_id, ExecutionContext,
     ExecutionGuardDecision, RDagEngine, Section, TokenBoxModel,
 };
+use fct_engine::{resolve_message_value, resolve_variable_ref};
 use fct_parser::parse_document;
 use fct_render::{
     to_json_compact, to_json_string, CanonicalPayload, GuardDecision, RenderContext, Renderer,
 };
 use fct_resolver::{Resolver, ResolverConfig};
-use fct_std::{LensContext, LensRegistry, TrustLevel};
+use fct_std::LensRegistry;
 use fct_validator::TypeChecker;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -502,112 +503,15 @@ fn block_content_or_default(
     for body in &block.body {
         if let BodyNode::KeyValue(kv) = body {
             if kv.key == "content" {
-                return resolve_message_value(&kv.value, computed_vars, lens_registry);
+                return Ok(resolve_message_value(
+                    &kv.value,
+                    computed_vars,
+                    lens_registry,
+                )?);
             }
         }
     }
     Ok(ValueNode::String(format!("{} block", block.name)))
-}
-
-fn resolve_message_value(
-    value: &ValueNode,
-    computed_vars: &HashMap<String, ValueNode>,
-    lens_registry: &LensRegistry,
-) -> Result<ValueNode> {
-    match value {
-        ValueNode::Variable(var_ref) => resolve_variable_ref(var_ref, computed_vars),
-        ValueNode::List(items) => {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                out.push(resolve_message_value(item, computed_vars, lens_registry)?);
-            }
-            Ok(ValueNode::List(out))
-        }
-        ValueNode::Map(map) => {
-            let mut out = OrderedMap::new();
-            for (k, v) in map {
-                out.insert(
-                    k.clone(),
-                    resolve_message_value(v, computed_vars, lens_registry)?,
-                );
-            }
-            Ok(ValueNode::Map(out))
-        }
-        ValueNode::Pipeline(pipeline) => {
-            let mut current =
-                resolve_message_value(&pipeline.initial, computed_vars, lens_registry)?;
-            let ctx = LensContext {
-                variables: computed_vars.clone(),
-            };
-
-            for lens_call in &pipeline.lenses {
-                let lens = lens_registry.get(&lens_call.name).ok_or_else(|| {
-                    anyhow::anyhow!("F802: Unknown lens in message content: {}", lens_call.name)
-                })?;
-                let signature = lens.signature();
-                if signature.trust_level != TrustLevel::Pure {
-                    return Err(anyhow::anyhow!(
-                        "F801: Message content lens '{}' must be Level-0 (pure)",
-                        lens_call.name
-                    ));
-                }
-
-                let mut resolved_args = Vec::with_capacity(lens_call.args.len());
-                for arg in &lens_call.args {
-                    resolved_args.push(resolve_message_value(arg, computed_vars, lens_registry)?);
-                }
-                let mut resolved_kwargs = HashMap::with_capacity(lens_call.kwargs.len());
-                for (k, v) in &lens_call.kwargs {
-                    resolved_kwargs.insert(
-                        k.clone(),
-                        resolve_message_value(v, computed_vars, lens_registry)?,
-                    );
-                }
-
-                current = lens
-                    .execute(current, resolved_args, resolved_kwargs, &ctx)
-                    .map_err(|e| {
-                        anyhow::anyhow!("F801: Message content lens execution failed: {}", e)
-                    })?;
-            }
-            Ok(current)
-        }
-        ValueNode::Directive(_) => Err(anyhow::anyhow!(
-            "Unresolved directive in message content; expected computed value"
-        )),
-        _ => Ok(value.clone()),
-    }
-}
-
-fn resolve_variable_ref(
-    var_ref: &str,
-    computed_vars: &HashMap<String, ValueNode>,
-) -> Result<ValueNode> {
-    let mut parts = var_ref.split('.');
-    let base = parts.next().unwrap_or(var_ref);
-    let mut current = computed_vars
-        .get(base)
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("F401: Variable not found: {}", base))?;
-
-    for segment in parts {
-        if segment.chars().all(|c| c.is_ascii_digit()) {
-            return Err(anyhow::anyhow!(
-                "F452: Numeric indexing is not standardized in v2.1.3: {}",
-                var_ref
-            ));
-        }
-
-        current = match current {
-            ValueNode::Map(map) => map
-                .get(segment)
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("F405: Invalid variable path: {}", var_ref))?,
-            _ => return Err(anyhow::anyhow!("F405: Invalid variable path: {}", var_ref)),
-        };
-    }
-
-    Ok(current)
 }
 
 fn merge_guard_decisions(

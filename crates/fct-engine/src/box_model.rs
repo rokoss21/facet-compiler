@@ -6,7 +6,7 @@ use crate::errors::{EngineError, EngineResult};
 use crate::r_dag::ExecutionMode;
 use crate::tokenizer::Tokenizer;
 use fct_ast::{OrderedMap, PipelineNode, ValueNode};
-use fct_std::{LensContext, LensRegistry, TrustLevel};
+use fct_std::LensRegistry;
 use std::collections::HashMap;
 
 /// Represents a logical prompt section with allocation attributes
@@ -90,53 +90,16 @@ impl Section {
         &self,
         lens_registry: &LensRegistry,
         tokenizer: &Tokenizer,
-        mode: ExecutionMode,
+        _mode: ExecutionMode,
     ) -> EngineResult<(ValueNode, usize)> {
         if let Some(strategy) = &self.strategy {
-            // Apply compression pipeline directly to content
-            let mut current_value = self.content.clone();
-            let ctx = LensContext {
-                variables: HashMap::new(),
-            };
-
-            for lens_call in &strategy.lenses {
-                let lens =
-                    lens_registry
-                        .get(&lens_call.name)
-                        .ok_or_else(|| EngineError::UnknownLens {
-                            name: lens_call.name.clone(),
-                        })?;
-                let signature = lens.signature();
-                if !signature.deterministic {
-                    return Err(EngineError::LensExecutionFailed {
-                        message: format!(
-                            "Compression lens '{}' must be deterministic for layout strategy",
-                            lens_call.name
-                        ),
-                    });
-                }
-                if mode == ExecutionMode::Pure && signature.trust_level != TrustLevel::Pure {
-                    return Err(EngineError::LensExecutionFailed {
-                        message: format!(
-                            "Compression lens '{}' disallowed in pure mode (Level-0 required)",
-                            lens_call.name
-                        ),
-                    });
-                }
-
-                let kwargs: HashMap<String, ValueNode> = lens_call
-                    .kwargs
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-
-                current_value = lens
-                    .execute(current_value, lens_call.args.clone(), kwargs, &ctx)
-                    .map_err(|e| EngineError::LensExecutionFailed {
-                        message: format!("Compression lens '{}' failed: {}", lens_call.name, e),
-                    })?;
-            }
-
+            let mut applied = strategy.clone();
+            applied.initial = Box::new(self.content.clone());
+            let current_value = crate::resolve_message_value(
+                &ValueNode::Pipeline(applied),
+                &HashMap::new(),
+                lens_registry,
+            )?;
             // Calculate FACET Units after compression
             let size = tokenizer.count_facet_units_in_value(&current_value);
             Ok((current_value, size))

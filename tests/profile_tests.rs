@@ -8,6 +8,53 @@ fn validate_with_profile(source: &str, profile: ValidationProfile) -> Result<(),
 }
 
 #[test]
+fn lens_arguments_are_checked_as_expressions_not_attributes() {
+    let ok = "@vars\n  x: \"hello\" |> default(value=$later |> trim())\n  later: \" ok \"\n";
+    validate_with_profile(ok, ValidationProfile::Hypervisor).unwrap();
+    assert!(validate_with_profile(ok, ValidationProfile::Core)
+        .unwrap_err()
+        .contains("F801"));
+    for (arg, code) in [
+        ("1 |> trim()", "F451"),
+        ("value=[{x: false |> uppercase()}]", "F451"),
+        ("value=\"x\" |> no_such_lens()", "F802"),
+        ("@input(type=\"string\") |> trim()", "F452"),
+        ("value=[@input(type=\"string\")]", "F452"),
+        ("\"x\" |> trim(),", "F003"),
+        ("value=\"a\", value=\"b\"", "F003"),
+    ] {
+        let source = format!("@vars\n  x: \"hello\" |> default({arg})\n");
+        let err = validate_with_profile(&source, ValidationProfile::Hypervisor).unwrap_err();
+        assert!(err.contains(code), "{arg}: {err}");
+    }
+    for (source, code) in [
+        (
+            "@user\n  content: \"ok\" |> default(value=$missing |> trim())\n",
+            "F401",
+        ),
+        (
+            "@user(when=true |> default(false))\n  content: \"ok\"\n",
+            "F003",
+        ),
+    ] {
+        let err = validate_with_profile(source, ValidationProfile::Hypervisor).unwrap_err();
+        assert!(err.contains(code), "{source}: {err}");
+    }
+}
+
+#[test]
+fn deeply_nested_lens_and_composite_arguments_fail_without_stack_exhaustion() {
+    for (open, close) in [("\"a\" |> default(", ")"), ("[{k: ", "}]")] {
+        let source = format!(
+            "@vars\n  answer: {}0{}\n",
+            open.repeat(256),
+            close.repeat(256)
+        );
+        assert!(parse_document(&source).unwrap_err().contains("F003"));
+    }
+}
+
+#[test]
 fn core_profile_rejects_interface() {
     let source = r#"
 @interface WeatherAPI

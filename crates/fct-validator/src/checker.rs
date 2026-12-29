@@ -501,8 +501,8 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
     fn check_variable_resolution_in_value(&self, value: &ValueNode) -> ValidationResult<()> {
         match value {
             ValueNode::Variable(var_name) => {
-                if !self.variables.contains_key(var_name) && !self.var_types.contains_key(var_name)
-                {
+                let base = var_name.split('.').next().unwrap_or(var_name);
+                if !self.variables.contains_key(base) && !self.var_types.contains_key(base) {
                     return Err(ValidationError::VariableNotFound {
                         var: var_name.clone(),
                     });
@@ -521,7 +521,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
             ValueNode::Pipeline(pipeline) => {
                 self.check_variable_resolution_in_value(&pipeline.initial)?;
                 for lens in &pipeline.lenses {
-                    for arg in &lens.args {
+                    for arg in lens.args.iter().chain(lens.kwargs.values()) {
                         self.check_variable_resolution_in_value(arg)?;
                     }
                 }
@@ -581,7 +581,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                         });
                     }
 
-                    for arg in &lens.args {
+                    for arg in lens.args.iter().chain(lens.kwargs.values()) {
                         self.check_lens_in_value(arg)?;
                     }
                 }
