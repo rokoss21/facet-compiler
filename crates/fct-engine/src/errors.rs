@@ -18,6 +18,9 @@ pub enum EngineError {
         violation: fct_validator::ToolViolation,
     },
 
+    #[error("handler_failed for {name}: effect unknown; reconcile before retrying")]
+    HandlerFailed { name: String },
+
     #[error("Invalid result from {name}: {violation}")]
     InvalidResult {
         name: String,

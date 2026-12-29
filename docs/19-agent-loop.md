@@ -105,10 +105,31 @@ This restriction does not apply to ordinary variable declarations.
 | `invalid_result` | The handler ran. Keep its allow decision, stop before another call or turn, and do not treat the result as valid. |
 | `handler_failed` | Execution failed. A failed handler is not a successful nullable result. |
 
+## Tool outcomes
+
+For the offline example above, replace the `tool_results` member with
+`"tool_errors": ["WeatherAPI.get_current"]` to simulate a handler failure.
+This is a recording option, not FACET syntax. Each error name must be unique,
+exposed and absent from `tool_results`. It cannot override a guard denial.
+Omitting both recordings means there is no handler. An explicit JSON `null`
+is a result only if the return type accepts it. An object with an `error`
+field is ordinary result data, subject to the same type check.
+
+The JSON summary lists actual `handler_entries` in dispatch order. A
+`validated_result` passed its contract; it does not certify the external
+effect. An invalid return or handler failure leaves that entry `unknown`.
+Earlier entries remain visible, but the agent stops before another call,
+retry or continuation. These entries are not a durable ledger or Appendix F
+guard events. The summary does not imply rollback.
+
 For invalid arguments and results, `contract_error` includes the tool, expected
 and observed kinds, and a path relative to the arguments or result. The empty
 path denotes the root. Untrusted keys are omitted: errors in maps or extra
-fields point to the containing object. No value is included in this diagnostic.
+fields point to the containing object. The first failure follows declared field
+order, list index order and ascending UTF-8 key order for maps. The
+`constraint` field names the failed keyword, or is null. No values, constraint
+literals, call IDs or raw handler errors are included. For `handler_failed`,
+only the category and tool are reported (§13.6 of FACET 2.2.0-alpha.2).
 
 ## What lands in the artifact
 

@@ -5,7 +5,7 @@
 
 use crate::errors::{EngineError, EngineResult};
 use crate::tool_executor::{ToolInvocation, ToolResult};
-use fct_ast::{ScalarValue, ValueNode};
+use fct_ast::ValueNode;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -236,25 +236,25 @@ impl EnhancedMockRegistry {
     }
 
     /// Intercept tool invocation and return mock result if available
-    pub fn intercept_tool_call(&self, invocation: &ToolInvocation) -> Option<ToolResult> {
+    pub fn intercept_tool_call(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Option<EngineResult<ToolResult>> {
         if !self.enabled || !self.is_tool_mocked(&invocation.tool_name) {
             return None;
         }
 
-        match self.execute_tool_mock(&invocation.tool_name, &invocation.arguments) {
-            Ok(value) => Some(ToolResult {
-                tool_name: invocation.tool_name.clone(),
-                result: value,
-                error: None,
-                invocation_id: invocation.invocation_id.clone(),
-            }),
-            Err(e) => Some(ToolResult {
-                tool_name: invocation.tool_name.clone(),
-                result: ValueNode::Scalar(ScalarValue::Null),
-                error: Some(e.to_string()),
-                invocation_id: invocation.invocation_id.clone(),
-            }),
-        }
+        Some(
+            self.execute_tool_mock(&invocation.tool_name, &invocation.arguments)
+                .map(|result| ToolResult {
+                    tool_name: invocation.tool_name.clone(),
+                    result,
+                    invocation_id: invocation.invocation_id.clone(),
+                })
+                .map_err(|_| EngineError::HandlerFailed {
+                    name: invocation.tool_name.clone(),
+                }),
+        )
     }
 
     /// Clear all mocks
@@ -345,6 +345,7 @@ impl MockBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fct_ast::ScalarValue;
 
     #[test]
     fn test_static_mock() {
@@ -425,10 +426,28 @@ mod tests {
             invocation_id: Some("test-1".to_string()),
         };
 
-        let result = registry.intercept_tool_call(&invocation).unwrap();
+        let result = registry.intercept_tool_call(&invocation).unwrap().unwrap();
         assert_eq!(result.tool_name, "search");
-        assert!(result.error.is_none());
+        assert!(matches!(result.result, ValueNode::List(_)));
         assert_eq!(result.invocation_id, Some("test-1".to_string()));
+    }
+
+    #[test]
+    fn intercept_failure_does_not_fabricate_a_null_or_echo_the_error() {
+        let mut registry = EnhancedMockRegistry::new();
+        registry.add_tool_handler("stock".into(), |_| {
+            Err(EngineError::ExecutionError {
+                message: "SENSITIVE".into(),
+            })
+        });
+        let call = ToolInvocation {
+            tool_name: "stock".into(),
+            arguments: HashMap::new(),
+            invocation_id: None,
+        };
+        let err = registry.intercept_tool_call(&call).unwrap().unwrap_err();
+        assert!(matches!(err, EngineError::HandlerFailed { .. }));
+        assert!(!err.to_string().contains("SENSITIVE"));
     }
 
     #[test]

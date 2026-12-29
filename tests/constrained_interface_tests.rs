@@ -1,4 +1,4 @@
-//! FACET 2.2 preview, §§2.3 and 13.4-5. Synthetic calls only.
+//! FACET 2.2 preview, §§2.3 and 13.4-6. Synthetic calls only.
 use fct_ast::{BodyNode, Edition, FacetNode, OrderedMap, ScalarValue, ValueNode};
 use fct_engine::{EngineError, ToolExecutor, ToolInvocation};
 use fct_validator::{ToolContract, TypeChecker};
@@ -67,7 +67,7 @@ fn dispatch(contract: &ToolContract, value: &Value, failure_path: Option<&str>) 
         unreachable!()
     };
     let policy = OrderedMap::from([(entry.key.clone(), entry.value.clone())]);
-    let mut executor = ToolExecutor::for_edition(Edition::Preview);
+    let mut executor = ToolExecutor::for_edition(Edition::Alpha1);
     executor
         .register_contract(contract.clone(), String::new())
         .unwrap();
@@ -123,7 +123,7 @@ fn dispatch(contract: &ToolContract, value: &Value, failure_path: Option<&str>) 
 
 #[test]
 fn preview_cannot_register_an_untyped_replacement() {
-    let mut executor = ToolExecutor::for_edition(Edition::Preview);
+    let mut executor = ToolExecutor::for_edition(Edition::Alpha1);
     let contract = stock();
     assert!(executor
         .register_tool(fct_engine::ToolDefinition {
@@ -505,6 +505,43 @@ fn generated_bounds_match_variable_constraints_and_handler_counts() {
             }
         }
     }
+}
+
+#[test]
+fn deterministic_diagnostic_order_and_paths_in_rust() {
+    let c = contract(
+        r#"@meta
+  facet_version: "2.2.0-alpha.2"
+@interface Stock
+  fn reserve() -> struct { zed: list<map<string,int<min=1,max=5>>>, alpha: string } | null (effect="write")
+"#,
+    );
+    let mut entries = [
+        ("zSENSITIVE".to_owned(), node(&json!(9))),
+        ("aSENSITIVE".to_owned(), node(&json!(0))),
+    ];
+    let diagnostic = |items| {
+        let result = ValueNode::Map(OrderedMap::from([
+            ("alpha".into(), node(&json!(true))),
+            (
+                "zed".into(),
+                ValueNode::List(vec![
+                    node(&json!({})),
+                    ValueNode::Map(items),
+                    node(&json!(null)),
+                ]),
+            ),
+        ]));
+        let err = c.validate_result(&result).unwrap_err();
+        assert_eq!(err.path, "/zed/1");
+        assert_eq!(err.constraint, Some("min"));
+        let encoded = serde_json::to_string(&err).unwrap();
+        assert!(!encoded.contains("SENSITIVE"));
+        encoded
+    };
+    let first = diagnostic(OrderedMap::from(entries.clone()));
+    entries.reverse();
+    assert_eq!(first, diagnostic(OrderedMap::from(entries)));
 }
 
 #[test]

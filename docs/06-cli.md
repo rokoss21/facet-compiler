@@ -5,8 +5,8 @@ title: CLI Reference
 
 # 06. CLI Reference (`facet-fct`)
 
-Review build: **fct 0.2.0-alpha.1**. The default language is **FACET 2.1.3**.
-The [2.2.0-alpha.1 preview](04-type-system.html#preview-constrained-interfaces)
+Review build: **fct 0.2.0-alpha.2**. The default language is **FACET 2.1.3**.
+The [2.2.0-alpha.2 preview](04-type-system.html#preview-constrained-interfaces)
 is selected in the entry document, not with a CLI flag.
 
 ## Install from the default branch
@@ -28,7 +28,7 @@ alias fct=facet-fct
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
   --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.1
+# fct 0.2.0-alpha.2
 ```
 
 Use the full path above instead of `facet-fct` to test the preview without

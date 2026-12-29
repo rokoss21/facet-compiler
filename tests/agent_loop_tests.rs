@@ -87,9 +87,9 @@ impl Case {
         Self { dir }
     }
 
-    fn run(&self, artifact: &str) -> (bool, String, serde_json::Value) {
+    fn raw_agent(&self, artifact: &str) -> std::process::Output {
         let artifact_path = self.dir.join(artifact);
-        let output = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+        Command::new(env!("CARGO_BIN_EXE_facet-fct"))
             .arg("agent")
             .arg("--input")
             .arg(self.dir.join("contract.facet"))
@@ -99,8 +99,12 @@ impl Case {
             .arg(&artifact_path)
             .arg("--exec")
             .output()
-            .expect("run agent");
+            .expect("run agent")
+    }
 
+    fn run(&self, artifact: &str) -> (bool, String, serde_json::Value) {
+        let artifact_path = self.dir.join(artifact);
+        let output = self.raw_agent(artifact);
         let stdout = String::from_utf8(output.stdout).expect("utf-8");
         let artifact = read_artifact(&artifact_path);
         (output.status.success(), stdout, artifact)
@@ -506,6 +510,231 @@ fn typed_turn_checks_native_arguments_and_stops_before_guard() {
         assert!(!events(&artifact).iter().any(|e| e["op"] == "tool_call"));
         assert!(!report.to_string().contains("SENSITIVE_SENTINEL"));
         assert!(!artifact.to_string().contains("SENSITIVE_SENTINEL"));
+    }
+}
+
+fn outcome_fixture() -> serde_json::Value {
+    serde_json::from_str(include_str!("fixtures/tool_outcomes.json")).unwrap()
+}
+
+#[test]
+fn typed_outcomes_match_rfc_0008_without_null_sentinels() {
+    use serde_json::{json, Value};
+    let fixture = outcome_fixture();
+    for (i, row) in fixture["cases"].as_array().unwrap().iter().enumerate() {
+        let name = format!("Stock.{}", row["fn"].as_str().unwrap());
+        let mut script = json!({"turns":[{"tool_calls":[
+            {"id":"SENSITIVE_ID","name":name,"arguments":row["args"]}
+        ]},{"text":"continued"}]});
+        if let Some(result) = row.get("result") {
+            script["tool_results"] = json!({(name.clone()): result});
+        } else if row["handler_error"] == true {
+            script["tool_errors"] = json!([name]);
+        }
+        let case = Case::new(
+            &format!("typed_outcomes_{i}"),
+            fixture["source"].as_str().unwrap(),
+            &script.to_string(),
+        );
+        let (ok, output, artifact) = case.run("execution.json");
+        let report: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(report["stop"], row["stop"], "{output}");
+        assert_eq!(ok, row["stop"] == "completed");
+        assert_eq!(report["turns"], if ok { 2 } else { 1 });
+        assert_eq!(report["final_text"].is_null(), !ok);
+        let entries: Vec<_> = row["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|status| json!({"tool": name, "status":status}))
+            .collect();
+        assert_eq!(report["dispatch_count"], entries.len());
+        assert_eq!(report["handler_entries"], json!(entries));
+        assert_eq!(artifact["metadata"]["facet_version"], fixture["edition"]);
+        assert_eq!(
+            events(&artifact)
+                .iter()
+                .filter(|e| e["op"] == "tool_call")
+                .count(),
+            entries.len()
+        );
+        assert!(artifact.get("handler_entries").is_none());
+        assert!(!output.contains("SENSITIVE"));
+        let error = &report["contract_error"];
+        if let Some(path) = row.get("path") {
+            assert_eq!(error["category"], row["stop"]);
+            assert_eq!(error["tool"], name);
+            assert_eq!(&error["path"], path);
+            assert_eq!(error["constraint"], row["constraint"]);
+        } else if row["handler_error"] == true {
+            assert_eq!(error, &json!({"category":"handler_failed","tool":name}));
+        } else {
+            assert!(error.is_null());
+        }
+    }
+}
+
+#[test]
+fn failed_second_call_stops_without_erasing_previous_entries_or_retrying() {
+    use serde_json::{json, Value};
+    let fixture = outcome_fixture();
+    for (id, stop) in ["invalid_result", "handler_failed"].into_iter().enumerate() {
+        let mut script = json!({
+            "turns":[{"tool_calls":[
+                {"id":"one","name":"Stock.note","arguments":{}},
+                {"id":"two","name":"Stock.reserve","arguments":{"units":1}},
+                {"id":"three","name":"Stock.note","arguments":{}}
+            ]},{"text":"must not continue"}],
+            "tool_results":{"Stock.note":{"error":"SENSITIVE"}}
+        });
+        if id == 0 {
+            script["tool_results"]["Stock.reserve"] = json!(-1);
+        } else {
+            script["tool_errors"] = json!(["Stock.reserve"]);
+        }
+        let case = Case::new(
+            &format!("typed_partial_{id}"),
+            fixture["source"].as_str().unwrap(),
+            &script.to_string(),
+        );
+        let (ok, stdout, artifact) = case.run("execution.json");
+        let report: Value = serde_json::from_str(&stdout).unwrap();
+        assert!(!ok);
+        assert_eq!(report["turns"], 1);
+        assert_eq!(report["stop"], stop);
+        assert_eq!(report["dispatch_count"], 2);
+        assert_eq!(
+            report["handler_entries"],
+            json!([
+                {"tool":"Stock.note","status":"validated_result"},
+                {"tool":"Stock.reserve","status":"unknown"}
+            ])
+        );
+        assert_eq!(
+            events(&artifact)
+                .iter()
+                .filter(|e| e["op"] == "tool_call")
+                .count(),
+            2
+        );
+        assert!(!stdout.contains("SENSITIVE"));
+        assert!(report["final_text"].is_null());
+    }
+}
+
+#[test]
+fn recorded_errors_cannot_replace_results_or_override_a_denial() {
+    use serde_json::{json, Value};
+    let script: Value = serde_json::from_str(SCRIPT).unwrap();
+    let name = "WeatherAPI.get_current";
+    for (i, errors) in [json!([name]), json!([name, name]), json!(["SENSITIVE"])]
+        .into_iter()
+        .enumerate()
+    {
+        let mut data = script.clone();
+        if i > 0 {
+            data["tool_results"] = json!({});
+        }
+        data["tool_errors"] = errors;
+        let case = Case::new(
+            &format!("recorded_conflict_{i}"),
+            CONTRACT,
+            &data.to_string(),
+        );
+        let out = case.raw_agent("execution.json");
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(!case.dir.join("execution.json").exists());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("SENSITIVE"));
+    }
+    let mut data = script;
+    data["tool_results"] = json!({});
+    data["tool_errors"] = json!([name]);
+    let case = Case::new(
+        "recorded_denied_error",
+        CONTRACT_NO_CALL_RULE,
+        &data.to_string(),
+    );
+    let (ok, output, _) = case.run("execution.json");
+    let report: Value = serde_json::from_str(&output).unwrap();
+    assert!(!ok);
+    assert_eq!(report["stop"], format!("policy_denied:{name}"));
+    assert_eq!(report["handler_entries"], json!([]));
+    assert_eq!(report["dispatch_count"], 0);
+}
+
+#[test]
+fn public_contract_errors_are_reproducible_and_redact_untrusted_data() {
+    use serde_json::{json, Value};
+    for (i, (ty, value, keyword, expected, actual)) in [
+        (
+            r#"string<pattern="^SENSITIVE_PATTERN$">"#,
+            json!("SENSITIVE_DATA"),
+            "pattern",
+            "string",
+            "string",
+        ),
+        (
+            r#"string<enum=["SENSITIVE_ALLOWED"]>"#,
+            json!("SENSITIVE_DATA"),
+            "enum",
+            "string",
+            "string",
+        ),
+        ("int<min=915321> | null", json!(705295), "min", "int", "int"),
+        ("int<max=915321>", json!(9705295), "max", "int", "int"),
+        (
+            "map<string, list<int<min=1>>> | null",
+            json!({"zSENSITIVE":["private"],"aSENSITIVE":[0]}),
+            "min",
+            "int",
+            "int",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = format!(
+            "@meta\n  facet_version: \"2.2.0-alpha.2\"\n{}",
+            CONTRACT.replace("city: string", &format!("city: {ty}"))
+        );
+        let mut script: Value = serde_json::from_str(SCRIPT).unwrap();
+        script["turns"][0]["tool_calls"][0]["arguments"]["city"] = value;
+        script["turns"][0]["tool_calls"][0]["id"] = json!("SENSITIVE_ID");
+        let case = Case::new(
+            &format!("safe_diagnostic_{i}"),
+            &source,
+            &script.to_string(),
+        );
+        let first = case.raw_agent("first.json");
+        let replay = case.raw_agent("replay.json");
+        assert!(!first.status.success());
+        assert_eq!(first.stdout, replay.stdout);
+        let report: Value = serde_json::from_slice(&first.stdout).unwrap();
+        assert_eq!(report["dispatch_count"], 0);
+        assert_eq!(
+            report["contract_error"],
+            json!({
+                "category":"invalid_arguments","tool":"WeatherAPI.get_current","path":"/city",
+                "expected":expected,"actual":actual,"constraint":keyword
+            })
+        );
+        let stderr = String::from_utf8_lossy(&first.stderr);
+        assert!(
+            stderr.contains("/city") && stderr.contains(keyword),
+            "{stderr}"
+        );
+        let first = std::fs::read(case.dir.join("first.json")).unwrap();
+        assert_eq!(first, std::fs::read(case.dir.join("replay.json")).unwrap());
+        for output in [
+            stderr.as_ref(),
+            &String::from_utf8_lossy(&replay.stdout),
+            &String::from_utf8_lossy(&first),
+        ] {
+            for secret in ["SENSITIVE", "private", "915321", "705295"] {
+                assert!(!output.contains(secret), "{output}");
+            }
+        }
     }
 }
 

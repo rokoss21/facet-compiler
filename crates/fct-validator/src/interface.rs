@@ -5,12 +5,38 @@ use crate::ToolContract;
 use fct_ast::{FunctionSignature, ScalarValue, TypeNode, ValueNode};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, thiserror::Error)]
-#[error("{path}: expected {expected}, got {actual}")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ToolViolation {
     pub path: String,
     pub expected: String,
     pub actual: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub constraint: Option<&'static str>,
+}
+
+impl std::fmt::Display for ToolViolation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let path = if self.path.is_empty() {
+            "<root>"
+        } else {
+            &self.path
+        };
+        write!(f, "{path}: expected {}, got {}", self.expected, self.actual)?;
+        if let Some(key) = self.constraint {
+            write!(f, "; check the declared {key} constraint")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ToolViolation {}
+
+fn ordered_values(
+    map: &fct_ast::OrderedMap<String, ValueNode>,
+) -> impl Iterator<Item = &ValueNode> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_unstable_by_key(|(key, _)| *key);
+    entries.into_iter().map(|(_, value)| value)
 }
 
 fn mismatch(path: &str, expected: &str, actual: &str) -> ToolViolation {
@@ -18,6 +44,7 @@ fn mismatch(path: &str, expected: &str, actual: &str) -> ToolViolation {
         path: path.into(),
         expected: expected.into(),
         actual: actual.into(),
+        constraint: None,
     }
 }
 
@@ -107,7 +134,7 @@ fn check(
     match ty {
         TypeNode::Primitive(name) if name == "any" => match value {
             ValueNode::Map(map) => {
-                for item in map.values() {
+                for item in ordered_values(map) {
                     check(item, ty, path, schema, rules).map_err(|err| ToolViolation {
                         path: path.into(),
                         ..err
@@ -146,8 +173,11 @@ fn check(
                     &standalone
                 }
             };
-            if !rule.accepts(value) {
-                return Err(mismatch(path, &format!("constrained {primitive}"), actual));
+            if let Some(keyword) = rule.violation(value) {
+                return Err(ToolViolation {
+                    constraint: Some(keyword),
+                    ..mismatch(path, primitive, actual)
+                });
             }
         }
         TypeNode::Struct(fields) => {
@@ -171,7 +201,7 @@ fn check(
             };
             // Map keys are user data. Only disclose the trusted container path.
             let child_schema = format!("{schema}/*");
-            for item in map.values() {
+            for item in ordered_values(map) {
                 check(item, item_type, path, &child_schema, rules).map_err(|err| {
                     ToolViolation {
                         path: path.into(),
@@ -202,7 +232,17 @@ fn check(
                 match check(value, member, path, &format!("{schema}/{i}"), rules) {
                     Ok(()) if matched => return Err(mismatch(path, "one union member", actual)),
                     Ok(()) => matched = true,
-                    Err(err) if err.path != path => nested = Some(err),
+                    Err(err)
+                        if err.path != path
+                            || err.constraint.is_some()
+                            || matches!(
+                                (actual, member),
+                                ("object", TypeNode::Struct(_) | TypeNode::Map(_))
+                                    | ("list", TypeNode::List(_) | TypeNode::Embedding { .. })
+                            ) =>
+                    {
+                        nested = Some(err)
+                    }
                     Err(_) => {}
                 }
             }

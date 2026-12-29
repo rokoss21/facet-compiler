@@ -87,6 +87,9 @@ pub struct Script {
     /// Tool results by canonical `Interface.fn` name.
     #[serde(default)]
     pub tool_results: HashMap<String, serde_json::Value>,
+    /// Explicit synthetic handler failures, separate from the returned JSON data.
+    #[serde(default)]
+    pub tool_errors: Vec<String>,
 }
 
 /// Replays recorded provider responses through an adapter.
@@ -208,9 +211,25 @@ pub enum AgentStop {
         name: String,
         violation: fct_validator::ToolViolation,
     },
-    HandlerFailed,
+    HandlerFailed {
+        name: String,
+    },
+    HostFailure,
     /// The turn limit was reached first.
     MaxTurns,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum EntryStatus {
+    ValidatedResult,
+    Unknown,
+}
+
+#[derive(Debug, Serialize)]
+struct HandlerEntry {
+    tool: String,
+    status: EntryStatus,
 }
 
 /// What one agent run produced.
@@ -222,6 +241,7 @@ pub enum AgentStop {
 pub struct AgentOutcome {
     pub turns: usize,
     pub dispatch_count: usize,
+    handler_entries: Vec<HandlerEntry>,
     pub final_text: Option<String>,
     pub guard_decisions: Vec<GuardDecision>,
     pub payload: CanonicalPayload,
@@ -301,6 +321,7 @@ pub fn drive(
     execution_mode: ExecutionMode,
     client: &mut dyn ModelClient,
     tool_results: &HashMap<String, serde_json::Value>,
+    tool_errors: &[String],
     max_turns: usize,
     target_provider_id: &str,
 ) -> Result<AgentOutcome> {
@@ -323,6 +344,15 @@ pub fn drive(
     let policy = compiled.effective_policy;
     let computed_vars = compiled.computed_vars;
 
+    let failed: HashSet<_> = tool_errors.iter().collect();
+    anyhow::ensure!(
+        failed.len() == tool_errors.len()
+            && tool_errors
+                .iter()
+                .all(|name| !tool_results.contains_key(name)
+                    && payload.tools.iter().any(|tool| &tool.name == name)),
+        "tool_errors must name unique exposed tools without a recorded result"
+    );
     let mut executor = ToolExecutor::for_edition(
         fct_ast::Edition::from_version(&payload.metadata.facet_version)
             .context("unsupported FACET edition in compiled request")?,
@@ -330,6 +360,7 @@ pub fn drive(
 
     // A GuardDecision records permission, not whether a handler actually ran.
     let dispatch_count = Arc::new(AtomicUsize::new(0));
+    let mut handler_entries = Vec::new();
     // The renderer filters descriptors and canonical schemas in the same pass.
     anyhow::ensure!(
         payload.tools.len() == compiled.tool_contracts.len(),
@@ -339,15 +370,18 @@ pub fn drive(
         let name = &tool.name;
         anyhow::ensure!(name == contract.name(), "mismatched exposed tool");
         executor.register_contract(contract, tool.description.clone())?;
-        let Some(result) = tool_results.get(name) else {
-            continue;
+        let value = match tool_results.get(name) {
+            Some(value) => Some(json_to_value_node(value)?),
+            None if failed.contains(name) => None,
+            None => continue,
         };
-        let value = json_to_value_node(result)?;
         let counter = Arc::clone(&dispatch_count);
         executor
             .register_handler(name.clone(), move |_| {
                 counter.fetch_add(1, Ordering::Relaxed);
-                Ok(value.clone())
+                value.clone().ok_or_else(|| EngineError::ExecutionError {
+                    message: "recorded failure".into(),
+                })
             })
             .map_err(|e| anyhow::anyhow!("failed to register tool result for {}: {}", name, e))?;
     }
@@ -392,7 +426,8 @@ pub fn drive(
             let name = invocation.tool_name.clone();
             let effect = executor.contract(&name).map(|contract| contract.effect());
 
-            let result = match executor.execute_recorded(
+            let before = dispatch_count.load(Ordering::Relaxed);
+            let execution = executor.execute_recorded(
                 invocation,
                 policy.as_ref(),
                 Some(&computed_vars),
@@ -403,8 +438,24 @@ pub fn drive(
                     decisions.push(engine_decision_to_render(decision.clone()));
                     Ok(())
                 },
-            ) {
-                Ok((result, _)) if result.error.is_none() => result,
+            );
+            // Only the handler counter proves entry. An ALLOW alone is not dispatch.
+            if dispatch_count.load(Ordering::Relaxed) > before {
+                handler_entries.push(HandlerEntry {
+                    tool: name.clone(),
+                    status: if execution.is_ok() {
+                        EntryStatus::ValidatedResult
+                    } else {
+                        EntryStatus::Unknown
+                    },
+                });
+            }
+            let result = match execution {
+                Ok((result, _)) => result,
+                Err(EngineError::HandlerFailed { name }) => {
+                    stop = AgentStop::HandlerFailed { name };
+                    break;
+                }
                 Err(EngineError::PolicyDenied { name }) => {
                     stop = AgentStop::PolicyDenied { name };
                     break;
@@ -422,7 +473,7 @@ pub fn drive(
                     break;
                 }
                 _ => {
-                    stop = AgentStop::HandlerFailed;
+                    stop = AgentStop::HostFailure;
                     break;
                 }
             };
@@ -431,7 +482,7 @@ pub fn drive(
                 result.invocation_id,
                 fct_engine::value_node_to_json(&result.result),
             ) else {
-                stop = AgentStop::HandlerFailed;
+                stop = AgentStop::HostFailure;
                 break;
             };
             replies.push(ToolReply {
@@ -455,6 +506,7 @@ pub fn drive(
     Ok(AgentOutcome {
         turns: turn,
         dispatch_count: dispatch_count.load(Ordering::Relaxed),
+        handler_entries,
         final_text,
         guard_decisions: decisions,
         payload,
@@ -537,6 +589,7 @@ pub fn execute_agent(
         execution_mode,
         client.as_mut(),
         &script.tool_results,
+        &script.tool_errors,
         max_turns,
         &target_provider_id,
     )?;
@@ -564,7 +617,8 @@ pub fn execute_agent(
         AgentStop::MissingHandler => "missing_handler".to_string(),
         AgentStop::InvalidArguments { .. } => "invalid_arguments".to_string(),
         AgentStop::InvalidResult { .. } => "invalid_result".to_string(),
-        AgentStop::HandlerFailed => "handler_failed".to_string(),
+        AgentStop::HandlerFailed { .. } => "handler_failed".to_string(),
+        AgentStop::HostFailure => "host_failure".to_string(),
         AgentStop::IoProhibited => "io_prohibited".to_string(),
         AgentStop::PolicyDenied { name } => format!("policy_denied:{name}"),
         AgentStop::GuardUndecidable { name } => format!("guard_undecidable:{name}"),
@@ -575,12 +629,18 @@ pub fn execute_agent(
         serde_json::to_string(&serde_json::json!({
             "turns": outcome.turns,
             "dispatch_count": outcome.dispatch_count,
+            "handler_entries": outcome.handler_entries,
             "stop": stop,
             "contract_error": match &outcome.stop {
                 AgentStop::InvalidArguments { name, violation } | AgentStop::InvalidResult { name, violation } =>
                     Some(serde_json::json!({
-                        "tool": name, "path": violation.path, "expected": violation.expected, "actual": violation.actual
+                        "category": stop, "tool": name, "path": violation.path,
+                        "expected": violation.expected, "actual": violation.actual,
+                        "constraint": violation.constraint
                     })),
+                AgentStop::HandlerFailed { name } => Some(serde_json::json!({
+                    "category": "handler_failed", "tool": name
+                })),
                 _ => None,
             },
             "provider_error": match &outcome.stop {
@@ -601,7 +661,8 @@ pub fn execute_agent(
         | AgentStop::InvalidResult { name, violation } => {
             Err(anyhow::anyhow!("{stop} for {name}: {violation}"))
         }
-        AgentStop::HandlerFailed => Err(anyhow::anyhow!("recorded tool handler failed")),
+        AgentStop::HandlerFailed { name } => Err(EngineError::HandlerFailed { name }.into()),
+        AgentStop::HostFailure => Err(anyhow::anyhow!("recorded host execution failed")),
         AgentStop::IoProhibited => Err(anyhow::anyhow!("F801: tool_call prohibited in pure mode")),
         AgentStop::MissingHandler => Err(anyhow::anyhow!("missing recorded tool handler")),
         AgentStop::RecordingExhausted => Err(anyhow::anyhow!(
@@ -656,6 +717,7 @@ mod tests {
                 ExecutionMode::Exec,
                 &mut replay,
                 &results,
+                &[],
                 2,
                 provider,
             )

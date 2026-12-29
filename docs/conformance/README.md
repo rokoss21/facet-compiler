@@ -34,10 +34,10 @@ python3 scripts/test_spec_sync.py
 python3 scripts/check_spec_sync.py --standard ../facet-standard
 ```
 
-The [current edition manifest](edition.json) pins [FACET 2.2.0-alpha.1](https://github.com/rokoss21/facet-standard/blob/1fdda2c90d71d2817f674c079a0491be3053ed74/SPECIFICATION.md),
-the compiler package version, policy version and RFC 0007 vectors.
-CI fetches that exact revision. It compares both language documents
-(including the frozen 2.1.3 archive) and the fixture against that checkout.
+The [current edition manifest](edition.json) pins [FACET 2.2.0-alpha.2](https://github.com/rokoss21/facet-standard/blob/4af50fdbfda56f3d81445936fde7227a013ddde2/SPECIFICATION.md),
+the compiler and policy versions, the prior preview and RFC 0007/0008 vectors.
+CI fetches that exact revision. It compares the current specification,
+the frozen 2.1.3 and 2.2.0-alpha.1 archives and both fixtures against that checkout.
 The initial baseline stays immutable. Run these checks with Python 3.11 or newer.
 The local gate checks the digest and compares newly generated files in a
 temporary directory. It never updates the tracked files.
@@ -46,7 +46,7 @@ Re-extract after editing the specification:
 
 ```bash
 python3 scripts/extract_requirements.py \
-  FACET-v2.2.0-alpha.1-Language-Specification.md \
+  FACET-v2.2.0-alpha.2-Language-Specification.md \
   --out docs/conformance/requirements.json
 ```
 
@@ -125,7 +125,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **121** mapped statements. `--baseline`
+or identical critical pairs and fewer than **124** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

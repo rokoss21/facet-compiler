@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "facet-compiler"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 dependencies = [
  "anyhow",
  "atty",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "fct-ast"
-version = "0.1.0"
+version = "0.2.0-alpha.2"
 dependencies = [
  "indexmap",
  "serde",
@@ -628,7 +628,7 @@ dependencies = [
 
 [[package]]
 name = "fct-engine"
-version = "0.1.0"
+version = "0.2.0-alpha.2"
 dependencies = [
  "fct-ast",
  "fct-parser",
@@ -702,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "fct-validator"
-version = "0.1.0"
+version = "0.2.0-alpha.2"
 dependencies = [
  "fct-ast",
  "fct-resolver",

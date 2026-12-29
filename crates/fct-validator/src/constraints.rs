@@ -51,54 +51,36 @@ impl TypeConstraints {
         }
     }
 
-    /// Validate an integer value against constraints
-    pub fn validate_int(&self, value: i64) -> Result<(), ValidationError> {
-        self.validate_enum_value(&ValueNode::Scalar(ScalarValue::Int(value)))?;
-
-        if let Some(min) = self.min {
-            if (value as f64) < min {
-                return Err(ValidationError::ConstraintViolation {
-                    constraint: format!("min >= {}", min),
-                    value: value.to_string(),
-                });
-            }
+    pub(crate) fn bound_violation(&self, value: f64) -> Option<(&'static str, f64)> {
+        if let Some(min) = self.min.filter(|&min| value < min) {
+            return Some(("min", min));
         }
+        self.max.filter(|&max| value > max).map(|max| ("max", max))
+    }
 
-        if let Some(max) = self.max {
-            if (value as f64) > max {
-                return Err(ValidationError::ConstraintViolation {
-                    constraint: format!("max <= {}", max),
-                    value: value.to_string(),
-                });
-            }
+    fn validate_bound(
+        &self,
+        number: f64,
+        value: impl std::fmt::Display,
+    ) -> Result<(), ValidationError> {
+        if let Some((key, limit)) = self.bound_violation(number) {
+            let op = if key == "min" { ">=" } else { "<=" };
+            return Err(ValidationError::ConstraintViolation {
+                constraint: format!("{key} {op} {limit}"),
+                value: value.to_string(),
+            });
         }
-
         Ok(())
     }
 
-    /// Validate a float value against constraints
+    pub fn validate_int(&self, value: i64) -> Result<(), ValidationError> {
+        self.validate_enum_value(&ValueNode::Scalar(ScalarValue::Int(value)))?;
+        self.validate_bound(value as f64, value)
+    }
+
     pub fn validate_float(&self, value: f64) -> Result<(), ValidationError> {
         self.validate_enum_value(&ValueNode::Scalar(ScalarValue::Float(value)))?;
-
-        if let Some(min) = self.min {
-            if value < min {
-                return Err(ValidationError::ConstraintViolation {
-                    constraint: format!("min >= {}", min),
-                    value: value.to_string(),
-                });
-            }
-        }
-
-        if let Some(max) = self.max {
-            if value > max {
-                return Err(ValidationError::ConstraintViolation {
-                    constraint: format!("max <= {}", max),
-                    value: value.to_string(),
-                });
-            }
-        }
-
-        Ok(())
+        self.validate_bound(value, value)
     }
 
     /// Validate a string value against constraints
@@ -139,7 +121,7 @@ impl TypeConstraints {
         self.validate_enum_value(&ValueNode::Scalar(ScalarValue::Null))
     }
 
-    fn validate_enum_value(&self, value: &ValueNode) -> Result<(), ValidationError> {
+    pub(crate) fn validate_enum_value(&self, value: &ValueNode) -> Result<(), ValidationError> {
         if let Some(ref enum_vals) = self.enum_values {
             if !enum_vals.iter().any(|v| v == value) {
                 return Err(ValidationError::ConstraintViolation {

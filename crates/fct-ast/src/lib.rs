@@ -3,13 +3,15 @@ use serde::{Deserialize, Serialize};
 
 pub type OrderedMap<K, V> = IndexMap<K, V>;
 pub const FACET_VERSION: &str = "2.1.3";
-pub const PREVIEW_VERSION: &str = "2.2.0-alpha.1";
+pub const ALPHA1_VERSION: &str = "2.2.0-alpha.1";
+pub const PREVIEW_VERSION: &str = "2.2.0-alpha.2";
 pub const POLICY_VERSION: &str = "1";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Edition {
     #[default]
     Legacy,
+    Alpha1,
     Preview,
 }
 
@@ -17,6 +19,7 @@ impl Edition {
     pub fn from_version(value: &str) -> Option<Self> {
         match value {
             FACET_VERSION => Some(Self::Legacy),
+            ALPHA1_VERSION => Some(Self::Alpha1),
             PREVIEW_VERSION => Some(Self::Preview),
             _ => None,
         }
@@ -25,6 +28,7 @@ impl Edition {
     pub fn version(self) -> &'static str {
         match self {
             Self::Legacy => FACET_VERSION,
+            Self::Alpha1 => ALPHA1_VERSION,
             Self::Preview => PREVIEW_VERSION,
         }
     }

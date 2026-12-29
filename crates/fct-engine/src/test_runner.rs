@@ -378,7 +378,7 @@ impl TestRunner {
         let mut executor = ToolExecutor::for_edition(edition);
         let mut calls = Vec::new();
         for (target, return_value) in &ctx.mock_registry.interface_mocks {
-            if edition == fct_ast::Edition::Preview {
+            if edition != fct_ast::Edition::Legacy {
                 let (interface, signature) =
                     signatures
                         .get(target)

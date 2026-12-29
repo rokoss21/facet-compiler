@@ -33,11 +33,17 @@ an OS sandbox. The following are required controls, not all implemented.
 
 ## Version decision
 
-The [current pin](edition.json) pairs **fct 0.2.0-alpha.1** with
-[FACET 2.2.0-alpha.1](https://github.com/rokoss21/facet-standard/blob/1fdda2c90d71d2817f674c079a0491be3053ed74/SPECIFICATION.md). This is a review build, not an RC or production release.
+The [current pin](edition.json) pairs **fct 0.2.0-alpha.2** with
+[FACET 2.2.0-alpha.2](https://github.com/rokoss21/facet-standard/blob/4af50fdbfda56f3d81445936fde7227a013ddde2/SPECIFICATION.md). This is a review build, not an RC or production release.
 The selector and constrained signatures add syntax; they cannot be a
 silent 2.1.3 patch. Dropping the selector does not translate a constrained
 signature to a legacy one. Remove the new syntax too or expect F452.
+
+The 2.2.0-alpha.1 selector remains valid. Alpha.2 specifies the distinction
+between a returned value and a tool error, including what to report after
+an unconfirmed outcome (§13.6). The [RFC 0008 corpus](../../tests/fixtures/tool_outcomes.json)
+runs through the [offline agent tests](../../tests/agent_loop_tests.rs).
+The review implementation does not synthesize a successful null on any edition.
 
 Unversioned contracts still target 2.1.3. Keep historical artifacts and
 version-separated caches. Policy version stays `"1"`: trusted predicates,
@@ -90,6 +96,13 @@ edition. The preview refuses untyped registration. Pass each `RenderOutput.tool_
 input schema and the declared output schema. The caller of this lower-level
 API is responsible for the interface namespace and exposure decision.
 Missing or substituted schemas fail before registration. Use `execute_recorded`.
+In fct 0.2.0-alpha.2, `ToolResult` represents success only. Match the outer
+`EngineResult` instead of reading a result's former `error` field. A handler
+error becomes `EngineError::HandlerFailed` without exposing the original error.
+`execute_batch` returns `Vec<EngineResult<ToolResult>>` and
+`intercept_tool_call` returns `Option<EngineResult<ToolResult>>`; distinguish
+no interception from a failed mock.
+
 The executor validates the invocation, evaluates the guard and passes the
 decision to the host callback before the only handler dispatch. A callback
 error stops dispatch (F455). The CLI and test runner collect decisions in

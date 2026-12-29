@@ -25,9 +25,14 @@ def main():
     cargo = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
     if cargo["package"]["version"] != pin["compiler_version"]:
         sys.exit("compiler_version differs from Cargo.toml")
+    for crate in ("fct-ast", "fct-engine", "fct-validator"):
+        path = ROOT / "crates" / crate / "Cargo.toml"
+        if tomllib.loads(path.read_text(encoding="utf-8"))["package"]["version"] != pin["compiler_version"]:
+            sys.exit(f"compiler_version differs from {crate}")
     ast = (ROOT / "crates/fct-ast/src/lib.rs").read_text(encoding="utf-8")
     for constant, manifest, field in [
         ("FACET_VERSION", legacy, "spec_version"),
+        ("ALPHA1_VERSION", pin["alpha1"], "spec_version"),
         ("PREVIEW_VERSION", pin, "spec_version"),
         ("POLICY_VERSION", pin, "policy_version"),
     ]:
@@ -35,10 +40,13 @@ def main():
             sys.exit(f"{field} differs from {constant} in fct-ast")
 
     spec = ROOT / f"FACET-v{pin['spec_version']}-Language-Specification.md"
+    prior = ROOT / f"FACET-v{pin['alpha1']['spec_version']}-Language-Specification.md"
     stable = ROOT / f"FACET-v{legacy['spec_version']}-Production-Language-Specification.md"
     vectors = ROOT / "tests/fixtures/interface_constraints.json"
     for file, digest, upstream in [
         (spec, pin["spec_sha256"], "SPECIFICATION.md"),
+        (prior, pin["alpha1"]["spec_sha256"], f"archive/facet-v{pin['alpha1']['spec_version']}.md"),
+        (ROOT / "tests/fixtures/tool_outcomes.json", pin["outcomes_sha256"], "rfcs/0008-tool-outcomes/vectors.json"),
         (stable, legacy["spec_sha256"], f"archive/facet-v{legacy['spec_version']}.md"),
         (vectors, pin["vectors_sha256"], "rfcs/0007-interface-constraints/vectors.json"),
     ]:

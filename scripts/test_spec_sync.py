@@ -25,7 +25,11 @@ class SpecSyncTests(unittest.TestCase):
         shutil.copytree(ROOT / "scripts", self.root / "scripts")
         for path in ROOT.glob("FACET-v*-Language-Specification.md"):
             shutil.copy(path, self.root)
-        for name in ["Cargo.toml", "crates/fct-ast/src/lib.rs"]:
+        for name in [
+            "Cargo.toml", "crates/fct-ast/src/lib.rs",
+            "crates/fct-ast/Cargo.toml", "crates/fct-engine/Cargo.toml",
+            "crates/fct-validator/Cargo.toml",
+        ]:
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.root / name)
         pin = json.loads((self.docs / "edition.json").read_text(encoding="utf-8"))
@@ -48,9 +52,13 @@ class SpecSyncTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SHA-256", result.stderr)
 
-    def test_legacy_spec_and_constraint_vectors_are_pinned(self):
+    def test_archived_specs_and_vectors_are_pinned(self):
         legacy = next(self.root.glob("FACET-v*-Production-Language-Specification.md"))
-        for file in [legacy, self.root / "tests/fixtures/interface_constraints.json"]:
+        prior = next(self.root.glob("FACET-v*-alpha.1-Language-Specification.md"))
+        for file in [
+            legacy, prior, self.root / "tests/fixtures/interface_constraints.json",
+            self.root / "tests/fixtures/tool_outcomes.json",
+        ]:
             with self.subTest(file=file):
                 original = file.read_bytes()
                 file.write_bytes(original + b" ")
@@ -58,6 +66,13 @@ class SpecSyncTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(file.name, result.stderr)
                 file.write_bytes(original)
+
+    def test_crate_version_drift_fails(self):
+        path = self.root / "crates/fct-engine/Cargo.toml"
+        path.write_text('[package]\nversion = "9.9.9"\n', encoding="utf-8")
+        result = self.gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("compiler_version differs from fct-engine", result.stderr)
 
     def test_runtime_and_compiler_versions_cannot_drift(self):
         path = self.docs / "edition.json"

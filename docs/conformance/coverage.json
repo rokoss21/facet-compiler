@@ -1,4 +1,27 @@
 {
+  "2afe7f3de75b59c3": {
+    "tests": [
+      "agent_loop_tests::typed_outcomes_match_rfc_0008_without_null_sentinels",
+      "agent_loop_tests::recorded_errors_cannot_replace_results_or_override_a_denial",
+      "agent_loop_tests::typed_turn_stops_on_bad_result_without_erasing_the_dispatch"
+    ],
+    "note": "RFC 0008 distinguishes a declared null and error-shaped data from a handler error or invalid return."
+  },
+  "2bef6ad35edbb49b": {
+    "tests": [
+      "agent_loop_tests::failed_second_call_stops_without_erasing_previous_entries_or_retrying",
+      "agent_loop_tests::typed_outcomes_match_rfc_0008_without_null_sentinels"
+    ],
+    "note": "Preserve prior entries, mark the affected entry unknown and stop before retry, further dispatch or continuation."
+  },
+  "dfea365415be40dd": {
+    "tests": [
+      "agent_loop_tests::public_contract_errors_are_reproducible_and_redact_untrusted_data",
+      "constrained_interface_tests::deterministic_diagnostic_order_and_paths_in_rust",
+      "agent_loop_tests::typed_outcomes_match_rfc_0008_without_null_sentinels"
+    ],
+    "note": "Select the first trusted failure deterministically and redact dynamic keys, data and handler errors."
+  },
   "fa3dd6213f4d11b2": {
     "tests": [
       "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials"
@@ -878,15 +901,15 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "07690473635345c8": {
+  "f86c8cf87470aac6": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
       "artifact_verify_tests::reject_bad_versions_ambiguous_json_and_inconsistent_seeds_without_echoing_input"
     ],
-    "note": "Pin policy_version to string 1 for both editions and verify consistency between canonical metadata and evidence."
+    "note": "Pin policy_version to string 1 for all supported editions and verify consistency between canonical metadata and evidence."
   },
-  "06a3e7977cbd75b5": {
+  "b25ff4cc5d7e6d44": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"

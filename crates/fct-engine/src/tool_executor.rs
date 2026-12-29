@@ -43,15 +43,14 @@ pub struct ToolInvocation {
     pub invocation_id: Option<String>,
 }
 
-/// Tool invocation result
+/// A successful return. Handler failures travel only through EngineResult::Err.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolResult {
     /// Tool name that was invoked
     pub tool_name: String,
     /// Result value
     pub result: ValueNode,
-    /// Optional error message if tool failed
-    pub error: Option<String>,
     /// Invocation ID if provided
     pub invocation_id: Option<String>,
 }
@@ -343,48 +342,30 @@ impl ToolExecutor {
             }
         })?;
 
-        // Execute handler
-        match handler(&invocation) {
-            Ok(result) => {
-                if let Some(contract) = self.contract(&invocation.tool_name) {
-                    contract.validate_result(&result).map_err(|violation| {
-                        EngineError::InvalidResult {
-                            name: invocation.tool_name.clone(),
-                            violation,
-                        }
-                    })?;
-                }
-                Ok(ToolResult {
-                    tool_name: invocation.tool_name,
-                    result,
-                    error: None,
-                    invocation_id: invocation.invocation_id,
-                })
-            }
-            Err(e) => Ok(ToolResult {
-                tool_name: invocation.tool_name.clone(),
-                result: ValueNode::Scalar(fct_ast::ScalarValue::Null),
-                error: Some(e.to_string()),
-                invocation_id: invocation.invocation_id.clone(),
-            }),
+        // Handler errors may contain secrets or impersonate a pre-dispatch denial.
+        let result = handler(&invocation).map_err(|_| EngineError::HandlerFailed {
+            name: invocation.tool_name.clone(),
+        })?;
+        if let Some(contract) = self.contract(&invocation.tool_name) {
+            contract
+                .validate_result(&result)
+                .map_err(|violation| EngineError::InvalidResult {
+                    name: invocation.tool_name.clone(),
+                    violation,
+                })?;
         }
+        Ok(ToolResult {
+            tool_name: invocation.tool_name,
+            result,
+            invocation_id: invocation.invocation_id,
+        })
     }
 
     /// Like execute, return F455 for each legacy invocation without a guard.
-    pub fn execute_batch(&self, invocations: Vec<ToolInvocation>) -> Vec<ToolResult> {
+    pub fn execute_batch(&self, invocations: Vec<ToolInvocation>) -> Vec<EngineResult<ToolResult>> {
         invocations
             .into_iter()
-            .map(|inv| {
-                let tool_name = inv.tool_name.clone();
-                let invocation_id = inv.invocation_id.clone();
-
-                self.execute(inv).unwrap_or_else(|e| ToolResult {
-                    tool_name,
-                    result: ValueNode::Scalar(fct_ast::ScalarValue::Null),
-                    error: Some(e.to_string()),
-                    invocation_id,
-                })
-            })
+            .map(|inv| self.execute(inv))
             .collect()
     }
 }
@@ -530,6 +511,54 @@ mod tests {
     }
 
     #[test]
+    fn handler_failure_is_not_a_guard_error_or_a_successful_null() {
+        let name = "Stock.note";
+        let mut executor = ToolExecutor::new();
+        executor
+            .register_tool(ToolDefinition {
+                name: name.into(),
+                description: String::new(),
+                input_schema: serde_json::json!({}),
+                output_schema: None,
+            })
+            .unwrap();
+        executor
+            .register_handler(name.into(), |_| {
+                Err(EngineError::PolicyDenied {
+                    name: "SENSITIVE".into(),
+                })
+            })
+            .unwrap();
+        let invocation = ToolInvocation {
+            tool_name: name.into(),
+            arguments: HashMap::new(),
+            invocation_id: Some("SENSITIVE".into()),
+        };
+        let mut decisions = vec![];
+        let error = executor
+            .execute_recorded(
+                invocation,
+                Some(&read_grant(name)),
+                None,
+                "exec",
+                "fixture",
+                Some("read"),
+                |d| {
+                    decisions.push(d.decision.clone());
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+        assert_eq!(decisions, ["allowed"]);
+        assert!(matches!(&error, EngineError::HandlerFailed { name: n } if n == name));
+        assert!(!error.to_string().contains("SENSITIVE"));
+        let conflicting = serde_json::json!({
+            "tool_name":name, "result":ValueNode::Scalar(ScalarValue::Null), "error":"SENSITIVE"
+        });
+        assert!(serde_json::from_value::<ToolResult>(conflicting).is_err());
+    }
+
+    #[test]
     fn test_tool_handler_registration() {
         let mut executor = ToolExecutor::new();
 
@@ -567,7 +596,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(result.tool_name, "echo");
-        assert!(result.error.is_none());
+        assert!(matches!(result.result, ValueNode::String(_)));
     }
 
     #[test]
@@ -658,8 +687,9 @@ mod tests {
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].invocation_id.as_deref(), Some("1"));
         assert_eq!(results[1].invocation_id.as_deref(), Some("2"));
-        assert!(results[0].error.is_none());
-        assert!(results[1].error.is_none());
+        assert!(results
+            .iter()
+            .all(|r| r.result == ValueNode::Scalar(ScalarValue::Int(10))));
     }
 
     #[test]
@@ -748,7 +778,7 @@ mod tests {
             )
             .unwrap();
 
-        assert!(result.error.is_none());
+        assert_eq!(result.result, ValueNode::String("ok".into()));
         assert_eq!(decision.decision, "allowed");
         assert_eq!(decision.policy_rule_id.as_deref(), Some("allow-weather"));
         assert!(decision.error_code.is_none());

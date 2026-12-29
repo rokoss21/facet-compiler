@@ -82,7 +82,7 @@ impl ToolContract {
             })?;
         if edition == Edition::Legacy && signature.has_constraints() {
             return Err(invalid(
-                "Constrained interfaces require FACET 2.2.0-alpha.1",
+                "Constrained interfaces require a FACET 2.2 preview edition",
                 &name,
             ));
         }
@@ -103,7 +103,7 @@ impl ToolContract {
             signature: signature.clone(),
             rules,
         };
-        if edition == Edition::Preview {
+        if edition != Edition::Legacy {
             contract.validate_dispatch()?;
         }
         Ok(contract)

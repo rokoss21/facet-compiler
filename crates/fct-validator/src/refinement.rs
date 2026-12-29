@@ -128,7 +128,7 @@ impl Refinement {
                     .map_err(|_| invalid("Invalid enum literal"))?;
                 if scalar_type(v).is_none_or(|t| t.to_string() != primitive)
                     || !seen.insert(key)
-                    || !compiled.accepts(v)
+                    || compiled.violation(v).is_some()
                 {
                     return Err(invalid("Duplicate or incompatible enum literal"));
                 }
@@ -138,12 +138,21 @@ impl Refinement {
         Ok(compiled)
     }
 
-    pub(crate) fn accepts(&self, value: &ValueNode) -> bool {
+    // Never propagate raw constraint errors: they may contain both the value and the rule.
+    pub(crate) fn violation(&self, value: &ValueNode) -> Option<&'static str> {
         if let (Some(pattern), ValueNode::String(s)) = (&self.pattern, value) {
             if !pattern.is_match(s) {
-                return false;
+                return Some("pattern");
             }
         }
-        self.rules.validate_scalar(value).is_ok()
+        if self.rules.validate_enum_value(value).is_err() {
+            return Some("enum");
+        }
+        let number = match value {
+            ValueNode::Scalar(ScalarValue::Int(n)) => *n as f64,
+            ValueNode::Scalar(ScalarValue::Float(n)) => *n,
+            _ => return None,
+        };
+        self.rules.bound_violation(number).map(|(key, _)| key)
     }
 }
