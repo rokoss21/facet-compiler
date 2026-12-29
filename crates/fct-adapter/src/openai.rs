@@ -4,13 +4,12 @@
 //! wire format — DeepSeek, Together, vLLM, llama.cpp's server, LM Studio.
 
 use crate::{
-    AdapterError, AdapterResult, CanonicalToolCall, ProviderAdapter, ProviderTurn, ToolNameMap,
+    mangle_tool_name, rejected_turn, AdapterError, AdapterResult, CanonicalToolCall,
+    ProviderAdapter, ProviderTurn, ToolNameMap,
 };
-use fct_render::{CanonicalPayload, Content};
-
-/// Provider tool names are restricted to `[A-Za-z0-9_-]`, so the `.` in a
-/// canonical `Interface.fn` name cannot survive as-is.
-const NAME_SEPARATOR: &str = "__";
+use fct_render::{CanonicalPayload, Content, ContentItem};
+use serde_json::Value;
+use std::collections::HashSet;
 
 pub struct OpenAiCompatAdapter {
     model: String,
@@ -31,49 +30,33 @@ impl OpenAiCompatAdapter {
         self
     }
 
-    /// `WeatherAPI.get` -> `WeatherAPI__get`.
-    ///
-    /// Reversible as long as no canonical name already contains the separator,
-    /// which is checked; a name that cannot round-trip is refused rather than
-    /// silently flattened.
-    fn mangle(canonical: &str) -> AdapterResult<String> {
-        if canonical.contains(NAME_SEPARATOR) {
-            return Err(AdapterError::UnrepresentableToolName {
-                name: canonical.to_string(),
-                reason: format!("contains the reserved separator '{NAME_SEPARATOR}'"),
-            });
-        }
-
-        let mangled = canonical.replace('.', NAME_SEPARATOR);
-        if !mangled
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        {
-            return Err(AdapterError::UnrepresentableToolName {
-                name: canonical.to_string(),
-                reason: "provider tool names allow only [A-Za-z0-9_-]".to_string(),
-            });
-        }
-        if mangled.len() > 64 {
-            return Err(AdapterError::UnrepresentableToolName {
-                name: canonical.to_string(),
-                reason: "provider tool names are limited to 64 characters".to_string(),
-            });
-        }
-
-        Ok(mangled)
-    }
-
     fn name_map(canonical: &CanonicalPayload) -> AdapterResult<ToolNameMap> {
-        ToolNameMap::build(canonical.tools.iter().map(|t| t.name.clone()), |name| {
-            Self::mangle(name)
-        })
+        ToolNameMap::build(
+            canonical.tools.iter().map(|t| t.name.clone()),
+            mangle_tool_name,
+        )
     }
 
-    fn content_to_json(content: &Content) -> serde_json::Value {
+    fn content_to_json(content: &Content) -> AdapterResult<Value> {
         match content {
-            Content::Text(text) => serde_json::Value::String(text.clone()),
-            Content::Items(items) => serde_json::to_value(items).unwrap_or(serde_json::Value::Null),
+            Content::Text(text) => Ok(Value::String(text.clone())),
+            Content::Items(items) => {
+                let mut blocks = Vec::new();
+                for item in items {
+                    match item {
+                        ContentItem::Text { text } => {
+                            blocks.push(serde_json::json!({"type":"text", "text":text}))
+                        }
+                        _ => {
+                            return Err(AdapterError::UnsupportedRequest(
+                                "OpenAI-compatible canonical media needs explicit host mapping"
+                                    .into(),
+                            ))
+                        }
+                    }
+                }
+                Ok(Value::Array(blocks))
+            }
         }
     }
 }
@@ -87,16 +70,21 @@ impl ProviderAdapter for OpenAiCompatAdapter {
         let names = Self::name_map(canonical)?;
 
         // §18.1.2 fixes message order; it is carried across as-is.
-        let messages: Vec<serde_json::Value> = canonical
+        let messages: Vec<Value> = canonical
             .messages
             .iter()
             .map(|message| {
-                serde_json::json!({
+                if !matches!(message.role.as_str(), "system" | "user" | "assistant") {
+                    return Err(AdapterError::UnsupportedRequest(
+                        "unknown canonical role".into(),
+                    ));
+                }
+                Ok(serde_json::json!({
                     "role": message.role,
-                    "content": Self::content_to_json(&message.content),
-                })
+                    "content": Self::content_to_json(&message.content)?,
+                }))
             })
-            .collect();
+            .collect::<AdapterResult<_>>()?;
 
         let tools: Vec<serde_json::Value> = canonical
             .tools
@@ -134,53 +122,114 @@ impl ProviderAdapter for OpenAiCompatAdapter {
         canonical: &CanonicalPayload,
         response: &serde_json::Value,
     ) -> AdapterResult<ProviderTurn> {
+        let choices = response
+            .get("choices")
+            .and_then(Value::as_array)
+            .ok_or_else(|| AdapterError::MalformedResponse("missing choices array".into()))?;
+        if choices.len() != 1 {
+            return Err(AdapterError::MalformedResponse(
+                "expected exactly one choice".into(),
+            ));
+        }
+        let choice = &choices[0];
+        let finish = choice
+            .get("finish_reason")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                AdapterError::MalformedResponse("missing terminal finish_reason".into())
+            })?;
+        if !matches!(finish, "stop" | "tool_calls") {
+            return Err(rejected_turn(self.provider_id(), finish));
+        }
         let names = Self::name_map(canonical)?;
-
-        let message = response
-            .pointer("/choices/0/message")
-            .ok_or_else(|| AdapterError::MalformedResponse("no choices[0].message".to_string()))?;
-
-        let text = message
-            .get("content")
-            .and_then(|c| c.as_str())
-            .map(str::to_string);
-
-        let mut tool_calls = Vec::new();
-        if let Some(calls) = message.get("tool_calls").and_then(|c| c.as_array()) {
-            for call in calls {
-                let provider_name = call
-                    .pointer("/function/name")
-                    .and_then(|n| n.as_str())
-                    .ok_or_else(|| {
-                        AdapterError::MalformedResponse("tool call without function.name".into())
-                    })?;
-
-                // The guard decides on the canonical name, so a call that does
-                // not map back to one this request exposed is refused here
-                // rather than guessed at.
-                let canonical_name = names
-                    .to_canonical(provider_name)
-                    .ok_or_else(|| AdapterError::UnknownToolCall(provider_name.to_string()))?;
-
-                let raw_arguments = call
-                    .pointer("/function/arguments")
-                    .and_then(|a| a.as_str())
-                    .unwrap_or("{}");
-                let arguments: serde_json::Map<String, serde_json::Value> =
-                    serde_json::from_str(raw_arguments).map_err(|e| {
-                        AdapterError::MalformedResponse(format!(
-                            "tool call arguments are not a JSON object: {e}"
-                        ))
-                    })?;
-
-                tool_calls.push(CanonicalToolCall {
-                    name: canonical_name.to_string(),
-                    arguments,
-                    id: call.get("id").and_then(|i| i.as_str()).map(str::to_string),
-                });
+        let message = choice
+            .get("message")
+            .and_then(Value::as_object)
+            .ok_or_else(|| AdapterError::MalformedResponse("no choices[0].message".into()))?;
+        if message.get("role").and_then(Value::as_str) != Some("assistant") {
+            return Err(AdapterError::MalformedResponse(
+                "expected assistant response".into(),
+            ));
+        }
+        if let Some(refusal) = message.get("refusal") {
+            if !refusal.is_null() && refusal.as_str() != Some("") {
+                return Err(rejected_turn(self.provider_id(), "refusal"));
             }
         }
-
+        let text = match message.get("content") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => Some(text.clone()),
+            _ => {
+                return Err(AdapterError::MalformedResponse(
+                    "assistant content must be text or null".into(),
+                ))
+            }
+        };
+        let empty = Vec::new();
+        let raw_calls = match message.get("tool_calls") {
+            None | Some(Value::Null) => &empty,
+            Some(Value::Array(calls)) => calls,
+            _ => {
+                return Err(AdapterError::MalformedResponse(
+                    "tool_calls must be an array".into(),
+                ))
+            }
+        };
+        if (finish == "tool_calls") != !raw_calls.is_empty() {
+            return Err(AdapterError::MalformedResponse(
+                "finish_reason disagrees with tool calls".into(),
+            ));
+        }
+        if finish == "stop" && text.as_deref().unwrap_or_default().is_empty() {
+            return Err(AdapterError::MalformedResponse(
+                "empty completed turn".into(),
+            ));
+        }
+        let mut tool_calls = Vec::new();
+        let mut ids = HashSet::new();
+        for call in raw_calls {
+            if call.get("type").and_then(Value::as_str) != Some("function") {
+                return Err(AdapterError::MalformedResponse(
+                    "unsupported tool call type".into(),
+                ));
+            }
+            let id = call
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| AdapterError::MalformedResponse("missing tool call id".into()))?;
+            if !ids.insert(id) {
+                return Err(AdapterError::MalformedResponse(
+                    "duplicate tool call id".into(),
+                ));
+            }
+            let provider_name = call
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    AdapterError::MalformedResponse("tool call without function.name".into())
+                })?;
+            let canonical_name = names
+                .to_canonical(provider_name)
+                .ok_or_else(|| AdapterError::UnknownToolCall(provider_name.into()))?;
+            let raw = call
+                .pointer("/function/arguments")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    AdapterError::MalformedResponse("missing JSON string function.arguments".into())
+                })?;
+            let arguments: serde_json::Map<String, Value> =
+                serde_json::from_str(raw).map_err(|e| {
+                    AdapterError::MalformedResponse(format!(
+                        "tool call arguments are not a JSON object: {e}"
+                    ))
+                })?;
+            tool_calls.push(CanonicalToolCall {
+                name: canonical_name.into(),
+                arguments,
+                id: Some(id.into()),
+            });
+        }
         Ok(ProviderTurn { text, tool_calls })
     }
 }

@@ -62,10 +62,10 @@ facet-fct agent \
 ```json
 {
   "responses": [
-    { "choices": [ { "message": { "role": "assistant", "content": null,
+    { "choices": [ { "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null,
       "tool_calls": [ { "id": "call_1", "type": "function",
         "function": { "name": "WeatherAPI__get_current", "arguments": "{\"city\":\"Minsk\"}" } } ] } } ] },
-    { "choices": [ { "message": { "role": "assistant", "content": "It is raining in Minsk." } } ] }
+    { "choices": [ { "finish_reason": "stop", "message": { "role": "assistant", "content": "It is raining in Minsk." } } ] }
   ],
   "tool_results": { "WeatherAPI.get_current": "Rain, 11C" }
 }
@@ -78,15 +78,37 @@ Rendering runs even though the response is recorded — a request the adapter
 cannot render is a failure worth surfacing, not something to skip because the
 answer is already known.
 
+## Native Anthropic Messages adapter
+
+`AnthropicMessagesAdapter::new(model, max_tokens)` targets native Messages,
+with a separate top-level `system` text-block list, ordered conversation
+messages, and `tools[].input_schema` preserving each canonical schema.
+It uses the same reversible tool-name mapping. The CLI's recorded replay
+uses `--provider anthropic-messages --model claude-test` (4096 output tokens).
+
+Both adapters are **fail closed on terminal status**, before processing any
+call: OpenAI-compatible responses must have exactly one choice and a terminal
+`finish_reason` of `stop` or `tool_calls`. Anthropic requires `end_turn` or
+`tool_use`. A response with `length`, `schema_enforcement_failed`, an unknown
+status, or inconsistent call blocks is rejected in its entirety, even if a
+previous block looks valid. Older recordings without terminal status must be
+updated from actual recorded metadata rather than guessing it. Invalid,
+missing or non-object arguments and duplicate call IDs are rejected as well.
+The CLI writes prior guard events and returns a nonzero exit with
+`stop: provider_rejected` and `provider_error` in its JSON summary; it records
+no tool_call event for a rejected turn. The summary is not a provenance event.
+
 ## What is not here yet
 
-- **No HTTP.** The adapter translates; carrying bytes is the host's job. A
-  transport belongs behind a feature flag so that neither CI nor a
-  contract-compilation workflow needs a network stack.
-- **One adapter.** Anthropic's format differs enough — `system` is a top-level
-  field rather than a message, tool results have their own content block type —
-  that it is a real second implementation of these obligations, and the first
-  honest test of whether they are the right ones.
+- **No HTTP or streaming.** The adapter translates; carrying bytes and
+  assembling complete responses are host responsibilities.
+- The Anthropic implementation is an offline **client-tool** adapter for
+  text and text blocks. Canonical media, server tools and thinking-block
+  replay require additional mappings and are rejected rather than silently
+  dropped. In the recorded CLI, results remain host-generated canonical text;
+  it is not a live vendor-native tool-result continuation protocol.
+- JSON-object parsing is not full Appendix D argument or result validation.
+  The host must enforce the declared schema and side-effect policy at dispatch.
 - `target_provider_id` does not enter the provenance hash chain: Appendix F.4
   enumerates the seed, and the target is not in it. The chain is about guarded
   operations, not about where the request was sent.

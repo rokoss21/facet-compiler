@@ -93,6 +93,7 @@ fn tool_names_are_mangled_reversibly_and_schemas_cross_unchanged() {
     // A recorded response, calling the tool under its provider-side name.
     let response = serde_json::json!({
         "choices": [{
+            "finish_reason":"tool_calls",
             "message": {
                 "role": "assistant",
                 "content": null,
@@ -126,7 +127,7 @@ fn plain_text_answer_round_trips() {
     let adapter = OpenAiCompatAdapter::new("gpt-test");
     let canonical = payload(vec![weather_tool()]);
     let response = serde_json::json!({
-        "choices": [{ "message": { "role": "assistant", "content": "It is raining." } }]
+        "choices": [{ "finish_reason":"stop", "message": { "role": "assistant", "content": "It is raining." } }]
     });
 
     let turn = adapter
@@ -143,8 +144,11 @@ fn a_call_the_request_never_exposed_is_refused() {
     let canonical = payload(vec![weather_tool()]);
     let response = serde_json::json!({
         "choices": [{
+            "finish_reason":"tool_calls",
             "message": {
+                "role":"assistant",
                 "tool_calls": [{
+                    "id":"call_unknown", "type":"function",
                     "function": { "name": "Payments__charge", "arguments": "{}" }
                 }]
             }
@@ -201,4 +205,58 @@ fn provider_id_is_stable_and_overridable() {
             .provider_id(),
         "deepseek.v1"
     );
+}
+
+fn recorded_call() -> serde_json::Value {
+    serde_json::json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"WeatherAPI__get_current","arguments":"{\"city\":\"Minsk\"}"}}]}}]})
+}
+
+#[test]
+fn rejects_incomplete_turn_even_with_valid_earlier_calls() {
+    let adapter = OpenAiCompatAdapter::new("gpt-test");
+    let canonical = payload(vec![weather_tool()]);
+    for reason in ["length", "content_filter", "function_call", "unexpected"] {
+        let mut response = recorded_call();
+        response["choices"][0]["finish_reason"] = serde_json::json!(reason);
+        assert!(
+            matches!(adapter.parse_response(&canonical, &response), Err(AdapterError::RejectedTurn { reason: actual, .. }) if actual == reason)
+        );
+    }
+}
+
+#[test]
+fn invalid_or_missing_arguments_and_status_never_become_empty_objects() {
+    let adapter = OpenAiCompatAdapter::new("gpt-test");
+    let canonical = payload(vec![weather_tool()]);
+    for invalid in [
+        serde_json::Value::Null,
+        serde_json::json!({}),
+        serde_json::json!("[]"),
+        serde_json::json!("{"),
+    ] {
+        let mut response = recorded_call();
+        response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = invalid;
+        assert!(adapter.parse_response(&canonical, &response).is_err());
+    }
+    let mut response = recorded_call();
+    response["choices"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("finish_reason");
+    assert!(adapter.parse_response(&canonical, &response).is_err());
+}
+
+#[test]
+fn bad_later_call_rejects_all_calls() {
+    let adapter = OpenAiCompatAdapter::new("gpt-test");
+    let canonical = payload(vec![weather_tool()]);
+    let mut response = recorded_call();
+    let mut invalid = response["choices"][0]["message"]["tool_calls"][0].clone();
+    invalid["id"] = serde_json::json!("call_2");
+    invalid["function"]["arguments"] = serde_json::json!("{");
+    response["choices"][0]["message"]["tool_calls"]
+        .as_array_mut()
+        .unwrap()
+        .push(invalid);
+    assert!(adapter.parse_response(&canonical, &response).is_err());
 }

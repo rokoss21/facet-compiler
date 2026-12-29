@@ -11,7 +11,7 @@
 //! behaviour testable without a network.
 
 use anyhow::{Context, Result};
-use fct_adapter::{OpenAiCompatAdapter, ProviderAdapter};
+use fct_adapter::{AdapterError, AnthropicMessagesAdapter, OpenAiCompatAdapter, ProviderAdapter};
 use fct_ast::{FacetNode, OrderedMap, ScalarValue, ValueNode};
 use fct_engine::{
     ExecutionGuardDecision, ExecutionMode, ToolDefinition, ToolExecutor, ToolInvocation,
@@ -137,6 +137,8 @@ pub enum AgentStop {
     PolicyDenied { name: String },
     /// The guard could not reach a deterministic decision (F455).
     GuardUndecidable { name: String },
+    /// An adapter rejected the whole provider turn before any call could execute.
+    ProviderRejected { reason: String },
     /// The turn limit was reached first.
     MaxTurns,
 }
@@ -281,7 +283,17 @@ pub fn drive(
     let mut stop = AgentStop::MaxTurns;
 
     while turn < max_turns {
-        let answer = client.complete(turn, &payload)?;
+        let answer = match client.complete(turn, &payload) {
+            Ok(answer) => answer,
+            Err(error) if error.downcast_ref::<AdapterError>().is_some() => {
+                turn += 1;
+                stop = AgentStop::ProviderRejected {
+                    reason: error.to_string(),
+                };
+                break;
+            }
+            Err(error) => return Err(error),
+        };
         turn += 1;
 
         if answer.tool_calls.is_empty() {
@@ -417,9 +429,25 @@ pub fn execute_agent(
                 provider_id,
             )
         }
+        Some("anthropic-messages") => {
+            let adapter = AnthropicMessagesAdapter::new(
+                model
+                    .clone()
+                    .context("--model is required for anthropic-messages")?,
+                4096,
+            );
+            let provider_id = adapter.provider_id().to_string();
+            (
+                Box::new(RecordedProviderClient::new(
+                    Box::new(adapter),
+                    script.responses,
+                )),
+                provider_id,
+            )
+        }
         Some(other) => {
             return Err(anyhow::anyhow!(
-                "unknown provider '{}'; available: openai-compat",
+                "unknown provider '{}'; available: openai-compat, anthropic-messages",
                 other
             ))
         }
@@ -456,6 +484,7 @@ pub fn execute_agent(
     let stop = match &outcome.stop {
         AgentStop::Completed => "completed".to_string(),
         AgentStop::MaxTurns => "max_turns".to_string(),
+        AgentStop::ProviderRejected { .. } => "provider_rejected".to_string(),
         AgentStop::PolicyDenied { name } => format!("policy_denied:{name}"),
         AgentStop::GuardUndecidable { name } => format!("guard_undecidable:{name}"),
     };
@@ -465,6 +494,10 @@ pub fn execute_agent(
         serde_json::to_string(&serde_json::json!({
             "turns": outcome.turns,
             "stop": stop,
+            "provider_error": match &outcome.stop {
+                AgentStop::ProviderRejected { reason } => Some(reason),
+                _ => None,
+            },
             "final_text": outcome.final_text,
             "target_provider_id": outcome.payload.metadata.target_provider_id,
             "guard_events": outcome.guard_decisions.len(),
@@ -475,6 +508,9 @@ pub fn execute_agent(
     // The artifact is written first: a denied run is exactly the case where the
     // provenance record matters most.
     match outcome.stop {
+        AgentStop::ProviderRejected { reason } => {
+            Err(anyhow::anyhow!("provider turn rejected: {}", reason))
+        }
         AgentStop::PolicyDenied { name } => Err(anyhow::anyhow!("F454: policy denied {}", name)),
         AgentStop::GuardUndecidable { name } => {
             Err(anyhow::anyhow!("F455: guard could not decide on {}", name))

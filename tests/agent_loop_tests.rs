@@ -250,10 +250,10 @@ fn an_undeclared_tool_cannot_be_called() {
 /// name the provider requires.
 const RECORDED_OPENAI: &str = r#"{
   "responses": [
-    { "choices": [ { "message": { "role": "assistant", "content": null,
+    { "choices": [ { "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null,
       "tool_calls": [ { "id": "call_1", "type": "function",
         "function": { "name": "WeatherAPI__get_current", "arguments": "{\"city\":\"Minsk\"}" } } ] } } ] },
-    { "choices": [ { "message": { "role": "assistant", "content": "It is raining in Minsk." } } ] }
+    { "choices": [ { "finish_reason": "stop", "message": { "role": "assistant", "content": "It is raining in Minsk." } } ] }
   ],
   "tool_results": { "WeatherAPI.get_current": "Rain, 11C" }
 }
@@ -305,4 +305,151 @@ fn a_provider_response_is_translated_back_into_canonical_terms() {
         "the provider called WeatherAPI__get_current; the guard must see the canonical name"
     );
     assert_eq!(calls[0]["decision"], "allowed");
+}
+
+const RECORDED_ANTHROPIC: &str = r#"{
+  "responses": [
+    {"type":"message","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"WeatherAPI__get_current","input":{"city":"Minsk"}}]},
+    {"type":"message","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"It is raining in Minsk."}]}
+  ],
+  "tool_results":{"WeatherAPI.get_current":"Rain, 11C"}
+}"#;
+
+fn run_provider(
+    case: &Case,
+    provider: &str,
+    artifact: &str,
+) -> (bool, serde_json::Value, serde_json::Value) {
+    let artifact_path = case.dir.join(artifact);
+    let output = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+        .arg("agent")
+        .arg("--input")
+        .arg(case.dir.join("contract.facet"))
+        .arg("--script")
+        .arg(case.dir.join("script.json"))
+        .arg("--artifact")
+        .arg(&artifact_path)
+        .args(["--provider", provider, "--model", "fixture-model", "--exec"])
+        .output()
+        .expect("run provider replay");
+    let summary = serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
+        panic!(
+            "expected summary: {e}; stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    (
+        output.status.success(),
+        summary,
+        read_artifact(&artifact_path),
+    )
+}
+
+#[test]
+fn anthropic_recording_is_guarded_using_canonical_identity() {
+    let case = Case::new("anthropic_allow", CONTRACT, RECORDED_ANTHROPIC);
+    let (ok, summary, artifact) = run_provider(&case, "anthropic-messages", "execution.json");
+    assert!(ok, "{summary}");
+    assert_eq!(summary["stop"], "completed");
+    assert_eq!(summary["target_provider_id"], "anthropic-messages.v1");
+    let calls: Vec<_> = events(&artifact)
+        .into_iter()
+        .filter(|e| e["op"] == "tool_call")
+        .collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["name"], "WeatherAPI.get_current");
+    assert_eq!(calls[0]["decision"], "allowed");
+    let denied = Case::new("anthropic_deny", CONTRACT_NO_CALL_RULE, RECORDED_ANTHROPIC);
+    let (ok, summary, artifact) = run_provider(&denied, "anthropic-messages", "execution.json");
+    assert!(!ok);
+    assert_eq!(summary["stop"], "policy_denied:WeatherAPI.get_current");
+    let calls: Vec<_> = events(&artifact)
+        .into_iter()
+        .filter(|e| e["op"] == "tool_call")
+        .collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["decision"], "denied");
+}
+
+#[test]
+fn failed_provider_turns_do_not_reach_guard_or_handler() {
+    for (name, provider, original, path, reason) in [
+        (
+            "anthropic_schema_failure",
+            "anthropic-messages",
+            RECORDED_ANTHROPIC,
+            "/responses/0/stop_reason",
+            "schema_enforcement_failed",
+        ),
+        (
+            "openai_truncated",
+            "openai-compat",
+            RECORDED_OPENAI,
+            "/responses/0/choices/0/finish_reason",
+            "length",
+        ),
+    ] {
+        let mut recording: serde_json::Value = serde_json::from_str(original).unwrap();
+        *recording.pointer_mut(path).unwrap() = serde_json::json!(reason);
+        // Leave the valid-looking first tool block intact.
+        let case = Case::new(name, CONTRACT, &recording.to_string());
+        let (ok, summary, artifact) = run_provider(&case, provider, "execution.json");
+        assert!(!ok);
+        assert_eq!(summary["stop"], "provider_rejected");
+        assert!(summary["provider_error"].as_str().unwrap().contains(reason));
+        assert_eq!(summary["turns"], 1);
+        assert!(summary["final_text"].is_null());
+        assert_eq!(
+            events(&artifact)
+                .into_iter()
+                .filter(|e| e["op"] == "tool_call")
+                .count(),
+            0
+        );
+    }
+}
+
+#[test]
+fn provider_failure_preserves_prior_guard_history() {
+    let mut recording: serde_json::Value = serde_json::from_str(RECORDED_ANTHROPIC).unwrap();
+    recording["responses"][1]["stop_reason"] = serde_json::json!("schema_enforcement_failed");
+    let case = Case::new(
+        "anthropic_failure_after_success",
+        CONTRACT,
+        &recording.to_string(),
+    );
+    let (ok, summary, artifact) = run_provider(&case, "anthropic-messages", "execution.json");
+    assert!(!ok);
+    assert_eq!(summary["stop"], "provider_rejected");
+    assert_eq!(summary["turns"], 2);
+    assert_eq!(
+        events(&artifact)
+            .into_iter()
+            .filter(|e| e["op"] == "tool_call")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn recorded_vendors_produce_equivalent_guarded_operation() {
+    let openai = Case::new("cross_vendor_oai", CONTRACT, RECORDED_OPENAI);
+    let anthropic = Case::new("cross_vendor_anthropic", CONTRACT, RECORDED_ANTHROPIC);
+    let (a_ok, a_summary, a) = run_provider(&openai, "openai-compat", "execution.json");
+    let (b_ok, b_summary, b) = run_provider(&anthropic, "anthropic-messages", "execution.json");
+    assert!(a_ok && b_ok);
+    assert_eq!(a_summary["final_text"], b_summary["final_text"]);
+    let a_calls: Vec<_> = events(&a)
+        .into_iter()
+        .filter(|e| e["op"] == "tool_call")
+        .collect();
+    let b_calls: Vec<_> = events(&b)
+        .into_iter()
+        .filter(|e| e["op"] == "tool_call")
+        .collect();
+    assert_eq!(a_calls.len(), 1);
+    assert_eq!(b_calls.len(), 1);
+    for key in ["name", "decision", "effect_class", "input_hash"] {
+        assert_eq!(a_calls[0][key], b_calls[0][key], "{key}");
+    }
 }

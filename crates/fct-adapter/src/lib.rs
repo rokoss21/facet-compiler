@@ -15,8 +15,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use thiserror::Error;
 
+pub mod anthropic;
 pub mod openai;
 
+pub use anthropic::AnthropicMessagesAdapter;
 pub use openai::OpenAiCompatAdapter;
 
 #[derive(Debug, Error)]
@@ -37,6 +39,12 @@ pub enum AdapterError {
 
     #[error("malformed provider response: {0}")]
     MalformedResponse(String),
+
+    #[error("{provider} rejected or incomplete turn: {reason}")]
+    RejectedTurn { provider: String, reason: String },
+
+    #[error("unsupported provider request: {0}")]
+    UnsupportedRequest(String),
 }
 
 pub type AdapterResult<T> = Result<T, AdapterError>;
@@ -136,5 +144,46 @@ impl ToolNameMap {
 
     pub fn to_canonical(&self, provider: &str) -> Option<&str> {
         self.to_canonical.get(provider).map(String::as_str)
+    }
+}
+
+/// Reversible tool-name encoding for providers accepting 64 ASCII characters.
+pub(crate) fn mangle_tool_name(canonical: &str) -> AdapterResult<String> {
+    const SEPARATOR: &str = "__";
+    let (interface, function) =
+        canonical
+            .split_once('.')
+            .ok_or_else(|| AdapterError::UnrepresentableToolName {
+                name: canonical.into(),
+                reason: "expected Interface.fn".into(),
+            })?;
+    if interface.is_empty()
+        || function.is_empty()
+        || function.contains('.')
+        || canonical.contains(SEPARATOR)
+    {
+        return Err(AdapterError::UnrepresentableToolName {
+            name: canonical.into(),
+            reason: "invalid canonical name or reserved separator".into(),
+        });
+    }
+    let mangled = canonical.replace('.', SEPARATOR);
+    if mangled.len() > 64
+        || !mangled
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(AdapterError::UnrepresentableToolName {
+            name: canonical.into(),
+            reason: "provider permits at most 64 [A-Za-z0-9_-] characters".into(),
+        });
+    }
+    Ok(mangled)
+}
+
+pub(crate) fn rejected_turn(provider: &str, reason: &str) -> AdapterError {
+    AdapterError::RejectedTurn {
+        provider: provider.into(),
+        reason: reason.into(),
     }
 }

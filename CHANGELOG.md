@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 ## [Unreleased]
 
 ### Added
+- **Native Anthropic Messages adapter (offline).** Ordered system text blocks,
+  canonical tool identity, unchanged input schemas, and recorded replay through
+  `facet-fct agent --provider anthropic-messages --model claude-test`.
+- Provider terminal-status and malformed-call regression tests; failed turns
+  produce `provider_rejected` in CLI summaries and preserve earlier guard events.
+
 - **`facet-fct agent`: the host execution loop.** `run` compiles one request and
   stops; `agent` drives the turn cycle — model answers, guard decides, tools
   execute, results enter the next turn. The model sits behind a `ModelClient`
@@ -38,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
   target instead of `unknown-provider`. See `docs/20-adapters.md`.
 
 ### Changed
+- **Breaking — provider recordings** require explicit terminal status, assistant role,
+  and well-formed client calls with unique IDs. Incomplete responses and unsupported
+  media/content blocks fail closed; do not infer missing status or arguments.
 - **§7.2 now pins import expansion byte-for-byte.** `metadata.document_hash` is
   the SHA-256 of the Resolved Source Form, so an underspecified splice let two
   conforming implementations produce different identities for the same contract

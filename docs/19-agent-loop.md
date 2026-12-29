@@ -91,5 +91,6 @@ over `hash_chain.head` is only meaningful if the head is reproducible.
   therefore a patched payload rather than a recompiled contract — acceptable for
   provenance, but the next step is to feed results back through the document so
   every turn is a compiled artifact in its own right.
-- The only client is `ScriptedClient`. A real provider adapter is the next
-  roadmap item.
+- `ScriptedClient` and `RecordedProviderClient` are offline clients. The latter
+  supports OpenAI-compatible and native Anthropic Messages recordings, but
+  neither makes network calls. See [Provider adapters](20-adapters.md).

@@ -60,12 +60,10 @@ only in simulation. Deterministic agent execution is specified, not executed.
 chain, and replaying it reproduces the chain head byte for byte. *(Reached for
 the scripted client; a real provider arrives with item 3.)*
 
-## 3. Ship one real adapter
+## 3. Provider adapters and end-to-end conformance
 
-`target_provider_id` is hardcoded to `"unknown-provider"` in
-`src/commands/run.rs`, and there is no `adapters/` directory. The
-cross-vendor promise — the reason Canonical JSON exists — has no
-implementation and no test.
+Canonical JSON is provider independent. Test that vendor-specific wire
+formats preserve its semantics without having to make a live model call.
 
 - [x] Make the canonical form actually provider-agnostic first: canonical tools
       carry no vendor envelope and keep the `Interface.fn` identity policy
@@ -83,13 +81,15 @@ implementation and no test.
 - [x] Document what an adapter must preserve (`docs/20-adapters.md`)
 - [ ] HTTP transport behind a feature flag, so neither CI nor a
       contract-compilation workflow needs a network stack
-- [ ] A second adapter (Anthropic): `system` is a top-level field rather than a
-      message and tool results have their own content block, so it is the first
-      real test of whether these obligations are the right ones
+- [x] Second recorded-response adapter (Anthropic Messages), including ordered
+      system blocks, native client tool input and terminal-status rejection
+- [ ] Native multi-turn provider continuation with tool-result content blocks
+      and preserved assistant blocks; currently the CLI appends canonical text
+- [ ] Full input and output schema validation at the dispatch boundary
 
 **Done when** the same contract runs against two providers and differs only
-where the providers genuinely differ. *(One adapter and its recorded tests are
-in; the second provider and live transport remain.)*
+where the providers genuinely differ. *(Two recorded-response adapters are implemented; live transport and native
+continuation remain.)*
 
 ## 4. Second implementation
 
