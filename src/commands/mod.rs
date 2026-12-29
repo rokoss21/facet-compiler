@@ -20,6 +20,7 @@ pub mod mode_profile;
 pub mod policy;
 pub mod run;
 pub mod test;
+pub mod verify;
 
 /// Main CLI structure using clap for argument parsing
 #[derive(Parser)]
@@ -148,6 +149,25 @@ pub enum Commands {
         /// Run tests in exec mode (default)
         #[arg(long)]
         exec: bool,
+    },
+
+    /// Check an offline evidence chain, not its signature or actual execution
+    Verify {
+        /// Appendix F artifact or a draft facet.evidence/2 receipt
+        #[arg(long)]
+        artifact: PathBuf,
+
+        /// Original execution profile (required for Appendix F)
+        #[arg(long, value_parser = ["core", "hypervisor"], requires = "mode")]
+        profile: Option<String>,
+
+        /// Original execution mode (required for Appendix F)
+        #[arg(long, value_parser = ["pure", "exec"], requires = "profile")]
+        mode: Option<String>,
+
+        /// Independently retained sha256:... head to compare against
+        #[arg(long)]
+        expected_head: Option<String>,
     },
 
     /// Drive a contract through the host execution loop against a recorded script

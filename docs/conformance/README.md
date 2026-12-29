@@ -77,7 +77,11 @@ The **blocking subset** is the applicable MUST and MUST NOT statements of
 [Guard fixtures](../../tests/guard_defaults_tests.rs) count actual handler
 entries. [Evidence fixtures](../../tests/evidence_tests.rs) replay the chain,
 exercise denials and check the head seen by a failing assertion. They also
-pin `attestation` to explicit JSON null. F.5 signing and key discovery are
+pin `attestation` to explicit JSON null. The [offline verifier tests](../../tests/artifact_verify_tests.rs)
+also compare legacy bytes, require an external execution context and
+check altered records against a retained head. Accepting the format of a
+signature is not authenticating it. Draft RFC 0005 lifecycle behavior does
+not count toward v2.1.3 coverage. F.5 signing and key discovery are
 conditional, **unmapped**, not waived. Before emitting signatures, remove the
 two conditional IDs from `ATTESTATION_ONLY` and add their own tests. The §16.6.3
 recommendation to deny tool exposure by default is also open. Do not confuse

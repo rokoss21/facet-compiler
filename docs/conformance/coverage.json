@@ -201,15 +201,19 @@
   },
   "d08661e039165317": {
     "tests": [
+      "artifact_verify_tests::historical_decisions_need_the_external_seed_and_are_not_execution_receipts",
+      "artifact_verify_tests::neither_format_accepts_missing_reordered_duplicate_inserted_or_modified_events",
       "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
       "evidence_tests::test_json_is_machine_readable_even_without_matches"
     ],
     "negative": "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
-    "note": "Verify algorithm and head for nonempty and empty traces."
+    "note": "Verify algorithm and head for nonempty and empty traces; reject missing, inserted or reordered events."
   },
   "bd733ab2b6b0bd0a": {
     "tests": [
+      "artifact_verify_tests::recorded_agent_reproduces_both_unmodified_baseline_artifacts",
+      "artifact_verify_tests::reject_bad_versions_ambiguous_json_and_inconsistent_seeds_without_echoing_input",
       "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
       "evidence_tests::test_json_is_machine_readable_even_without_matches",
@@ -680,6 +684,7 @@
   },
   "2bea6c78116dc1ac": {
     "tests": [
+      "artifact_verify_tests::only_denied_tools_can_lack_effect_evidence",
       "agent_loop_tests::allowed_tool_call_is_executed_and_recorded",
       "agent_loop_tests::second_denial_does_not_undo_the_first_dispatch_in_the_same_turn",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",

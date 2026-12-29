@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 ## [Unreleased]
 
 ### Added
+- **Offline evidence verification (review build).** `facet-fct verify`
+  checks Appendix F artifacts and draft RFC 0005 operation receipts,
+  optionally against a separately retained head. This does not authenticate
+  signatures or change what the agent emits.
 - **Recorded native tool continuations (review build).** Chat Completions
   and Messages keep ordered assistant blocks and correlate typed replies
   by session-unique call IDs. No synthetic tool text is added to Canonical

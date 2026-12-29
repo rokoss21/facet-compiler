@@ -1,4 +1,5 @@
 use anyhow::Result;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use fct_render::{CanonicalPayload, GuardDecision};
 
 use crate::commands::guard::normalize_guard_decisions;
@@ -44,7 +45,9 @@ pub fn build_execution_artifact_with_attestation(
     }))
 }
 
-fn validate_attestation_envelope(attestation: serde_json::Value) -> Result<serde_json::Value> {
+pub(super) fn validate_attestation_envelope(
+    attestation: serde_json::Value,
+) -> Result<serde_json::Value> {
     let obj = attestation
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("Attestation must be an object"))?;
@@ -79,16 +82,13 @@ fn validate_attestation_envelope(attestation: serde_json::Value) -> Result<serde
     if key_id.trim().is_empty() {
         return Err(anyhow::anyhow!("Attestation.key_id must be non-empty"));
     }
-    if sig.is_empty()
-        || !sig
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        return Err(anyhow::anyhow!(
-            "Attestation.sig must be non-empty base64url (unpadded)"
-        ));
-    }
-
+    let bytes = URL_SAFE_NO_PAD
+        .decode(sig)
+        .map_err(|_| anyhow::anyhow!("Attestation.sig must be unpadded base64url"))?;
+    anyhow::ensure!(
+        !bytes.is_empty() && (algo != "ed25519" || bytes.len() == 64),
+        "Attestation.sig has invalid length"
+    );
     Ok(serde_json::json!({
         "algo": algo,
         "key_id": key_id,

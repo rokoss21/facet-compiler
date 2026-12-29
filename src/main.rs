@@ -24,6 +24,16 @@ fn main() -> anyhow::Result<()> {
 
     // Execute command
     match cli.command {
+        Commands::Verify {
+            artifact,
+            profile,
+            mode,
+            expected_head,
+        } => commands::verify::execute_verify(
+            &artifact,
+            profile.as_deref().zip(mode.as_deref()),
+            expected_head.as_deref(),
+        ),
         Commands::Build { input } => {
             commands::build::execute_build(input, cli.verbose, cli.no_progress, &rate_limiter)
         }

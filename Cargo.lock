@@ -571,6 +571,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "atty",
+ "base64",
  "clap",
  "console",
  "fct-adapter",

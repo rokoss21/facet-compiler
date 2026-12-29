@@ -5,7 +5,7 @@ title: CLI Reference
 
 # 06. CLI Reference (`facet-fct`)
 
-Compiler version in this repo: **fct 0.1.2**
+Compiler version on this branch: **fct 0.1.4** (unreleased review changes)
 Language target: **FACET v2.1.3**
 
 ## Install
@@ -33,6 +33,8 @@ Commands:
 - `inspect` — export AST/DAG/layout/policy views
 - `run` — full pipeline
 - `test` — run `@test` blocks
+- [`agent`](19-agent-loop.md) replays recorded turns with synthetic handlers
+- `verify` checks a recorded artifact offline (review build only)
 - `codegen` — generate SDK from interfaces
 
 ## `build`
@@ -105,6 +107,41 @@ Compare the evidence, not the suite timestamp or durations. A hash chain
 does not attest to downstream effects. Rust callers with only an AST retain
 the legacy event view; use `TestRunner::run_resolved_test` with the resolved
 source digest for full evidence.
+
+## `verify` (review build)
+
+Build from this checkout. The published binary does not include this
+command. To check the artifact produced by a specific run:
+
+```bash
+cargo build --locked --bin facet-fct
+bin=./target/debug/facet-fct
+"$bin" run --input examples/spec/06_interfaces_policy.facet --exec --format json
+"$bin" verify --artifact examples/spec/execution.json --profile hypervisor --mode exec
+```
+
+Appendix F stores guard decisions, not handler outcomes. Supply the **original**
+profile and mode: both are inputs to the chain, even for an empty event list.
+Use `--mode pure` for a Pure run. For assurance against a separately retained
+head, add `--expected-head "$TRUSTED_HEAD"` with a trusted `sha256:...` value.
+Reading the head from the file being checked is not an independent comparison.
+
+The command reads bounded JSON and checks version, fields, event sequence,
+JCS hash chain and optional reference. It does not run the contract, call
+tools or write files. A failure exits nonzero with a diagnostic on stderr.
+On success, stdout is one JSON object: `hash_consistent: true`,
+`matches_expected_head: true` (or `null` without a reference). Signature
+**format** is checked if present, but `signature_verified` and
+`execution_attested` are always false. Use a trusted external source to
+authenticate evidence.
+
+The same command accepts a [draft RFC 0005](https://github.com/rokoss21/facet-standard/tree/d11cebeda9e7837722d7057a230551e646ab4ed8/rfcs/0005-operation-evidence)
+`facet.evidence/2` receipt without external profile or mode. It checks the
+embedded guard and lifecycle as well. `recorded_state: "unknown"` is a
+valid report of an uncertain outcome, not permission to retry. Legacy
+artifacts return `recorded_state: null`. The reviewed agent still emits
+Appendix F only. Run `cargo test --test artifact_verify_tests` for golden
+and negative examples of both formats.
 
 ## Common workflows
 

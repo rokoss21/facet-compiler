@@ -1283,13 +1283,14 @@ mod tests {
     #[test]
     fn execution_artifact_includes_valid_attestation_envelope() {
         let payload = sample_payload();
+        let signature = "A".repeat(86);
         let artifact = build_execution_artifact_with_attestation(
             &payload,
             &[],
             Some(serde_json::json!({
                 "algo": "ed25519",
                 "key_id": "k1",
-                "sig": "AbCdEf0123_-",
+                "sig": signature,
             })),
         )
         .expect("artifact with attestation");
@@ -1300,7 +1301,7 @@ mod tests {
             .expect("attestation object");
         assert_eq!(attestation.get("algo").unwrap(), "ed25519");
         assert_eq!(attestation.get("key_id").unwrap(), "k1");
-        assert_eq!(attestation.get("sig").unwrap(), "AbCdEf0123_-");
+        assert_eq!(attestation.get("sig").unwrap(), &signature);
     }
 
     #[test]

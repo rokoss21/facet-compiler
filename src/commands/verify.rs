@@ -1,0 +1,305 @@
+//! Read-only verification. Never reserialize a decoded event through a
+//! narrower type: omitted and explicitly null host fields hash differently.
+use super::{artifact::validate_attestation_envelope, run::read_bounded_json};
+use anyhow::{bail, ensure, Context, Result};
+use fct_engine::execution_chain_head;
+use serde_json::{json, Value};
+use std::path::Path;
+
+const RECEIPT: &str = "facet.evidence/2";
+
+pub fn execute_verify(
+    path: &Path,
+    context: Option<(&str, &str)>,
+    expected: Option<&str>,
+) -> Result<()> {
+    let artifact = read_bounded_json(path)
+        .map_err(|_| anyhow::anyhow!("cannot read bounded, unambiguous artifact JSON"))?;
+    let (format, head, state) = match artifact.get("version") {
+        None => {
+            let (profile, mode) = context.context("Appendix F requires --profile and --mode")?;
+            ("appendix-f/2.1.3", legacy(&artifact, profile, mode)?, None)
+        }
+        Some(version) if version == RECEIPT => {
+            ensure!(
+                context.is_none() || context == Some(("hypervisor", "exec")),
+                "receipt context mismatch"
+            );
+            let (head, state) = receipt(&artifact)?;
+            (RECEIPT, head, Some(state))
+        }
+        _ => bail!("unsupported evidence version"),
+    };
+    if let Some(anchor) = expected {
+        ensure!(head == anchor, "expected head mismatch");
+    }
+    let log = &artifact["provenance"];
+    println!(
+        "{}",
+        json!({
+            "format":format, "head":head, "hash_consistent":true,
+            "matches_expected_head":expected.map(|_| true),
+            "signature_present":!artifact["attestation"].is_null(),
+            "signature_verified":false, "execution_attested":false,
+            "event_count":log["events"].as_array().map(Vec::len),
+            "recorded_state":state,
+        })
+    );
+    Ok(())
+}
+
+fn fields(value: &Value, required: &[&str]) -> Result<()> {
+    let object = value.as_object().context("expected evidence object")?;
+    ensure!(
+        object.len() == required.len() && required.iter().all(|k| object.contains_key(*k)),
+        "missing or unsupported evidence field"
+    );
+    Ok(())
+}
+
+fn label(value: &Value) -> Result<&str> {
+    value
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .context("invalid evidence identifier")
+}
+
+fn hash(value: &Value) -> Result<()> {
+    let hex = value
+        .as_str()
+        .and_then(|s| s.strip_prefix("sha256:"))
+        .context("invalid digest")?;
+    ensure!(
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)),
+        "invalid digest"
+    );
+    Ok(())
+}
+
+fn chain<'a>(log: &'a Value, seed: &Value) -> Result<(String, &'a [Value])> {
+    fields(log, &["events", "hash_chain"])?;
+    let events = log["events"].as_array().context("missing events")?;
+    let chain = &log["hash_chain"];
+    fields(chain, &["algo", "head"])?;
+    ensure!(chain["algo"] == "sha256", "unsupported chain algorithm");
+    for (i, event) in events.iter().enumerate() {
+        ensure!(
+            event["seq"].as_u64() == Some(i as u64 + 1),
+            "noncontiguous event sequence"
+        );
+    }
+    let head = execution_chain_head(seed, events)?;
+    ensure!(chain["head"] == head, "chain head mismatch");
+    Ok((head, events))
+}
+
+fn legacy(v: &Value, profile: &str, mode: &str) -> Result<String> {
+    fields(v, &["metadata", "provenance", "attestation"])?;
+    let m = &v["metadata"];
+    fields(
+        m,
+        &[
+            "facet_version",
+            "host_profile_id",
+            "document_hash",
+            "policy_hash",
+            "policy_version",
+        ],
+    )?;
+    ensure!(
+        m["facet_version"] == "2.1.3" && m["policy_version"] == "1",
+        "unsupported Appendix F version"
+    );
+    label(&m["host_profile_id"])?;
+    hash(&m["document_hash"])?;
+    if !m["policy_hash"].is_null() {
+        hash(&m["policy_hash"])?;
+    }
+    if !v["attestation"].is_null() {
+        validate_attestation_envelope(v["attestation"].clone())?;
+    }
+    let mut seed = m.clone();
+    seed["profile"] = profile.into();
+    seed["mode"] = mode.into();
+    let (head, events) = chain(&v["provenance"], &seed)?;
+    for e in events {
+        // run/agent omit absent error_code; @test historically emits null.
+        let mut keys = vec![
+            "seq",
+            "op",
+            "name",
+            "effect_class",
+            "mode",
+            "decision",
+            "policy_rule_id",
+            "input_hash",
+        ];
+        if e.get("error_code").is_some() {
+            keys.push("error_code");
+        }
+        fields(e, &keys)?;
+        ensure!(e["mode"] == mode, "guard mode mismatch");
+        let name = label(&e["name"])?;
+        ensure!(!name.chars().any(char::is_whitespace), "invalid guard name");
+        match e["op"].as_str() {
+            Some("tool_expose" | "tool_call") => {
+                ensure!(
+                    e["decision"] != "allowed" || !e["effect_class"].is_null(),
+                    "allowed tool requires an effect"
+                );
+                let identifier = |s: &str| {
+                    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                        && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                };
+                ensure!(
+                    name.split_once('.')
+                        .is_some_and(|(a, b)| identifier(a) && identifier(b)),
+                    "invalid tool identifier"
+                );
+            }
+            Some("message_emit" | "lens_call") => {}
+            _ => bail!("unknown guard operation"),
+        }
+        ensure!(
+            e["effect_class"].is_null()
+                || e["effect_class"]
+                    .as_str()
+                    .is_some_and(fct_validator::is_valid_effect_class),
+            "invalid effect"
+        );
+        ensure!(
+            e["policy_rule_id"].is_null() || e["policy_rule_id"].is_string(),
+            "invalid rule ID"
+        );
+        match e["decision"].as_str() {
+            Some("allowed") if e["error_code"].is_null() => {}
+            Some("denied")
+                if e["error_code"].is_null()
+                    || matches!(e["error_code"].as_str(), Some("F454" | "F455" | "F801")) => {}
+            _ => bail!("invalid guard decision"),
+        }
+        hash(&e["input_hash"])?;
+    }
+    Ok(head)
+}
+
+fn receipt(v: &Value) -> Result<(String, &str)> {
+    fields(v, &["version", "metadata", "guard", "provenance"])?;
+    let m = &v["metadata"];
+    let guard = &v["guard"];
+    let hashes = [
+        "canonical_request_hash",
+        "provider_request_hash",
+        "provider_response_hash",
+        "scope_hash",
+        "intent_hash",
+        "schema_hash",
+        "snapshot_hash",
+        "binding_hash",
+        "operation_id",
+        "guard_head",
+    ];
+    let ids = ["run_id", "call_id", "provider_id", "provider_version"];
+    let mut keys = vec!["profile", "mode", "turn"];
+    keys.extend(hashes);
+    keys.extend(ids);
+    fields(m, &keys)?;
+    ensure!(
+        m["profile"] == "hypervisor" && m["mode"] == "exec",
+        "unsupported receipt profile or mode"
+    );
+    ensure!(
+        matches!(m["turn"].as_u64(), Some(1..=9_007_199_254_740_991)),
+        "invalid turn"
+    );
+    for key in ids {
+        label(&m[key])?;
+    }
+    for key in hashes {
+        hash(&m[key])?;
+    }
+    ensure!(
+        guard["attestation"].is_null(),
+        "embedded guard must be unsigned"
+    );
+    let guard_head = legacy(guard, "hypervisor", "exec")?;
+    ensure!(
+        m["guard_head"] == guard_head,
+        "receipt references a different guard"
+    );
+    let last = guard["provenance"]["events"]
+        .as_array()
+        .and_then(|events| events.last())
+        .context("missing guard decision")?;
+    ensure!(
+        last["op"] == "tool_call",
+        "receipt must reference a tool call"
+    );
+    let identity = json!({"domain":"facet.operation/1","scope_hash":m["scope_hash"],
+        "document_hash":guard["metadata"]["document_hash"], "intent_hash":m["intent_hash"]});
+    ensure!(
+        m["operation_id"] == execution_chain_head(&identity, &[])?,
+        "operation identity mismatch"
+    );
+    let (head, events) = chain(&v["provenance"], &json!({"domain":RECEIPT,"metadata":m}))?;
+    Ok((head, lifecycle(events, last)?))
+}
+
+fn lifecycle<'a>(events: &'a [Value], guard: &Value) -> Result<&'a str> {
+    let mut previous = "";
+    for event in events {
+        let state = label(&event["state"])?;
+        match (previous, state) {
+            ("", "proposed") => {
+                fields(event, &["seq", "state", "validation"])?;
+                ensure!(event["validation"] == "valid", "unvalidated operation");
+            }
+            ("proposed", "denied") if guard["decision"] == "denied" => {
+                fields(event, &["seq", "state", "code"])?;
+                let code = guard["error_code"].as_str().unwrap_or("F454");
+                ensure!(
+                    matches!(code, "F454" | "F455") && event["code"] == code,
+                    "wrong denial code"
+                );
+            }
+            ("proposed", "authorized") if guard["decision"] == "allowed" => {
+                fields(event, &["seq", "state"])?;
+            }
+            ("authorized", "reserved")
+            | ("authorized" | "reserved", "cancelled")
+            | ("reserved", "dispatching") => fields(event, &["seq", "state"])?,
+            ("dispatching", "succeeded") => {
+                fields(event, &["seq", "state", "result_hash"])?;
+                hash(&event["result_hash"])?;
+            }
+            ("dispatching", "unknown" | "failed_confirmed") => {
+                fields(event, &["seq", "state", "error_hash"])?;
+                hash(&event["error_hash"])?;
+            }
+            ("unknown", "reconciled") => {
+                fields(event, &["seq", "state", "outcome", "receipt_hash"])?;
+                ensure!(
+                    matches!(
+                        event["outcome"].as_str(),
+                        Some("succeeded" | "failed_confirmed")
+                    ),
+                    "invalid reconciliation outcome"
+                );
+                hash(&event["receipt_hash"])?;
+            }
+            _ => bail!("invalid lifecycle transition"),
+        }
+        previous = state;
+    }
+    ensure!(
+        matches!(
+            previous,
+            "denied" | "cancelled" | "succeeded" | "failed_confirmed" | "unknown" | "reconciled"
+        ),
+        "incomplete operation receipt"
+    );
+    Ok(previous)
+}

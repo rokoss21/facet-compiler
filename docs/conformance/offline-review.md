@@ -28,7 +28,7 @@ an OS sandbox. The following are required controls, not all implemented.
 | Incomplete or failed answer | Decode the entire recorded turn before considering dispatch. | ADP-01/02: both recorded profiles reject a broken second call or failing terminal status, including a plausible payment request. Not a live or streaming test. |
 | Timeout or missing acknowledgement | Stop; distinguish known denial from an unknown result and reconcile before retry. | ADP-06 retains earlier guard events on exhausted recordings. Handler failures, durable receipts and restart recovery are open. |
 | Concurrent state change | Reserve integer minor units atomically against the trusted snapshot. | GUARD-05 / STATE: race two otherwise valid requests against one remaining balance; at most one reservation may commit. No ledger yet. |
-| Replay or modified evidence | Bind stable business identity to operation state. Verify sequence and chain before replay, without invoking real handlers. | Appendix F records permissions, not results. EVID / STATE: tamper verification, duplicate suppression and crash recovery remain open. |
+| Replay or modified evidence | Bind stable business identity to operation state. Verify sequence and chain before replay, without invoking real handlers. | EVID-01/04: offline `verify` checks Appendix F and draft operation receipts, optionally against a retained head. No signature authentication, duplicate suppression, durable writes or crash recovery. |
 | Cross-tenant reuse | Scope registry, grants, state, operation keys and evidence access to the authenticated tenant. | GUARD-04: reject a swapped tenant or stale snapshot before dispatch. No multi-tenant guarantee. |
 
 ## Version decision

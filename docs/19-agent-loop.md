@@ -141,9 +141,10 @@ the summary and exit status alongside the artifact.
 
 ## Replay
 
-The same contract and the same script reproduce the same chain head byte for
-byte. That is the property that makes an artifact worth signing: an attestation
-over `hash_chain.head` is only meaningful if the head is reproducible.
+With a fixed build, configuration, contract, inputs and recording, the
+offline examples reproduce the same chain head. Use the review build's
+[`verify` command](06-cli.md) to check the artifact without running the
+handlers again. Consistency alone does not authenticate who recorded it.
 
 ## Current limits
 
