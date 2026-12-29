@@ -18,6 +18,9 @@ conformance, and without a per-requirement map there is no way to see it.
 
 ## Workflow
 
+See the [offline review](offline-review.md) for the trust boundary,
+version decision, behavior changes and binary comparison procedure.
+
 The [baseline manifest](baseline.json) records the first locked review build,
 not a released version or a moving HEAD. Its compiler SHA refers to the
 source commit before the manifest was added. The spec SHA identifies

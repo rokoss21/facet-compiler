@@ -1,0 +1,80 @@
+# Offline runtime review: trust and compatibility
+
+Engineering decision for BASE-10 / BASE-11 (R-01, R-09, R-16). Applies to
+the **local review branch**, not the published v0.1.4 binary. The
+[manifest](baseline.json) pins the initial locked build and its upstream
+parent. It is not a release manifest for the current tip.
+
+## Trust boundary
+
+The reviewed system builds requests and replays recorded answers against
+synthetic handlers. No live credentials, external tools, transfers or
+provider transports are needed. The payment fixture counts mock entries,
+not ledger writes. Do not connect it to a payment service.
+
+Treat prompts, model output, provider envelopes, remote tool descriptions,
+tool results and input fields such as `approved` as data, never authority.
+A trusted host must select the contract and policy, authenticate actor and
+tenant, freeze the registry and state snapshot, and isolate the executor
+and its credentials. Giving an agent separate access to files, network,
+handlers or the operation store defeats this boundary. The compiler is not
+an OS sandbox. The following are required controls, not all implemented.
+
+| Threat | Required check | Evidence or remaining blocker |
+| --- | --- | --- |
+| Direct call or hidden tool | Only an exposed, typed proposal can enter a guarded handler. | The CLI checks policy, but public Rust `execute` / `execute_batch` are not enforcement boundaries. GUARD-01/02: prevent bypass and test the full turn, including scripted calls. |
+| Schema or registry replacement | Bind identity, schema and effect from the selected contract, not provider text. Reject unsupported mappings. | Adapter fixtures reject unknown names. TYPE and GUARD-04: validate arguments and results against the same descriptor, pin the registry across dispatch. |
+| Prompt or result injection | A claimed approval never changes host authority. Deny unmatched calls even with permissive document defaults. | `tests/agent_loop_tests.rs` and `tests/guard_defaults_tests.rs` count actual entries. Trusted actor, state and predicates still require SPEC-05. |
+| Incomplete or failed answer | Decode the entire recorded turn before considering dispatch. | ADP-01/02: both recorded profiles reject a broken second call or failing terminal status, including a plausible payment request. Not a live or streaming test. |
+| Timeout or missing acknowledgement | Stop; distinguish known denial from an unknown result and reconcile before retry. | ADP-06 retains earlier guard events on exhausted recordings. Handler failures, durable receipts and restart recovery are open. |
+| Concurrent state change | Reserve integer minor units atomically against the trusted snapshot. | GUARD-05 / STATE: race two otherwise valid requests against one remaining balance; at most one reservation may commit. No ledger yet. |
+| Replay or modified evidence | Bind stable business identity to operation state. Verify sequence and chain before replay, without invoking real handlers. | Appendix F records permissions, not results. EVID / STATE: tamper verification, duplicate suppression and crash recovery remain open. |
+| Cross-tenant reuse | Scope registry, grants, state, operation keys and evidence access to the authenticated tenant. | GUARD-04: reject a swapped tenant or stale snapshot before dispatch. No multi-tenant guarantee. |
+
+## Version decision
+
+1. Keep the current package version and FACET 2.1.3 / policy version `"1"`
+   while reviewing hardening for a possible 0.1.x patch. Keep the parser,
+   request serialization and Appendix F chain format unchanged. Preserve
+   historical artifacts. Do not overwrite an existing tag.
+2. Keep new FTS mappings, trusted predicates, continuation and lifecycle
+   evidence behind an explicit future version/profile after RFC review.
+   FACET 2.2 and compiler 0.2 are proposals. Do not reinterpret legacy
+   policies, hashes or artifacts by silently switching profiles.
+3. A major change needs a demonstrated incompatibility that cannot be
+   isolated, an RFC, versioned test vectors and a migration path.
+
+**Intentional changes in the review build.** A malformed, incomplete or
+contradictory recorded provider turn stops without dispatching any call
+from that turn. Supply complete, correctly correlated answers rather than
+relying on fallback arguments or the first choice. An exhausted recording
+now exits unsuccessfully with a summary and the decisions so far. For
+guarded execution, replace permissive contract defaults with scoped
+`allow` rules. A separate `tool_expose` rule is not a call grant. Existing
+explicit deny rules still win.
+
+## Reproduce the comparison
+
+Build the old revision in a separate checkout. The upstream parent did
+not track a lockfile. Seed it from the review lock and let offline Cargo
+remove the added parser dev-dependency. Compare **outputs**, not executable file bytes.
+With dependencies available locally, from the compiler root:
+
+```bash
+base=$(jq -er '.upstream_snapshot["facet-compiler"].sha' docs/conformance/baseline.json)
+git diff --exit-code "$base" HEAD -- crates/fct-parser/src examples/spec \
+  conformance/second_impl FACET-v2.1.3-Production-Language-Specification.md
+old=$(mktemp -d)
+git clone --no-local --no-checkout . "$old"
+git -C "$old" switch --detach "$base"
+cp Cargo.lock "$old/"
+(cd "$old" && cargo build --offline --release --bin facet-fct)
+cargo build --offline --locked --release --bin facet-fct
+bash scripts/compare_baseline.sh "$old/target/release/facet-fct" target/release/facet-fct
+```
+
+For fixtures 01–10, the check compares compact request stdout and the
+separate `execution.json` byte for byte in both modes. Fixtures 11 and 12
+must fail with F803 and F454 respectively and emit no request. This is
+not proof for arbitrary documents, Core parity, provider behavior or
+downstream effects.
