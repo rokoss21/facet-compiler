@@ -159,8 +159,8 @@ impl TestReporter {
     fn build_report(&self, results: &[TestResult]) -> TestSuiteReport {
         let metadata = ReportMetadata {
             timestamp: format_timestamp(SystemTime::now()),
-            facet_version: env!("CARGO_PKG_VERSION").to_string(),
-            runner_version: "1.0.0".to_string(),
+            facet_version: fct_ast::FACET_VERSION.to_string(),
+            runner_version: env!("CARGO_PKG_VERSION").to_string(),
             environment: std::env::var("FACET_ENV").ok(),
         };
 

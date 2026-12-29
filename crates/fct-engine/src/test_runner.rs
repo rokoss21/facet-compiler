@@ -51,7 +51,7 @@ pub struct TestResult {
 /// Mock registry for test execution
 #[derive(Debug, Default)]
 pub struct MockRegistry {
-    pub interface_mocks: HashMap<String, ValueNode>,
+    pub interface_mocks: OrderedMap<String, ValueNode>,
     pub lens_mocks: HashMap<String, ValueNode>,
 }
 
@@ -104,105 +104,66 @@ impl TestRunner {
             .collect()
     }
 
-    /// Run a single test
+    /// AST-only callers do not have a resolved-source digest. Preserve their
+    /// legacy event view without inventing a document hash.
     pub fn run_test(&self, doc: &FacetDocument, test: &TestBlock) -> EngineResult<TestResult> {
+        self.run_test_inner(doc, test, None)
+    }
+
+    /// Supply the hash of the normalized, import-expanded source (section 18.3).
+    pub fn run_resolved_test(
+        &self,
+        doc: &FacetDocument,
+        test: &TestBlock,
+        document_hash: &str,
+    ) -> EngineResult<TestResult> {
+        self.run_test_inner(doc, test, Some(document_hash))
+    }
+
+    fn run_test_inner(
+        &self,
+        doc: &FacetDocument,
+        test: &TestBlock,
+        document_hash: Option<&str>,
+    ) -> EngineResult<TestResult> {
         let start_time = Instant::now();
+        let mut ctx = self.create_test_context(test)?;
+        let outcome = (|| {
+            let effective_doc = self.build_doc_with_var_overrides(doc, &test.vars)?;
+            self.apply_input_overrides(&mut ctx, &test.input)?;
+            self.apply_mocks(&mut ctx, &test.mocks)?;
+            self.execute_pipeline(&effective_doc, &mut ctx)
+        })();
 
-        // Create isolated test context
-        let mut test_ctx = self.create_test_context(test)?;
-
-        // Build effective document with @test vars overrides.
-        let effective_doc = match self.build_doc_with_var_overrides(doc, &test.vars) {
-            Ok(effective_doc) => effective_doc,
-            Err(e) => {
-                return Ok(TestResult {
-                    name: test.name.clone(),
-                    passed: false,
-                    assertions: Vec::new(),
-                    telemetry: test_ctx.telemetry,
-                    rendered_output: None,
-                    canonical_output: None,
-                    execution_output: build_execution_test_view(&test_ctx.execution_ctx)
-                        .ok()
-                        .map(|v| v.to_string()),
-                    error: Some(e.to_string()),
-                });
+        // Even a denied operation is evidence. Use the same object in assertions and output.
+        let execution = build_execution_test_view(&ctx.execution_ctx, doc, document_hash)?;
+        if let (Some(canonical), Some(metadata)) =
+            (&mut ctx.canonical, execution["metadata"].as_object())
+        {
+            for (key, value) in metadata {
+                canonical["metadata"][key] = value.clone();
             }
-        };
-
-        // Apply runtime input overrides for @input(...) directives
-        if let Err(e) = self.apply_input_overrides(&mut test_ctx, &test.input) {
-            return Ok(TestResult {
-                name: test.name.clone(),
-                passed: false,
-                assertions: Vec::new(),
-                telemetry: test_ctx.telemetry,
-                rendered_output: None,
-                canonical_output: None,
-                execution_output: build_execution_test_view(&test_ctx.execution_ctx)
-                    .ok()
-                    .map(|v| v.to_string()),
-                error: Some(e.to_string()),
-            });
         }
-
-        // Apply mocks
-        if let Err(e) = self.apply_mocks(&mut test_ctx, &test.mocks) {
-            return Ok(TestResult {
-                name: test.name.clone(),
-                passed: false,
-                assertions: Vec::new(),
-                telemetry: test_ctx.telemetry,
-                rendered_output: None,
-                canonical_output: None,
-                execution_output: build_execution_test_view(&test_ctx.execution_ctx)
-                    .ok()
-                    .map(|v| v.to_string()),
-                error: Some(e.to_string()),
-            });
-        }
-
-        // Execute the full pipeline
-        let rendered_output = match self.execute_pipeline(&effective_doc, &mut test_ctx) {
-            Ok(output) => Some(output),
-            Err(e) => {
-                return Ok(TestResult {
-                    name: test.name.clone(),
-                    passed: false,
-                    assertions: Vec::new(),
-                    telemetry: test_ctx.telemetry,
-                    rendered_output: None,
-                    canonical_output: None,
-                    execution_output: build_execution_test_view(&test_ctx.execution_ctx)
-                        .ok()
-                        .map(|v| v.to_string()),
-                    error: Some(e.to_string()),
-                });
+        let execution_output = serde_json_canonicalizer::to_string(&execution)?;
+        ctx.execution = Some(execution);
+        ctx.telemetry.execution_time_ms = start_time.elapsed().as_millis() as u64;
+        let (rendered_output, assertions, error) = match outcome {
+            Ok(output) => {
+                let assertions = self.evaluate_assertions(&output, &ctx, &test.assertions);
+                (Some(output), assertions, None)
             }
+            Err(err) => (None, Vec::new(), Some(err.to_string())),
         };
-
-        // Update telemetry
-        test_ctx.telemetry.execution_time_ms = start_time.elapsed().as_millis() as u64;
-
-        // Evaluate assertions
-        let assertions = self.evaluate_assertions(
-            rendered_output.as_deref().unwrap_or(""),
-            &test_ctx,
-            &test.assertions,
-        );
-
-        // Check if all assertions passed
-        let passed = assertions.iter().all(|a| a.passed);
 
         Ok(TestResult {
             name: test.name.clone(),
-            passed,
+            passed: error.is_none() && assertions.iter().all(|a| a.passed),
             assertions,
-            telemetry: test_ctx.telemetry,
+            telemetry: ctx.telemetry,
             rendered_output,
-            canonical_output: test_ctx.canonical.as_ref().map(|v| v.to_string()),
-            execution_output: test_ctx.execution.as_ref().map(|v| v.to_string()),
-            error: None,
+            canonical_output: ctx.canonical.as_ref().map(|v| v.to_string()),
+            execution_output: Some(execution_output),
+            error,
         })
     }
 
@@ -369,11 +330,7 @@ impl TestRunner {
         ctx.telemetry.tokens_used = allocation.total_size;
         ctx.telemetry.estimated_cost = estimate_cost(&allocation);
 
-        // Build assertion contexts for `canonical` and `execution` targets.
-        let canonical = build_canonical_test_view(doc, &ctx.execution_ctx)?;
-        let execution = build_execution_test_view(&ctx.execution_ctx)?;
-        ctx.canonical = Some(canonical);
-        ctx.execution = Some(execution);
+        ctx.canonical = Some(build_canonical_test_view(doc, &ctx.execution_ctx)?);
 
         // For testing, just return a simple JSON representation
         let output = json!({
@@ -1191,21 +1148,43 @@ fn build_canonical_test_view(
     }))
 }
 
-fn build_execution_test_view(ctx: &ExecutionContext) -> EngineResult<serde_json::Value> {
-    let events: Vec<serde_json::Value> = ctx
+fn build_execution_test_view(
+    ctx: &ExecutionContext,
+    doc: &FacetDocument,
+    document_hash: Option<&str>,
+) -> EngineResult<serde_json::Value> {
+    let events = ctx
         .guard_decisions
         .iter()
         .map(serde_json::to_value)
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut metadata = json!({
+        "facet_version": FACET_VERSION,
+        "host_profile_id": ctx.host_profile_id
+    });
+    let Some(hash) = document_hash else {
+        return Ok(json!({"metadata":metadata, "provenance":{"events":events}}));
+    };
+
+    let policy_hash = match &ctx.policy_hash {
+        Some(value) => Some(value.clone()),
+        None => crate::r_dag::compute_policy_hash(collect_effective_policy(doc).as_ref())?,
+    };
+    metadata["document_hash"] = hash.into();
+    metadata["policy_hash"] = policy_hash.into();
+    metadata["policy_version"] = fct_ast::POLICY_VERSION.into();
+    let mut seed = metadata.clone();
+    seed["profile"] = "hypervisor".into();
+    seed["mode"] = match ctx.mode {
+        crate::ExecutionMode::Pure => "pure",
+        crate::ExecutionMode::Exec => "exec",
+    }
+    .into();
 
     Ok(json!({
-        "metadata": {
-            "facet_version": FACET_VERSION,
-            "host_profile_id": ctx.host_profile_id
-        },
-        "provenance": {
-            "events": events
-        }
+        "metadata":metadata,
+        "provenance":crate::execution_provenance(&seed, events)?,
+        "attestation":null
     }))
 }
 

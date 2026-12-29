@@ -77,6 +77,7 @@
 
 mod box_model;
 mod errors;
+mod evidence;
 mod mock_system;
 mod r_dag;
 mod test_reporter;
@@ -111,6 +112,7 @@ fn call_default_error(
 // Re-export public API for convenient use
 pub use box_model::{AllocatedSection, AllocationResult, Section, TokenBoxModel};
 pub use errors::{EngineError, EngineResult};
+pub use evidence::execution_provenance;
 pub use mock_system::{EnhancedMockRegistry, MockBehavior, MockBuilder, MockDefinition};
 pub use r_dag::{ExecutionContext, ExecutionGuardDecision, ExecutionMode, GasContext, RDagEngine};
 pub use test_reporter::{

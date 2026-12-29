@@ -1,8 +1,6 @@
 use anyhow::Result;
 use fct_render::{CanonicalPayload, GuardDecision};
-use sha2::{Digest, Sha256};
 
-use crate::commands::canonical::canonicalize_json;
 use crate::commands::guard::normalize_guard_decisions;
 use crate::commands::policy::hash_chain_seed_input;
 
@@ -32,14 +30,7 @@ pub fn build_execution_artifact_with_attestation(
         .map(serde_json::to_value)
         .collect::<Result<_, _>>()?;
 
-    let mut prev = sha256_prefixed(canonicalize_json(&hash_chain_seed_input(payload))?.as_bytes());
-    for event in &events {
-        let chain_input = serde_json::json!({
-            "prev": prev,
-            "event": event
-        });
-        prev = sha256_prefixed(canonicalize_json(&chain_input)?.as_bytes());
-    }
+    let provenance = fct_engine::execution_provenance(&hash_chain_seed_input(payload), events)?;
 
     let attestation_value = match attestation {
         Some(value) => validate_attestation_envelope(value)?,
@@ -48,19 +39,9 @@ pub fn build_execution_artifact_with_attestation(
 
     Ok(serde_json::json!({
         "metadata": metadata,
-        "provenance": {
-            "events": events,
-            "hash_chain": {
-                "algo": "sha256",
-                "head": prev
-            }
-        },
+        "provenance": provenance,
         "attestation": attestation_value
     }))
-}
-
-fn sha256_prefixed(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
 fn validate_attestation_envelope(attestation: serde_json::Value) -> Result<serde_json::Value> {

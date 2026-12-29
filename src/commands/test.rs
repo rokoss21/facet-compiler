@@ -13,7 +13,7 @@ use tracing::{debug, error, info};
 
 // Import FACET crates
 use fct_engine::{ReportFormat, TestReporter};
-use fct_parser::parse_document;
+use fct_parser::compute_document_hash;
 use fct_resolver::{Resolver, ResolverConfig};
 use fct_validator::TypeChecker;
 
@@ -64,9 +64,6 @@ pub fn execute_test(
     let content =
         fs::read_to_string(&input).with_context(|| format!("Failed to read file: {:?}", input))?;
 
-    let parsed = parse_document(&content)
-        .map_err(|e| anyhow::anyhow!("Failed to parse FACET document {:?}: {}", input, e))?;
-
     let base_dir = input
         .parent()
         .map(std::path::Path::to_path_buf)
@@ -75,9 +72,14 @@ pub fn execute_test(
         allowed_roots: vec![base_dir.clone()],
         base_dir,
     });
-    let document = resolver
-        .resolve(parsed)
+    let phase1 = resolver
+        .resolve_phase1(&content)
         .map_err(|e| anyhow::anyhow!("Resolution error: {}", e))?;
+    let document = phase1.resolved_ast;
+    let document_hash = format!(
+        "sha256:{}",
+        compute_document_hash(&phase1.resolved_source_form)
+    );
 
     let mut checker = TypeChecker::new();
     checker
@@ -95,6 +97,9 @@ pub fn execute_test(
         .collect();
 
     if test_blocks.is_empty() {
+        if output == "json" {
+            return generate_json_output(&[], &input, start_time.elapsed());
+        }
         println!("{}", style("No @test blocks found in document").yellow());
         return Ok(());
     }
@@ -123,20 +128,25 @@ pub fn execute_test(
     };
 
     if filtered_tests.is_empty() {
+        if output == "json" {
+            return generate_json_output(&[], &input, start_time.elapsed());
+        }
         println!("{}", style("No tests match the specified filter").yellow());
         return Ok(());
     }
 
-    println!(
-        "{} Running {} test(s) from {:?}",
-        TEST_EMOJI,
-        filtered_tests.len(),
-        input
-    );
-    if let Some(filter_pattern) = &filter {
-        println!("{} Filter: {}", style("Filter:").blue(), filter_pattern);
+    if output != "json" {
+        println!(
+            "{} Running {} test(s) from {:?}",
+            TEST_EMOJI,
+            filtered_tests.len(),
+            input
+        );
+        if let Some(filter_pattern) = &filter {
+            println!("{} {}", style("Filter:").blue(), filter_pattern);
+        }
+        println!();
     }
-    println!();
 
     // Create test runner with resource limits and execution mode
     let test_runner = fct_engine::TestRunner::new_with_mode(gas_limit, budget, mode);
@@ -150,7 +160,7 @@ pub fn execute_test(
         let test_start = Instant::now();
         debug!("Running test: {}", test_block.name);
 
-        match test_runner.run_test(&document, test_block) {
+        match test_runner.run_resolved_test(&document, test_block, &document_hash) {
             Ok(result) => {
                 let test_duration = test_start.elapsed();
 

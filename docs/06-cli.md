@@ -88,6 +88,24 @@ Options:
 - `--gas-limit <int>`
 - `--pure` / `--exec`
 
+In the review build, `--output json` writes a single suite report to stdout,
+including an empty test list if nothing matches. Each test's `execution`
+field is a JSON **string**. Decode it once to inspect the same metadata,
+ordered decisions and hash chain that `@test` assertions see (Appendix F.6):
+
+```bash
+facet-fct test --input examples/spec/08_test_suite.facet --output json --exec |
+  jq '.tests[] | {name, status, evidence: (.execution | fromjson)}'
+```
+
+The CLI binds the resolved source, not the test overrides, to the document
+hash. Each test records its own operations. A denied mock still has a
+decision; a failed assertion still has a report and a nonzero exit code.
+Compare the evidence, not the suite timestamp or durations. A hash chain
+does not attest to downstream effects. Rust callers with only an AST retain
+the legacy event view; use `TestRunner::run_resolved_test` with the resolved
+source digest for full evidence.
+
 ## Common workflows
 
 ### Validate before run

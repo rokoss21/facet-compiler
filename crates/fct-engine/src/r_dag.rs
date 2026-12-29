@@ -899,7 +899,7 @@ fn collect_effective_policy(document: &FacetDocument) -> Option<OrderedMap<Strin
     seen_policy.then_some(effective)
 }
 
-fn compute_policy_hash(
+pub(crate) fn compute_policy_hash(
     effective_policy: Option<&OrderedMap<String, ValueNode>>,
 ) -> EngineResult<Option<String>> {
     let Some(policy_map) = effective_policy else {
