@@ -2,7 +2,7 @@
 //! narrower type: omitted and explicitly null host fields hash differently.
 use super::{artifact::validate_attestation_envelope, run::read_bounded_json};
 use anyhow::{bail, ensure, Context, Result};
-use fct_engine::execution_chain_head;
+use fct_engine::{execution_chain_head, operation_id};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -253,12 +253,12 @@ fn receipt(v: &Value) -> Result<(String, &str)> {
         last["op"] == "tool_call",
         "receipt must reference a tool call"
     );
-    let identity = json!({"domain":"facet.operation/1","scope_hash":m["scope_hash"],
-        "document_hash":guard["metadata"]["document_hash"], "intent_hash":m["intent_hash"]});
-    ensure!(
-        m["operation_id"] == execution_chain_head(&identity, &[])?,
-        "operation identity mismatch"
-    );
+    let identity = operation_id(
+        label(&m["scope_hash"])?,
+        label(&guard["metadata"]["document_hash"])?,
+        label(&m["intent_hash"])?,
+    )?;
+    ensure!(m["operation_id"] == identity, "operation identity mismatch");
     let (head, events) = chain(&v["provenance"], &json!({"domain":RECEIPT,"metadata":m}))?;
     Ok((head, lifecycle(events, last)?))
 }

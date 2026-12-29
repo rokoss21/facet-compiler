@@ -9,6 +9,15 @@ pub(crate) fn document_edition(doc: &fct_ast::FacetDocument) -> EngineResult<fct
 
 #[derive(Error, Debug)]
 pub enum EngineError {
+    #[error("invalid logical operation context or unsupported edition")]
+    InvalidOperationContext,
+    #[error("duplicate operation; check the previous outcome before retrying")]
+    DuplicateOperation,
+    #[error("operation conflict: the original proposal does not match")]
+    OperationConflict,
+    #[error("operation claim limit reached; no entry was evicted")]
+    OperationStoreFull,
+
     #[error(transparent)]
     Render(#[from] crate::render::RenderError),
 

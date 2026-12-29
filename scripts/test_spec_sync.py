@@ -56,7 +56,9 @@ class SpecSyncTests(unittest.TestCase):
         legacy = next(self.root.glob("FACET-v*-Production-Language-Specification.md"))
         prior = next(self.root.glob("FACET-v*-alpha.1-Language-Specification.md"))
         for file in [
-            legacy, prior, self.root / "tests/fixtures/interface_constraints.json",
+            legacy, prior, next(self.root.glob("FACET-v*-alpha.2-Language-Specification.md")),
+            self.root / "tests/fixtures/interface_constraints.json",
+            self.root / "tests/fixtures/operation_identity.json",
             self.root / "tests/fixtures/tool_outcomes.json",
         ]:
             with self.subTest(file=file):

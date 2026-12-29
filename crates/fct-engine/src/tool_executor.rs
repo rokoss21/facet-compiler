@@ -6,6 +6,7 @@
 
 use crate::call_guard::{evaluate_call, CallDecision};
 use crate::errors::{EngineError, EngineResult};
+use crate::operation::{OperationClaims, OperationContext, OperationProposal};
 use crate::r_dag::ExecutionGuardDecision;
 #[cfg(test)]
 use fct_ast::FACET_VERSION;
@@ -295,9 +296,86 @@ impl ToolExecutor {
         effect_class: Option<&str>,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<(ToolResult, ExecutionGuardDecision)> {
-        self.validate_invocation(&invocation)?;
-        let decision = self.evaluate_tool_call_guard(
+        let decision = self.authorize_recorded(
             &invocation,
+            policy,
+            computed_vars,
+            mode,
+            host_profile_id,
+            effect_class,
+            record,
+        )?;
+        let result = self.dispatch_authorized(invocation)?;
+        Ok((result, decision))
+    }
+
+    /// Compute a proposed binding without recording, claiming or dispatching.
+    /// execute_operation always rebinds the actual invocation itself.
+    pub fn propose_operation(
+        &self,
+        invocation: &ToolInvocation,
+        context: &OperationContext<'_>,
+    ) -> EngineResult<OperationProposal> {
+        let contract = self.operation_contract(invocation)?;
+        self.validate_invocation(invocation)?;
+        OperationProposal::for_validated_call(context, contract, invocation)
+    }
+
+    /// One §13.7 tracked call. The host validates the complete turn first.
+    /// Use the same claims store across attempts; a guard ALLOW does not mean
+    /// a duplicate entered the handler. Failed handlers never free a claim.
+    pub fn execute_operation(
+        &self,
+        invocation: ToolInvocation,
+        context: &OperationContext<'_>,
+        claims: &mut OperationClaims,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
+    ) -> EngineResult<(ToolResult, ExecutionGuardDecision)> {
+        let contract = self.operation_contract(&invocation)?;
+        let mode = match context.mode {
+            crate::ExecutionMode::Pure => "pure",
+            crate::ExecutionMode::Exec => "exec",
+        };
+        let decision = self.authorize_recorded(
+            &invocation,
+            context.policy,
+            context.computed_vars,
+            mode,
+            context.host_profile_id,
+            Some(contract.effect()),
+            record,
+        )?;
+        claims.claim(OperationProposal::for_validated_call(
+            context,
+            contract,
+            &invocation,
+        )?)?;
+        let result = self.dispatch_authorized(invocation)?;
+        Ok((result, decision))
+    }
+
+    fn operation_contract(&self, invocation: &ToolInvocation) -> EngineResult<&ToolContract> {
+        if self.edition != fct_ast::Edition::Preview {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        self.contract(&invocation.tool_name)
+            .ok_or(EngineError::InvalidOperationContext)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn authorize_recorded(
+        &self,
+        invocation: &ToolInvocation,
+        policy: Option<&OrderedMap<String, ValueNode>>,
+        computed_vars: Option<&HashMap<String, ValueNode>>,
+        mode: &str,
+        host_profile_id: &str,
+        effect_class: Option<&str>,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
+    ) -> EngineResult<ExecutionGuardDecision> {
+        self.validate_invocation(invocation)?;
+        let decision = self.evaluate_tool_call_guard(
+            invocation,
             policy,
             computed_vars,
             mode,
@@ -310,7 +388,7 @@ impl ToolExecutor {
         })?;
         if decision.error_code.as_deref() == Some("F801") {
             return Err(EngineError::ToolIoProhibited {
-                name: invocation.tool_name,
+                name: invocation.tool_name.clone(),
             });
         }
         if decision.error_code.as_deref() == Some("F455") {
@@ -324,8 +402,7 @@ impl ToolExecutor {
             });
         }
 
-        let result = self.dispatch_authorized(invocation)?;
-        Ok((result, decision))
+        Ok(decision)
     }
 
     /// Legacy callers lack a guard context. Fail closed instead of dispatching.

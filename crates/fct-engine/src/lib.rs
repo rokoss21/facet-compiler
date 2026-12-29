@@ -81,6 +81,7 @@ mod errors;
 mod evidence;
 mod local_value;
 mod mock_system;
+mod operation;
 mod r_dag;
 pub mod render;
 mod test_reporter;
@@ -99,6 +100,7 @@ pub use errors::{EngineError, EngineResult};
 pub use evidence::{execution_chain_head, execution_provenance};
 pub use local_value::{resolve_message_value, resolve_variable_ref};
 pub use mock_system::{EnhancedMockRegistry, MockBehavior, MockBuilder, MockDefinition};
+pub use operation::{operation_id, OperationClaims, OperationContext, OperationProposal};
 pub use r_dag::{ExecutionContext, ExecutionGuardDecision, ExecutionMode, GasContext, RDagEngine};
 pub use test_reporter::{
     AssertionReport, ReportFormat, ReportMetadata, TelemetryReport, TestReportEntry, TestReporter,

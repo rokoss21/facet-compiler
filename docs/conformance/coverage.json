@@ -1,4 +1,42 @@
 {
+  "e54f4626536f7c7e": {
+    "tests": [
+      "operation_identity_tests::recorded_attempts_match_rfc_0009_and_enter_exactly_three_handlers",
+      "operation_identity_tests::invalid_context_arguments_or_guard_never_consume_a_claim"
+    ],
+    "positive": "operation_identity_tests::recorded_attempts_match_rfc_0009_and_enter_exactly_three_handlers",
+    "negative": "operation_identity_tests::invalid_context_arguments_or_guard_never_consume_a_claim",
+    "note": "Reject malformed host commitments, blank profiles and unsupported editions without consuming a claim."
+  },
+  "b79fde85b262fb66": {
+    "tests": [
+      "operation_identity_tests::recorded_attempts_match_rfc_0009_and_enter_exactly_three_handlers",
+      "operation_identity_tests::intent_and_tenant_separate_identical_calls_but_changed_bindings_conflict"
+    ],
+    "positive": "operation_identity_tests::recorded_attempts_match_rfc_0009_and_enter_exactly_three_handlers",
+    "negative": "operation_identity_tests::intent_and_tenant_separate_identical_calls_but_changed_bindings_conflict",
+    "note": "Provider IDs may change. Tenant, document and intent scope the key; changing actor alone conflicts."
+  },
+  "55943f8aef80baaa": {
+    "tests": [
+      "operation_identity_tests::recorded_attempts_match_rfc_0009_and_enter_exactly_three_handlers",
+      "operation_identity_tests::intent_and_tenant_separate_identical_calls_but_changed_bindings_conflict",
+      "operation_identity_tests::numeric_kinds_signed_zero_and_nested_paths_survive_jcs"
+    ],
+    "positive": "operation_identity_tests::recorded_attempts_match_rfc_0009_and_enter_exactly_three_handlers",
+    "negative": "operation_identity_tests::numeric_kinds_signed_zero_and_nested_paths_survive_jcs",
+    "note": "Recompute the RFC 0009 binding from validated args, including typed numbers, escaped paths, descriptor and effective policy."
+  },
+  "c3895463d0d132ee": {
+    "tests": [
+      "operation_identity_tests::recorded_attempts_match_rfc_0009_and_enter_exactly_three_handlers",
+      "operation_identity_tests::invalid_context_arguments_or_guard_never_consume_a_claim",
+      "operation_identity_tests::unconfirmed_handler_entry_remains_claimed_even_at_capacity"
+    ],
+    "positive": "operation_identity_tests::recorded_attempts_match_rfc_0009_and_enter_exactly_three_handlers",
+    "negative": "operation_identity_tests::unconfirmed_handler_entry_remains_claimed_even_at_capacity",
+    "note": "Guard before claim, no re-entry on duplicate or conflict, no eviction or automatic retry after unknown. In-memory scope only."
+  },
   "2afe7f3de75b59c3": {
     "tests": [
       "agent_loop_tests::typed_outcomes_match_rfc_0008_without_null_sentinels",
@@ -901,7 +939,7 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "f86c8cf87470aac6": {
+  "3e03c32a3c6a0be5": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
@@ -909,7 +947,7 @@
     ],
     "note": "Pin policy_version to string 1 for all supported editions and verify consistency between canonical metadata and evidence."
   },
-  "b25ff4cc5d7e6d44": {
+  "7730e1547df62024": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"

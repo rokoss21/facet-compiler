@@ -7,12 +7,13 @@
 [![Rust](https://img.shields.io/badge/rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](./LICENSE-MIT)
 
-**Default language: FACET 2.1.3.** This review branch builds **fct 0.2.0-alpha.2**.
-The [FACET 2.2.0-alpha.2 specification](./FACET-v2.2.0-alpha.2-Language-Specification.md) adds
+**Default language: FACET 2.1.3.** This review branch builds **fct 0.2.0-alpha.3**.
+The [FACET 2.2.0-alpha.3 specification](./FACET-v2.2.0-alpha.3-Language-Specification.md) adds
 [constrained tool signatures](./docs/04-type-system.md#preview-constrained-interfaces)
-and specifies [tool outcomes and diagnostics](./docs/19-agent-loop.md#tool-outcomes).
-Select the new edition explicitly. The review compiler still accepts the
-`2.2.0-alpha.1` selector and does not upgrade your files.
+with [typed outcomes](./docs/19-agent-loop.md#tool-outcomes) and
+[logical operation identity](./docs/conformance/offline-review.md#logical-operation-identity)
+for hosts that opt into tracked calls. The review compiler still accepts
+`2.2.0-alpha.1` and `2.2.0-alpha.2` and does not upgrade your files.
 
 `facet-fct` compiles `.facet` contracts into canonical, policy-aware AI request context with explicit failure semantics (`F*` codes), deterministic ordering, and bounded execution behavior.
 
@@ -43,7 +44,7 @@ alias fct=facet-fct
 
 ```bash
 facet-fct --version
-# fct 0.1.4 on master; fct 0.2.0-alpha.2 on this review branch
+# fct 0.1.4 on master; fct 0.2.0-alpha.3 on this review branch
 ```
 
 ### 2) Create a minimal contract
@@ -88,10 +89,10 @@ facet-fct run --input hello.facet --runtime-input hello.input.json --exec --form
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
   --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.2
+# fct 0.2.0-alpha.3
 ```
 
-Set `facet_version: "2.2.0-alpha.2"` in the entry file's `@meta` only.
+Set `facet_version: "2.2.0-alpha.3"` in the entry file's `@meta` only.
 See [compatibility and verification](./docs/conformance/offline-review.md#version-decision).
 
 ### Option B: Download release binary

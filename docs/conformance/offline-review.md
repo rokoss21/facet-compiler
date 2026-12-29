@@ -33,13 +33,13 @@ an OS sandbox. The following are required controls, not all implemented.
 
 ## Version decision
 
-The [current pin](edition.json) pairs **fct 0.2.0-alpha.2** with
-[FACET 2.2.0-alpha.2](https://github.com/rokoss21/facet-standard/blob/4af50fdbfda56f3d81445936fde7227a013ddde2/SPECIFICATION.md). This is a review build, not an RC or production release.
+The [current pin](edition.json) pairs **fct 0.2.0-alpha.3** with
+[FACET 2.2.0-alpha.3](https://github.com/rokoss21/facet-standard/blob/0c4e46c5a5693be399b321a6a09fa88d4ccbde0a/SPECIFICATION.md). This is a review build, not an RC or production release.
 The selector and constrained signatures add syntax; they cannot be a
 silent 2.1.3 patch. Dropping the selector does not translate a constrained
 signature to a legacy one. Remove the new syntax too or expect F452.
 
-The 2.2.0-alpha.1 selector remains valid. Alpha.2 specifies the distinction
+Both the 2.2.0-alpha.1 and 2.2.0-alpha.2 selectors remain valid. Alpha.2 specifies the distinction
 between a returned value and a tool error, including what to report after
 an unconfirmed outcome (§13.6). The [RFC 0008 corpus](../../tests/fixtures/tool_outcomes.json)
 runs through the [offline agent tests](../../tests/agent_loop_tests.rs).
@@ -96,7 +96,7 @@ edition. The preview refuses untyped registration. Pass each `RenderOutput.tool_
 input schema and the declared output schema. The caller of this lower-level
 API is responsible for the interface namespace and exposure decision.
 Missing or substituted schemas fail before registration. Use `execute_recorded`.
-In fct 0.2.0-alpha.2, `ToolResult` represents success only. Match the outer
+Since fct 0.2.0-alpha.2, `ToolResult` represents success only. Match the outer
 `EngineResult` instead of reading a result's former `error` field. A handler
 error becomes `EngineError::HandlerFailed` without exposing the original error.
 `execute_batch` returns `Vec<EngineResult<ToolResult>>` and
@@ -112,6 +112,51 @@ Preview `@test` mocks check declared returns. For parameterized functions a
 mock supplies no invocation arguments, so it creates no call or guard event;
 zero-parameter mocks simulate guarded calls. Neither a caller-provided
 policy nor an in-memory recording proves trusted identity or durable state.
+
+## Logical operation identity
+
+**Opt-in Rust API, §13.7, FACET 2.2.0-alpha.3.** Suppose a provider sends
+a second `Stock.reserve` call after losing a reply. A new provider ID does
+not say whether the user intended another reservation. The host, not the
+model, must supply that distinction.
+
+1. Authenticate the tenant and actor. Commit stable opaque handles for the
+   scope, actor and business intent. Keep the same intent across attempts;
+   allocate a fresh one for a genuinely new reservation. Use the resolved
+   document digest, not the provider request hash.
+2. Register exposed contracts on the executor for the selected edition.
+   Validate the whole turn before any call. Build `OperationContext` from
+   trusted commitments, the host profile, mode, effective policy and
+   computed variables. Digest syntax checks do not authenticate a caller.
+3. Retain one bounded `OperationClaims::new(capacity)` across attempts.
+   `ToolExecutor::propose_operation` returns local commitments without
+   claiming, authorizing or dispatching. Use `execute_operation` for every
+   tracked attempt. It recomputes the binding from the actual registered
+   tool and arguments, records the guard decision and claims only after
+   ALLOW, before entering the handler.
+
+| Outcome | Handler entry for this attempt |
+| --- | --- |
+| Denial, bad arguments or failed recording | None; no new claim |
+| Fresh allowed proposal and capacity available | One; retained even after an invalid return or handler failure |
+| Same key and proposal (`DuplicateOperation`) | None; reconcile the earlier outcome |
+| Same key but changed actor, arguments, schema, policy or host profile (`OperationConflict`) | None; original claim unchanged |
+| New key at capacity (`OperationStoreFull`) | None; existing entries are not evicted |
+
+The key covers tenant scope, document and intent, not the provider attempt.
+A document upgrade changes the key: reconcile outstanding operations under
+the original version. The proposal also distinguishes numeric kinds and
+signed zero, even under `any`. The proposal hash is not a guard decision
+or the trusted state binding in draft RFC 0003.
+
+**Limit:** this store lives only as long as that instance. Ordinary
+`execute_recorded`, the CLI and independent stores do not share it.
+There is no restart protection, cross-process reservation, automatic retry
+or proof of downstream success. Do not substitute it for a durable ledger.
+
+Run `cargo test --locked --offline --test operation_identity_tests` for the
+[seven recorded attempts](../../tests/fixtures/operation_identity.json)
+and [Rust integration checks](../../tests/operation_identity_tests.rs).
 
 ## RFC 0003: offline guard-context experiment
 

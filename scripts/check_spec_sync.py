@@ -33,6 +33,7 @@ def main():
     for constant, manifest, field in [
         ("FACET_VERSION", legacy, "spec_version"),
         ("ALPHA1_VERSION", pin["alpha1"], "spec_version"),
+        ("ALPHA2_VERSION", pin["alpha2"], "spec_version"),
         ("PREVIEW_VERSION", pin, "spec_version"),
         ("POLICY_VERSION", pin, "policy_version"),
     ]:
@@ -40,12 +41,15 @@ def main():
             sys.exit(f"{field} differs from {constant} in fct-ast")
 
     spec = ROOT / f"FACET-v{pin['spec_version']}-Language-Specification.md"
-    prior = ROOT / f"FACET-v{pin['alpha1']['spec_version']}-Language-Specification.md"
+    archives = [pin[key] for key in ("alpha1", "alpha2")]
     stable = ROOT / f"FACET-v{legacy['spec_version']}-Production-Language-Specification.md"
     vectors = ROOT / "tests/fixtures/interface_constraints.json"
     for file, digest, upstream in [
         (spec, pin["spec_sha256"], "SPECIFICATION.md"),
-        (prior, pin["alpha1"]["spec_sha256"], f"archive/facet-v{pin['alpha1']['spec_version']}.md"),
+        *((ROOT / f"FACET-v{edition['spec_version']}-Language-Specification.md",
+           edition["spec_sha256"], f"archive/facet-v{edition['spec_version']}.md")
+          for edition in archives),
+        (ROOT / "tests/fixtures/operation_identity.json", pin["identity_sha256"], "rfcs/0009-operation-identity/vectors.json"),
         (ROOT / "tests/fixtures/tool_outcomes.json", pin["outcomes_sha256"], "rfcs/0008-tool-outcomes/vectors.json"),
         (stable, legacy["spec_sha256"], f"archive/facet-v{legacy['spec_version']}.md"),
         (vectors, pin["vectors_sha256"], "rfcs/0007-interface-constraints/vectors.json"),

@@ -2,7 +2,7 @@ use crate::EngineResult;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-fn digest(value: &Value) -> EngineResult<String> {
+pub(crate) fn digest(value: &Value) -> EngineResult<String> {
     let bytes = serde_json_canonicalizer::to_vec(value)?;
     Ok(format!("sha256:{:x}", Sha256::digest(bytes)))
 }

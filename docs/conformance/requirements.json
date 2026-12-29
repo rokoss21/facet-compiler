@@ -71,11 +71,11 @@
       "text": "A host MAY include a secondary legacy code in auxiliary diagnostics, but the primary error identifier MUST be namespaced."
     },
     {
-      "id": "b25ff4cc5d7e6d44",
+      "id": "7730e1547df62024",
       "section": "2.3",
       "section_title": "Edition selection (Normative)",
       "strength": "MUST",
-      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.2\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"` selector retains the archived first preview. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
+      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.3\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"` and `\"2.2.0-alpha.2\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
     },
     {
       "id": "2050ef539e91b275",
@@ -771,6 +771,34 @@
       "text": "For rejected arguments and returns, a public contract diagnostic MUST identify the canonical tool, distinguish `invalid_arguments` from `invalid_result`, and include the trusted JSON Pointer (§13.5), expected type or requirement, safe observed kind and, when applicable, the failed constraint keyword. The root pointer is the empty string. Handler failures use a separate `handler_failed` category, not a fabricated return violation. Diagnostics MUST NOT include input or result values, dynamic or undeclared keys, call IDs, constraint literals or raw handler errors. Select the first failing declared field in declaration order, list items in index order and map values in ascending UTF-8 key order. Replaying the same failure MUST produce the same diagnostic. These categories do not allocate numeric F codes (§2.2)."
     },
     {
+      "id": "e54f4626536f7c7e",
+      "section": "13.7",
+      "section_title": "Logical operation identity (Normative when used)",
+      "strength": "MUST",
+      "text": "This section applies to Hypervisor hosts that track a tool call as a logical operation. It adds no source fields, Core execution, provider fields or Appendix F events. Let H(x) be `\"sha256:\" + lowercase_hex(SHA256(JCS(x)))`. A digest below has that format. The trusted host MUST supply tenant scope and explicit business intent commitments (`scope_hash`, `intent_hash`), a verified actor commitment (`actor_hash`), the §18.3 document digest (`document_hash`) and a nonblank `host_profile_id`. Reject missing or malformed inputs before entry. Use stable opaque handles, never provider or model assertions. Commitments are local, not credentials or proof of authority."
+    },
+    {
+      "id": "b79fde85b262fb66",
+      "section": "13.7",
+      "section_title": "Logical operation identity (Normative when used)",
+      "strength": "MUST",
+      "text": "The operation key MUST be `operation_id = H({domain:\"facet.operation/1\", scope_hash, document_hash, intent_hash})`. Keep the same intent across attempts, and issue a fresh intent for each distinct operation even with equal arguments. Run, turn, call and provider identifiers are correlation only. An actor or payload change is not a new intent."
+    },
+    {
+      "id": "55943f8aef80baaa",
+      "section": "13.7",
+      "section_title": "Logical operation identity (Normative when used)",
+      "strength": "MUST",
+      "text": "After §13.5 validation the host MUST bind the actual registered call to the key using exactly the following preimages. Use the effective §16.2.4 policy digest (null if absent), the registered qualified name and effect, and the closed §13.5 / Appendix D schemas, without provider projections or descriptions."
+    },
+    {
+      "id": "c3895463d0d132ee",
+      "section": "13.7",
+      "section_title": "Logical operation identity (Normative when used)",
+      "strength": "MUST",
+      "text": "The host MUST check the key and frozen proposal together before dispatch. Only a guarded allow may claim a fresh key. For an existing key, reject a changed proposal as a conflict without replacing it. An identical proposal identifies a duplicate, not permission to dispatch again. Retain the claim across an unconfirmed outcome (§13.6). A claim is not a receipt, a durable reservation or a guarantee of exactly-once execution. Hosts must describe the lifetime and sharing scope of their claim store."
+    },
+    {
       "id": "efcede82f2a66d10",
       "section": "14.1",
       "section_title": "`@vars` (Normative)",
@@ -855,11 +883,11 @@
       "text": "Any dependency cycle MUST raise `F505`."
     },
     {
-      "id": "b90e1362d1e2cb65",
+      "id": "2c23ba3c7c829593",
       "section": "14.8",
       "section_title": "Variable path traversal (Normative)",
       "strength": "MUST",
-      "text": "list indexing is not standardized in v2.2.0-alpha.2; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
+      "text": "list indexing is not standardized in v2.2.0-alpha.3; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
     },
     {
       "id": "0534e54f2886bf3f",
@@ -1380,11 +1408,11 @@
       "text": "Phase 5 MUST produce a provider-agnostic Canonical JSON object with:"
     },
     {
-      "id": "f86c8cf87470aac6",
+      "id": "3e03c32a3c6a0be5",
       "section": "18.1",
       "section_title": "Canonical JSON model (Normative)",
       "strength": "MUST",
-      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.2. MUST be incremented by the FACET standard if policy semantics change in a future version."
+      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.3. MUST be incremented by the FACET standard if policy semantics change in a future version."
     },
     {
       "id": "ff2962f25dcd294b",
