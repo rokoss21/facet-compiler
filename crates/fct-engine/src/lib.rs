@@ -82,6 +82,7 @@ mod evidence;
 mod local_value;
 mod mock_system;
 mod r_dag;
+pub mod render;
 mod test_reporter;
 mod test_runner;
 mod tokenizer;

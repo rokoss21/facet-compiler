@@ -125,6 +125,146 @@ fn nested_lens_arguments_work_in_resolved_commands() {
 }
 
 #[test]
+fn run_and_both_test_paths_apply_the_same_guards_and_layout() {
+    use fct_engine::{ExecutionMode, TestRunner};
+    let case = Fixture::new("parity");
+    let source = r#"@context
+  budget: 10
+@interface Catalog
+  fn stock() -> string (effect="read")
+  fn buy() -> string (effect="payment")
+@interface Private
+  fn secret() -> string (effect="read")
+@policy
+  deny:
+    - {id: "hide", op: "message_emit", name: "private"}
+    - {id: "block", op: "tool_expose", name: "Catalog.buy"}
+  allow:
+    - {id: "show", op: "tool_expose", name: "Catalog.stock"}
+@system(when=false)
+  tools: [$Private]
+  content: "skip"
+@system
+  tools: [$Catalog]
+  content: "ok"
+@user
+  id: "private"
+  content: "hide"
+@user
+  shrink: 1
+  content: "abcdefgh"
+@test "parity"
+  assert:
+    - "canonical.messages[1].content == \"abcd\""
+    - "canonical.tools[0].name == \"Catalog.stock\""
+    - "execution.provenance.events[1].decision == \"denied\""
+    - "execution.provenance.events[4].policy_rule_id == \"block\""
+"#;
+    fs::write(case.0.join("main.facet"), source).unwrap();
+    let doc = fct_parser::parse_document(source).unwrap();
+    for (mode, flag) in [
+        (ExecutionMode::Pure, "--pure"),
+        (ExecutionMode::Exec, "--exec"),
+    ] {
+        let canonical = case.invoke("run", &["--format", "json", flag], true);
+        let evidence: Value =
+            serde_json::from_slice(&fs::read(case.0.join("execution.json")).unwrap()).unwrap();
+        assert_eq!(
+            canonical["messages"],
+            json!([{"role":"system","content":"ok"},{"role":"user","content":"abcd"}])
+        );
+        assert_eq!(canonical["tools"].as_array().unwrap().len(), 1);
+        let log = evidence["provenance"]["events"].as_array().unwrap();
+        assert_eq!(log.len(), 5);
+        assert_eq!(log[0]["name"], "system#2");
+        assert_eq!(log[1]["policy_rule_id"], "hide");
+        assert_eq!(log[3]["policy_rule_id"], "show");
+        assert_eq!(log[4]["policy_rule_id"], "block");
+
+        let report = case.invoke("test", &["--output", "json", flag], true);
+        let test = &report["tests"][0];
+        let request: Value = serde_json::from_str(test["canonical"].as_str().unwrap()).unwrap();
+        assert_eq!(request, canonical);
+        let artifact: Value = serde_json::from_str(test["execution"].as_str().unwrap()).unwrap();
+        assert_eq!(artifact, evidence);
+
+        let runner = TestRunner::new_with_mode(1000, 4096, mode);
+        let result = runner
+            .run_test(&doc, runner.discover_tests(&doc)[0])
+            .unwrap();
+        assert!(result.passed, "{result:?}");
+        let view: Value = serde_json::from_str(&result.canonical_output.unwrap()).unwrap();
+        assert_eq!(view["messages"], canonical["messages"]);
+        assert_eq!(view["tools"], canonical["tools"]);
+        assert!(view["metadata"].get("document_hash").is_none());
+        let partial: Value = serde_json::from_str(&result.execution_output.unwrap()).unwrap();
+        assert_eq!(partial["provenance"]["events"], json!(log));
+        assert!(partial["provenance"].get("hash_chain").is_none());
+    }
+}
+
+#[test]
+fn undecidable_visibility_retains_the_denied_event_without_a_request() {
+    let runner = fct_engine::TestRunner::new(1000, 4096);
+    for (op, name, seq) in [
+        ("message_emit", "user#1", 1),
+        ("tool_expose", "Catalog.stock", 2),
+    ] {
+        // A host can pass an AST directly, bypassing the CLI's Phase 2 validation.
+        let doc = fct_parser::parse_document(&format!(
+            r#"@interface Catalog
+  fn stock() -> string (effect="read")
+@user
+  content: "untrusted"
+@policy
+  deny: [{{id: "check", op: "{op}", name: "{name}", when: $missing}}]
+@test "unresolved"
+  assert:
+    - "canonical contains \"untrusted\""
+"#
+        ))
+        .unwrap();
+        let test = runner.discover_tests(&doc)[0];
+        let result = runner.run_test(&doc, test).unwrap();
+        assert!(!result.passed);
+        assert!(result.canonical_output.is_none());
+        assert!(result.error.unwrap().contains("F455"));
+        let log: Value = serde_json::from_str(&result.execution_output.unwrap()).unwrap();
+        let events = log["provenance"]["events"].as_array().unwrap();
+        assert_eq!(events.len(), seq);
+        let denial = events.last().unwrap();
+        assert_eq!(denial["seq"], seq);
+        assert_eq!(denial["name"], name);
+        assert_eq!(denial["op"], op);
+        assert_eq!(denial["decision"], "denied");
+        assert_eq!(denial["policy_rule_id"], "check");
+        assert_eq!(denial["error_code"], "F455");
+    }
+}
+
+#[test]
+fn disabled_messages_cannot_turn_private_vars_into_test_content() {
+    let case = Fixture::new("private");
+    let source = r#"@vars
+  token: "PRIVATE_SENTINEL"
+@user(when=false)
+  content: $token
+@test "empty"
+  assert:
+    - "canonical.metadata.profile == \"hypervisor\""
+"#;
+    fs::write(case.0.join("main.facet"), source).unwrap();
+    let report = case.invoke("test", &["--output", "json"], true);
+    assert!(!report.to_string().contains("PRIVATE_SENTINEL"));
+    let test = &report["tests"][0];
+    let request: Value = serde_json::from_str(test["canonical"].as_str().unwrap()).unwrap();
+    assert_eq!(request["messages"], json!([]));
+    assert_eq!(request["tools"], json!([]));
+    let evidence: Value = serde_json::from_str(test["execution"].as_str().unwrap()).unwrap();
+    assert_eq!(evidence["provenance"]["events"], json!([]));
+}
+
+#[test]
 fn test_json_is_machine_readable_even_without_matches() {
     let case = Fixture::new("json");
     fs::write(case.0.join("main.facet"), "@system\n  content: \"ok\"\n").unwrap();
@@ -134,7 +274,7 @@ fn test_json_is_machine_readable_even_without_matches() {
 
     fs::write(
         case.0.join("main.facet"),
-        r#"@system
+        r#"@system(when=false)
   content: "Check empty log."
 @test "head"
   assert:
@@ -250,9 +390,19 @@ fn test_assertions_and_reports_share_resolved_evidence_even_on_denial() {
             for key in ["policy_version", "policy_hash", "document_hash"] {
                 assert_eq!(test_canonical["metadata"][key], evidence["metadata"][key]);
             }
-            assert_eq!(events.len(), 2);
+            assert_eq!(test_canonical, canonical);
+            assert_eq!(events.len(), 6);
             assert_eq!(events[1]["name"], "Catalog.price");
-            assert_eq!(events[1]["seq"], 2);
+            let rendered: Value =
+                serde_json::from_slice(&fs::read(case.0.join("execution.json")).unwrap()).unwrap();
+            for (i, event) in events.iter().enumerate() {
+                assert_eq!(event["seq"], i + 1);
+                if i >= 2 {
+                    let mut expected = rendered["provenance"]["events"][i - 2].clone();
+                    expected["seq"] = (i + 1).into();
+                    assert_eq!(*event, expected);
+                }
+            }
             assert_eq!(first.get_or_insert(raw.to_string()), raw);
         } else {
             assert_eq!(events.len(), 1);

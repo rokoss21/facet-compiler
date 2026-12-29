@@ -2,6 +2,9 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum EngineError {
+    #[error(transparent)]
+    Render(#[from] crate::render::RenderError),
+
     #[error("Invalid arguments for {name}: {violation}")]
     InvalidArguments {
         name: String,

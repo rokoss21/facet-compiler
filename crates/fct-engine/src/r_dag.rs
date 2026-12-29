@@ -824,7 +824,9 @@ fn is_local_argument(value: &ValueNode, registry: &LensRegistry) -> bool {
     }
 }
 
-fn collect_effective_policy(document: &FacetDocument) -> Option<OrderedMap<String, ValueNode>> {
+pub(crate) fn collect_effective_policy(
+    document: &FacetDocument,
+) -> Option<OrderedMap<String, ValueNode>> {
     let mut effective: OrderedMap<String, ValueNode> = OrderedMap::new();
     let mut seen_policy = false;
 

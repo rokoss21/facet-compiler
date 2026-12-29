@@ -1,4 +1,4 @@
-//! Shared v2.1.3 decision order for tool and guarded lens calls.
+//! Shared v2.1.3 decision order for calls and canonical visibility.
 use fct_ast::{OrderedMap, ScalarValue, ValueNode};
 use std::collections::HashMap;
 
@@ -26,7 +26,7 @@ pub(crate) fn evaluate_call(
     variables: Option<&HashMap<String, ValueNode>>,
 ) -> CallDecision {
     let Some(policy) = policy else {
-        return CallDecision::denied("F454", None);
+        return default_decision(op, None);
     };
     // Public Rust callers can pass a raw map without running Phase 2.
     if policy
@@ -68,13 +68,32 @@ pub(crate) fn evaluate_call(
             }
         }
     }
-    // Document defaults never grant runtime I/O in this host.
-    let code = if valid_defaults(policy.get("defaults")) {
-        "F454"
-    } else {
-        "F455"
-    };
-    CallDecision::denied(code, None)
+    default_decision(op, policy.get("defaults"))
+}
+
+fn default_decision(op: &str, defaults: Option<&ValueNode>) -> CallDecision {
+    if !valid_defaults(defaults) {
+        return CallDecision::denied("F455", None);
+    }
+    // Preserve the host's visibility defaults. These never grant runtime I/O.
+    if matches!(op, "message_emit" | "tool_expose") {
+        let visible = match defaults {
+            Some(ValueNode::Map(map)) => match map.get(op) {
+                Some(ValueNode::String(s)) => s == "allow",
+                Some(ValueNode::Scalar(ScalarValue::Bool(b))) => *b,
+                _ => true,
+            },
+            _ => true,
+        };
+        if visible {
+            return CallDecision {
+                allowed: true,
+                policy_rule_id: None,
+                error_code: None,
+            };
+        }
+    }
+    CallDecision::denied("F454", None)
 }
 
 fn valid_op(op: &str) -> bool {
@@ -123,8 +142,12 @@ fn rule_matches(
     if kind != op {
         return Ok(false);
     }
-    if !matches_pattern(fields.get("name").ok_or(())?, Some(name))? {
-        return Ok(false);
+    if let Some(pattern) = fields.get("name") {
+        if !matches_pattern(pattern, Some(name))? {
+            return Ok(false);
+        }
+    } else if op != "message_emit" {
+        return Err(());
     }
     if let Some(pattern) = fields.get("effect") {
         if !matches_pattern(pattern, effect)? {
@@ -161,7 +184,7 @@ fn matches_pattern(pattern: &ValueNode, value: Option<&str>) -> Result<bool, ()>
     }))
 }
 
-fn eval_policy_cond(
+pub(crate) fn eval_policy_cond(
     cond: &ValueNode,
     computed_vars: Option<&HashMap<String, ValueNode>>,
 ) -> Result<bool, ()> {

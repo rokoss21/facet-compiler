@@ -101,12 +101,22 @@ facet-fct test --input examples/spec/08_test_suite.facet --output json --exec |
 ```
 
 The CLI binds the resolved source, not the test overrides, to the document
-hash. Each test records its own operations. A denied mock still has a
-decision; a failed assertion still has a report and a nonzero exit code.
-Compare the evidence, not the suite timestamp or durations. A hash chain
-does not attest to downstream effects. Rust callers with only an AST retain
-the legacy event view; use `TestRunner::run_resolved_test` with the resolved
-source digest for full evidence.
+hash. Assertions see the allocated, policy-filtered messages and visible
+tools, not the source blocks. With the same configuration and no overrides
+or mocks, compare the canonical object and decisions to `run`, not the
+suite timestamp or durations.
+
+Each test records its own operations. Explicit interface mocks simulate
+independent `tool_call` attempts before rendering; they are not proposals
+from a provider. A call grant is separate from schema visibility. A denied
+mock stops the test with its decision. Otherwise, message and tool visibility
+decisions follow the earlier events in sequence, including denials. A failed
+assertion still has a report and a nonzero exit code.
+
+An AST-only `TestRunner::run_test` sees the same filters and events but
+has neither resolved source hash nor chain. Use `run_resolved_test` with
+the resolved source digest for full evidence. A hash chain does not attest
+to downstream effects.
 
 ## `verify` (review build)
 

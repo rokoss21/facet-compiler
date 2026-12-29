@@ -3,9 +3,11 @@
 // ============================================================================
 
 use crate::errors::{EngineError, EngineResult};
+use crate::r_dag::collect_effective_policy;
+use crate::render::{GuardDecision, RenderContext, Renderer};
 use crate::{
-    count_facet_units_in_value, derive_message_section_id, value_node_to_json, ExecutionContext,
-    RDagEngine, Section, TokenBoxModel, ToolDefinition, ToolExecutor, ToolInvocation,
+    count_facet_units_in_value, derive_message_section_id, ExecutionContext, RDagEngine, Section,
+    TokenBoxModel, ToolDefinition, ToolExecutor, ToolInvocation,
 };
 use crate::{resolve_message_value, resolve_variable_ref};
 use fct_ast::{
@@ -129,22 +131,17 @@ impl TestRunner {
     ) -> EngineResult<TestResult> {
         let start_time = Instant::now();
         let mut ctx = self.create_test_context(test)?;
+        let mut render_events = Vec::new();
         let outcome = (|| {
             let effective_doc = self.build_doc_with_var_overrides(doc, &test.vars)?;
             self.apply_input_overrides(&mut ctx, &test.input)?;
             self.apply_mocks(&mut ctx, &test.mocks)?;
-            self.execute_pipeline(&effective_doc, &mut ctx)
+            self.execute_pipeline(&effective_doc, &mut ctx, document_hash, &mut render_events)
         })();
 
         // Even a denied operation is evidence. Use the same object in assertions and output.
-        let execution = build_execution_test_view(&ctx.execution_ctx, doc, document_hash)?;
-        if let (Some(canonical), Some(metadata)) =
-            (&mut ctx.canonical, execution["metadata"].as_object())
-        {
-            for (key, value) in metadata {
-                canonical["metadata"][key] = value.clone();
-            }
-        }
+        let execution =
+            build_execution_test_view(&ctx.execution_ctx, doc, document_hash, render_events)?;
         let execution_output = serde_json_canonicalizer::to_string(&execution)?;
         ctx.execution = Some(execution);
         ctx.telemetry.execution_time_ms = start_time.elapsed().as_millis() as u64;
@@ -278,7 +275,13 @@ impl TestRunner {
     }
 
     /// Execute the full FACET pipeline
-    fn execute_pipeline(&self, doc: &FacetDocument, ctx: &mut TestContext) -> EngineResult<String> {
+    fn execute_pipeline(
+        &self,
+        doc: &FacetDocument,
+        ctx: &mut TestContext,
+        document_hash: Option<&str>,
+        render_events: &mut Vec<GuardDecision>,
+    ) -> EngineResult<String> {
         // Build and validate R-DAG
         let mut engine = RDagEngine::new();
         engine.build(doc)?;
@@ -295,28 +298,11 @@ impl TestRunner {
         ctx.telemetry.variables_computed = ctx.execution_ctx.variables.len();
 
         // Build sections for Token Box Model
-        let mut sections = doc_to_sections(
+        let sections = doc_to_sections(
             doc,
             &ctx.execution_ctx.variables,
             &ctx.execution_ctx.lens_registry,
         )?;
-
-        // Fallback section if none collected
-        if sections.is_empty() {
-            let vars_value = ValueNode::Map(
-                ctx.execution_ctx
-                    .variables
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
-            );
-            let base_size = count_facet_units_in_value(&vars_value);
-            sections.push(
-                Section::new("vars".to_string(), vars_value, base_size)
-                    .with_priority(200)
-                    .with_limits(0, 0.0, 0.5),
-            );
-        }
 
         // Allocate tokens
         let effective_budget = effective_layout_budget_from_doc(doc, self.token_budget);
@@ -331,7 +317,34 @@ impl TestRunner {
         ctx.telemetry.tokens_used = allocation.total_size;
         ctx.telemetry.estimated_cost = estimate_cost(&allocation);
 
-        ctx.canonical = Some(build_canonical_test_view(doc, &ctx.execution_ctx)?);
+        let (payload, _) = Renderer::new().render_recording(
+            doc,
+            &allocation,
+            RenderContext {
+                document_hash: document_hash.map(str::to_owned),
+                policy_hash: ctx.execution_ctx.policy_hash.clone(),
+                mode: Some(
+                    match self.mode {
+                        crate::ExecutionMode::Pure => "pure",
+                        crate::ExecutionMode::Exec => "exec",
+                    }
+                    .into(),
+                ),
+                host_profile_id: Some(ctx.execution_ctx.host_profile_id.clone()),
+                computed_vars: Some(ctx.execution_ctx.variables.clone()),
+                ..Default::default()
+            },
+            render_events,
+        )?;
+        let mut canonical = serde_json::to_value(payload)?;
+        if document_hash.is_none() {
+            // An AST is not the resolved source form.
+            canonical["metadata"]
+                .as_object_mut()
+                .unwrap()
+                .remove("document_hash");
+        }
+        ctx.canonical = Some(canonical);
 
         // For testing, just return a simple JSON representation
         let output = json!({
@@ -1103,62 +1116,22 @@ fn is_truthy(value: &str) -> bool {
     !value.is_empty() && value != "false" && value != "0" && value != "null"
 }
 
-fn build_canonical_test_view(
-    doc: &FacetDocument,
-    exec_ctx: &ExecutionContext,
-) -> EngineResult<serde_json::Value> {
-    let mut messages = Vec::new();
-    let lens_registry = LensRegistry::new();
-
-    for role in ["system", "user", "assistant"] {
-        for node in &doc.blocks {
-            let block = match (role, node) {
-                ("system", FacetNode::System(block)) => Some(block),
-                ("user", FacetNode::User(block)) => Some(block),
-                ("assistant", FacetNode::Assistant(block)) => Some(block),
-                _ => None,
-            };
-            let Some(block) = block else {
-                continue;
-            };
-            if !message_block_enabled(block, &exec_ctx.variables)? {
-                continue;
-            }
-
-            let content = extract_message_content(block, &exec_ctx.variables, &lens_registry)?;
-            messages.push(json!({
-                "role": role,
-                "content": value_node_to_json(&content)?
-            }));
-        }
-    }
-
-    let mode = match exec_ctx.mode {
-        crate::ExecutionMode::Pure => "pure",
-        crate::ExecutionMode::Exec => "exec",
-    };
-
-    Ok(json!({
-        "metadata": {
-            "facet_version": FACET_VERSION,
-            "profile": "hypervisor",
-            "mode": mode,
-            "host_profile_id": exec_ctx.host_profile_id
-        },
-        "messages": messages
-    }))
-}
-
 fn build_execution_test_view(
     ctx: &ExecutionContext,
     doc: &FacetDocument,
     document_hash: Option<&str>,
+    render_events: Vec<GuardDecision>,
 ) -> EngineResult<serde_json::Value> {
-    let events = ctx
+    let mut events = ctx
         .guard_decisions
         .iter()
         .map(serde_json::to_value)
         .collect::<Result<Vec<_>, _>>()?;
+    // Keep legacy null error codes for mock calls and the exact run encoding for visibility.
+    for mut event in render_events {
+        event.seq = events.len() + 1;
+        events.push(serde_json::to_value(event)?);
+    }
     let mut metadata = json!({
         "facet_version": FACET_VERSION,
         "host_profile_id": ctx.host_profile_id
@@ -1314,94 +1287,6 @@ fn json_value_to_display(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::String(s) => s.clone(),
         _ => value.to_string(),
-    }
-}
-
-fn collect_effective_policy(document: &FacetDocument) -> Option<OrderedMap<String, ValueNode>> {
-    let mut effective: OrderedMap<String, ValueNode> = OrderedMap::new();
-    let mut seen_policy = false;
-
-    for node in &document.blocks {
-        if let FacetNode::Policy(policy_block) = node {
-            seen_policy = true;
-            for body in &policy_block.body {
-                if let BodyNode::KeyValue(kv) = body {
-                    if let Some(existing) = effective.get_mut(&kv.key) {
-                        *existing = merge_policy_value(&kv.key, existing.clone(), kv.value.clone());
-                    } else {
-                        effective.insert(kv.key.clone(), kv.value.clone());
-                    }
-                }
-            }
-        }
-    }
-
-    seen_policy.then_some(effective)
-}
-
-fn merge_policy_value(key: &str, old: ValueNode, new: ValueNode) -> ValueNode {
-    match (old, new) {
-        (ValueNode::Map(old_map), ValueNode::Map(new_map)) => {
-            ValueNode::Map(merge_policy_maps(old_map, new_map))
-        }
-        (ValueNode::List(old_list), ValueNode::List(new_list))
-            if key == "allow" || key == "deny" =>
-        {
-            ValueNode::List(merge_policy_lists(old_list, new_list))
-        }
-        (_, replacement) => replacement,
-    }
-}
-
-fn merge_policy_maps(
-    mut old_map: OrderedMap<String, ValueNode>,
-    new_map: OrderedMap<String, ValueNode>,
-) -> OrderedMap<String, ValueNode> {
-    for (key, new_value) in new_map {
-        if let Some(old_value) = old_map.get_mut(&key) {
-            *old_value = merge_policy_value(&key, old_value.clone(), new_value);
-        } else {
-            old_map.insert(key, new_value);
-        }
-    }
-    old_map
-}
-
-fn merge_policy_lists(old_items: Vec<ValueNode>, new_items: Vec<ValueNode>) -> Vec<ValueNode> {
-    let mut merged = Vec::new();
-    let mut id_index: OrderedMap<String, usize> = OrderedMap::new();
-
-    for item in old_items {
-        if let Some(id) = policy_rule_id(&item) {
-            id_index.insert(id.to_string(), merged.len());
-        }
-        merged.push(item);
-    }
-
-    for item in new_items {
-        if let Some(id) = policy_rule_id(&item) {
-            if let Some(pos) = id_index.get(id).copied() {
-                let old_item = merged[pos].clone();
-                merged[pos] = merge_policy_value("", old_item, item);
-            } else {
-                id_index.insert(id.to_string(), merged.len());
-                merged.push(item);
-            }
-        } else {
-            merged.push(item);
-        }
-    }
-
-    merged
-}
-
-fn policy_rule_id(item: &ValueNode) -> Option<&str> {
-    match item {
-        ValueNode::Map(map) => match map.get("id") {
-            Some(ValueNode::String(id)) => Some(id.as_str()),
-            _ => None,
-        },
-        _ => None,
     }
 }
 
