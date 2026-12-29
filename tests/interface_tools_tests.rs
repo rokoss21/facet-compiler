@@ -16,6 +16,50 @@ fn validate(source: &str) -> Result<fct_ast::FacetDocument, String> {
 }
 
 #[test]
+fn typed_tool_values_are_finite_and_match_exactly_one_union_branch() {
+    use fct_ast::{OrderedMap, ScalarValue};
+    use fct_validator::validate_tool_result;
+    let doc = validate(
+        r#"@interface Demo
+  fn vector() -> embedding<size=2> (effect="read")
+  fn mixed() -> bool | string (effect="read")
+  fn data() -> any (effect="read")
+"#,
+    )
+    .unwrap();
+    let FacetNode::Interface(api) = &doc.blocks[0] else {
+        panic!("expected interface")
+    };
+    let int = ValueNode::Scalar(ScalarValue::Int(1));
+    let float = ValueNode::Scalar(ScalarValue::Float(2.5));
+    let nan = ValueNode::Scalar(ScalarValue::Float(f64::NAN));
+    let vector = &api.functions[0];
+    assert!(validate_tool_result(vector, &ValueNode::List(vec![int.clone(), float])).is_ok());
+    assert!(validate_tool_result(vector, &ValueNode::List(vec![int.clone()])).is_err());
+    assert!(
+        validate_tool_result(vector, &ValueNode::List(vec![int.clone(), nan.clone()])).is_err()
+    );
+    let union = &api.functions[1];
+    assert!(validate_tool_result(union, &ValueNode::String("yes".into())).is_ok());
+    assert!(validate_tool_result(union, &int).is_err());
+    let mut ambiguous = union.clone();
+    ambiguous.return_type = TypeNode::Union(vec![
+        TypeNode::Primitive("int".into()),
+        TypeNode::Primitive("any".into()),
+    ]);
+    assert!(validate_tool_result(&ambiguous, &int).is_err());
+    let any = &api.functions[2];
+    let secret = ValueNode::Map(OrderedMap::from([("secret".into(), nan)]));
+    assert!(validate_tool_result(any, &secret).is_err());
+    for i in [-9_007_199_254_740_991_i64, 9_007_199_254_740_991] {
+        assert!(validate_tool_result(any, &ValueNode::Scalar(ScalarValue::Int(i))).is_ok());
+    }
+    for i in [i64::MIN, i64::MAX] {
+        assert!(validate_tool_result(any, &ValueNode::Scalar(ScalarValue::Int(i))).is_err());
+    }
+}
+
+#[test]
 fn validator_rejects_unknown_system_tool_reference() {
     let source = r#"
 @interface WeatherAPI

@@ -2,6 +2,18 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum EngineError {
+    #[error("Invalid arguments for {name}: {violation}")]
+    InvalidArguments {
+        name: String,
+        violation: fct_validator::ToolViolation,
+    },
+
+    #[error("Invalid result from {name}: {violation}")]
+    InvalidResult {
+        name: String,
+        violation: fct_validator::ToolViolation,
+    },
+
     #[error("JSON serialization error: {0}")]
     JsonError(#[from] serde_json::Error),
     #[error("F505: Cyclic dependency detected in variable graph: {cycle}")]

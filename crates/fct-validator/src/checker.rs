@@ -2022,6 +2022,18 @@ fn explicit_message_id(block: &FacetBlock) -> Option<String> {
     None
 }
 
+pub(super) fn scalar_type(value: &ValueNode) -> Option<crate::PrimitiveType> {
+    use crate::PrimitiveType;
+    match value {
+        ValueNode::String(_) => Some(PrimitiveType::String),
+        ValueNode::Scalar(ScalarValue::Int(_)) => Some(PrimitiveType::Int),
+        ValueNode::Scalar(ScalarValue::Float(_)) => Some(PrimitiveType::Float),
+        ValueNode::Scalar(ScalarValue::Bool(_)) => Some(PrimitiveType::Bool),
+        ValueNode::Scalar(ScalarValue::Null) => Some(PrimitiveType::Null),
+        _ => None,
+    }
+}
+
 fn value_matches_expected_type<S: LensSignatureProvider>(
     value: &ValueNode,
     expected_type: &FacetType,
@@ -2044,26 +2056,9 @@ fn value_matches_expected_type<S: LensSignatureProvider>(
     }
 
     match value {
-        ValueNode::String(_) => Ok(matches!(
-            expected_type,
-            FacetType::Primitive(crate::types::PrimitiveType::String)
-        )),
-        ValueNode::Scalar(ScalarValue::Int(_)) => Ok(matches!(
-            expected_type,
-            FacetType::Primitive(crate::types::PrimitiveType::Int)
-        )),
-        ValueNode::Scalar(ScalarValue::Float(_)) => Ok(matches!(
-            expected_type,
-            FacetType::Primitive(crate::types::PrimitiveType::Float)
-        )),
-        ValueNode::Scalar(ScalarValue::Bool(_)) => Ok(matches!(
-            expected_type,
-            FacetType::Primitive(crate::types::PrimitiveType::Bool)
-        )),
-        ValueNode::Scalar(ScalarValue::Null) => Ok(matches!(
-            expected_type,
-            FacetType::Primitive(crate::types::PrimitiveType::Null)
-        )),
+        ValueNode::String(_) | ValueNode::Scalar(_) => Ok(
+            matches!(expected_type, FacetType::Primitive(ty) if scalar_type(value).as_ref() == Some(ty)),
+        ),
         ValueNode::List(items) => match expected_type {
             FacetType::List(list_ty) => {
                 for item in items {

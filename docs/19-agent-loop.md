@@ -48,16 +48,39 @@ Each turn:
 
 1. the client returns an answer for the current canonical payload
 2. no tool calls → the run completes with that text
-3. check the entire call list for nonblank, unique IDs, exposed tools and
-   available mock handlers before invoking the first one
+3. check the entire call list for nonblank, unique IDs, exposed tools,
+   FTS argument types and available mock handlers before invoking the first one
 4. in recorded order, evaluate policy using each declared effect immediately
-   before the corresponding call; put the result in the next turn's context
+   before the corresponding call; check the return type before using the result
 
 Only tools in the rendered request are registered. Supplying a result for
 a hidden name cannot expose it. A missing handler stops the run with
 `missing_handler`. An unknown or hidden call stops it with `provider_rejected`.
 Neither reaches a handler for that turn. A later policy denial, in contrast,
 does not undo calls already authorized and executed.
+
+## Interface checks in the review build
+
+The offline agent uses the resolved function signature for all three recording
+formats. All parameters and struct fields must be present, even for a nullable
+field. A `string | null` accepts an explicit null, not an absent key. Extra
+fields in a struct or argument object are rejected. Maps have variable keys.
+The host checks list elements, map values and embedding lengths. It requires
+one matching FTS union member, does not coerce strings to numbers and rejects
+non-finite numbers and magnitudes above 9007199254740991. This numeric limit is
+a host restriction, not a change to FACET. Overlapping JSON Schema alternatives
+and duplicate raw JSON keys remain separate compatibility issues.
+
+| Stop | What happened |
+| --- | --- |
+| `invalid_arguments` | No handler or tool-call decision for this turn. |
+| `invalid_result` | The handler ran. Keep its allow decision, stop before another call or turn, and do not treat the result as valid. |
+| `handler_failed` | Execution failed. A failed handler is not a successful nullable result. |
+
+For invalid arguments and results, `contract_error` includes the tool, expected
+and observed kinds, and a path relative to the arguments or result. The empty
+path denotes the root. Untrusted keys are omitted: errors in maps or extra
+fields point to the containing object. No value is included in this diagnostic.
 
 ## What lands in the artifact
 

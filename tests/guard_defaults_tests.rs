@@ -9,6 +9,99 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 #[test]
+fn typed_executor_does_not_accept_a_substituted_effect() {
+    use fct_ast::FacetNode;
+    use fct_engine::ToolDefinition;
+    let doc = fct_parser::parse_document(
+        "@interface Payments\n  fn submit() -> string (effect=\"payment\")\n",
+    )
+    .unwrap();
+    let FacetNode::Interface(api) = &doc.blocks[0] else {
+        panic!("expected interface")
+    };
+    let name = "Payments.submit";
+    let mut executor = ToolExecutor::new();
+    let definition = ToolDefinition {
+        name: name.into(),
+        description: String::new(),
+        input_schema: serde_json::json!({"type":"object"}),
+        output_schema: Some(serde_json::json!({"type":"string"})),
+    };
+    let signature = &api.functions[0];
+    let mut missing = signature.clone();
+    missing.effect = None;
+    let mut invalid = signature.clone();
+    invalid.effect = Some("unknown".into());
+    let mut mismatch = signature.clone();
+    mismatch.name = "quote".into();
+    assert!(executor
+        .register_interface_tool(definition.clone(), &mismatch)
+        .is_err());
+    for bad in [missing, invalid] {
+        assert!(matches!(
+            executor.register_interface_tool(definition.clone(), &bad),
+            Err(EngineError::InvalidEffectDeclaration { .. })
+        ));
+    }
+    executor
+        .register_interface_tool(definition, signature)
+        .unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    executor
+        .register_handler(name.into(), move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+            Ok(ValueNode::String("mock".into()))
+        })
+        .unwrap();
+    let invocation = ToolInvocation {
+        tool_name: name.into(),
+        arguments: HashMap::new(),
+        invocation_id: Some("c1".into()),
+    };
+    let policy = |effect: &str| {
+        OrderedMap::from([(
+            "allow".into(),
+            ValueNode::List(vec![ValueNode::Map(OrderedMap::from([
+                ("op".into(), ValueNode::String("tool_call".into())),
+                ("name".into(), ValueNode::String(name.into())),
+                ("effect".into(), ValueNode::String(effect.into())),
+            ]))]),
+        )])
+    };
+    for grant in ["read", "payment"] {
+        let err = executor
+            .execute_with_guard(
+                invocation.clone(),
+                Some(&policy(grant)),
+                None,
+                "exec",
+                "test",
+                Some("read"),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            (grant, err),
+            ("read", EngineError::PolicyDenied { .. })
+                | ("payment", EngineError::GuardUndecidable { .. })
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+    }
+    let (_, decision) = executor
+        .execute_with_guard(
+            invocation,
+            Some(&policy("payment")),
+            None,
+            "exec",
+            "test",
+            Some("payment"),
+        )
+        .unwrap();
+    assert_eq!(decision.effect_class.as_deref(), Some("payment"));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn raw_guard_distinguishes_absent_from_malformed_defaults() {
     let executor = ToolExecutor::new();
     let invocation = ToolInvocation {

@@ -1,4 +1,16 @@
 {
+  "89a96a4d14ca3149": {
+    "tests": ["interface_tools_tests::validator_rejects_missing_function_effect", "interface_tools_tests::validator_rejects_invalid_function_effect", "interface_tools_tests::validator_accepts_namespaced_effect_class", "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect"],
+    "note": "Section 16.5.2: invalid or missing effect rejected at declaration and typed registration."
+  },
+  "9e2254a95803f8fc": {
+    "tests": ["guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect", "agent_loop_tests::tool_defaults_cannot_grant_dispatch_without_a_matching_allow"],
+    "note": "Guard uses the registered interface effect; a caller cannot present a payment as a read."
+  },
+  "1a6c0bb0ebcebe9b": {
+    "tests": ["guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect", "guard_defaults_tests::raw_guard_distinguishes_absent_from_malformed_defaults"],
+    "note": "A deterministic rejection remains F454. Conflicting runtime evidence that would otherwise authorize a call fails with F455."
+  },
   "38ad7a578cfd0b53": {
     "tests": ["agent_loop_tests::scripted_turn_cannot_call_hidden_or_unhandled_tools", "agent_loop_tests::disabled_system_does_not_steal_the_following_tool_reference"],
     "note": "Section 16.6.4: literal and computed false gates omit message_emit and tool_expose, without hiding the next enabled system's tools."

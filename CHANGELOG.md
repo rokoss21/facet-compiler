@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
   target instead of `unknown-provider`. See `docs/20-adapters.md`.
 
 ### Changed
+- **Recorded agent calls** require nonblank, unique IDs and visible tools.
+  Validate the whole turn's arguments against the declared interfaces before
+  the first handler, then check each result before continuing. See the
+  [agent guide](docs/19-agent-loop.md) for stop reasons and host limits.
 - **Unmatched guarded calls now fail closed (§16.6.3).** A document setting
   `defaults.tool_call` or `defaults.lens_call` to `true` / `"allow"` no longer
   grants execution. Add an explicit, scoped allow rule for each intended call.

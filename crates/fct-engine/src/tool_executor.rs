@@ -6,7 +6,7 @@
 
 use crate::errors::{EngineError, EngineResult};
 use crate::r_dag::ExecutionGuardDecision;
-use fct_ast::{OrderedMap, ScalarValue, ValueNode, FACET_VERSION};
+use fct_ast::{FunctionSignature, OrderedMap, ScalarValue, ValueNode, FACET_VERSION};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -71,6 +71,7 @@ struct ToolPolicyDecision {
 pub struct ToolExecutor {
     /// Registered tools
     tools: HashMap<String, ToolDefinition>,
+    signatures: HashMap<String, FunctionSignature>,
     /// Tool handlers (runtime implementations)
     handlers: HashMap<String, ToolHandler>,
 }
@@ -80,11 +81,12 @@ impl ToolExecutor {
     pub fn new() -> Self {
         Self {
             tools: HashMap::new(),
+            signatures: HashMap::new(),
             handlers: HashMap::new(),
         }
     }
 
-    /// Register a new tool with its definition
+    /// Legacy registration without a checked interface signature.
     pub fn register_tool(&mut self, tool: ToolDefinition) -> EngineResult<()> {
         if self.tools.contains_key(&tool.name) {
             return Err(EngineError::ExecutionError {
@@ -93,6 +95,30 @@ impl ToolExecutor {
         }
 
         self.tools.insert(tool.name.clone(), tool);
+        Ok(())
+    }
+
+    /// Bind an exposed tool to its resolved, type-checked interface function.
+    pub fn register_interface_tool(
+        &mut self,
+        tool: ToolDefinition,
+        signature: &FunctionSignature,
+    ) -> EngineResult<()> {
+        if tool.name.split_once('.').map(|(_, name)| name) != Some(signature.name.as_str()) {
+            return Err(EngineError::ConstraintViolation {
+                message: "Mismatched tool and interface function".into(),
+            });
+        }
+        if !signature
+            .effect
+            .as_deref()
+            .is_some_and(crate::r_dag::is_valid_effect_class)
+        {
+            return Err(EngineError::InvalidEffectDeclaration { message: tool.name });
+        }
+        let name = tool.name.clone();
+        self.register_tool(tool)?;
+        self.signatures.insert(name, signature.clone());
         Ok(())
     }
 
@@ -121,17 +147,22 @@ impl ToolExecutor {
         self.tools.values().collect()
     }
 
-    /// Validate tool invocation arguments against schema
+    /// Check registration and, for interface tools, the declared FTS parameters.
     pub fn validate_invocation(&self, invocation: &ToolInvocation) -> EngineResult<()> {
-        let _tool =
-            self.tools
-                .get(&invocation.tool_name)
-                .ok_or_else(|| EngineError::ExecutionError {
-                    message: format!("Tool '{}' not found", invocation.tool_name),
-                })?;
+        if !self.tools.contains_key(&invocation.tool_name) {
+            return Err(EngineError::ExecutionError {
+                message: format!("Tool '{}' not found", invocation.tool_name),
+            });
+        }
 
-        // TODO: Implement JSON Schema validation
-        // For now, just check if tool exists
+        if let Some(signature) = self.signatures.get(&invocation.tool_name) {
+            fct_validator::validate_tool_arguments(signature, &invocation.arguments).map_err(
+                |violation| EngineError::InvalidArguments {
+                    name: invocation.tool_name.clone(),
+                    violation,
+                },
+            )?;
+        }
         if !self.handlers.contains_key(&invocation.tool_name) {
             return Err(EngineError::ExecutionError {
                 message: format!("No handler registered for tool '{}'", invocation.tool_name),
@@ -151,8 +182,22 @@ impl ToolExecutor {
         host_profile_id: &str,
         effect_class: Option<&str>,
     ) -> EngineResult<ExecutionGuardDecision> {
-        let decision =
+        let registered_effect = self
+            .signatures
+            .get(&invocation.tool_name)
+            .and_then(|signature| signature.effect.as_deref());
+        let conflicting_effect = registered_effect.is_some() && registered_effect != effect_class;
+        let effect_class = registered_effect.or(effect_class);
+        let mut decision =
             evaluate_tool_call(policy, &invocation.tool_name, effect_class, computed_vars);
+        // A known deny remains F454. Conflicting evidence cannot produce ALLOW.
+        if conflicting_effect && decision.allowed {
+            decision = ToolPolicyDecision {
+                allowed: false,
+                policy_rule_id: None,
+                error_code: Some("F455".into()),
+            };
+        }
         let input_hash = tool_call_input_hash(
             &invocation.tool_name,
             &invocation.arguments,
@@ -186,6 +231,7 @@ impl ToolExecutor {
         host_profile_id: &str,
         effect_class: Option<&str>,
     ) -> EngineResult<(ToolResult, ExecutionGuardDecision)> {
+        self.validate_invocation(&invocation)?;
         let decision = self.evaluate_tool_call_guard(
             &invocation,
             policy,
@@ -224,12 +270,22 @@ impl ToolExecutor {
 
         // Execute handler
         match handler(&invocation) {
-            Ok(result) => Ok(ToolResult {
-                tool_name: invocation.tool_name.clone(),
-                result,
-                error: None,
-                invocation_id: invocation.invocation_id.clone(),
-            }),
+            Ok(result) => {
+                if let Some(signature) = self.signatures.get(&invocation.tool_name) {
+                    fct_validator::validate_tool_result(signature, &result).map_err(
+                        |violation| EngineError::InvalidResult {
+                            name: invocation.tool_name.clone(),
+                            violation,
+                        },
+                    )?;
+                }
+                Ok(ToolResult {
+                    tool_name: invocation.tool_name,
+                    result,
+                    error: None,
+                    invocation_id: invocation.invocation_id,
+                })
+            }
             Err(e) => Ok(ToolResult {
                 tool_name: invocation.tool_name.clone(),
                 result: ValueNode::Scalar(fct_ast::ScalarValue::Null),

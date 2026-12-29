@@ -355,6 +355,148 @@ fn scripted_turn_checks_every_call_before_dispatch() {
 }
 
 #[test]
+fn typed_turn_rejects_bad_second_arguments_before_the_first_handler() {
+    use serde_json::json;
+    let contract = CONTRACT.replace(
+        "city: string",
+        "order: struct { items: list<struct { count: int, active: bool }>, memo: string | null, tags: map<string, int> }"
+    );
+    let valid =
+        json!({"order": {"items": [{"count":2,"active":true}], "memo":null, "tags":{"a":1}}});
+    let mut script: serde_json::Value = serde_json::from_str(SCRIPT).unwrap();
+    let call = &mut script["turns"][0]["tool_calls"][0];
+    call["arguments"] = valid.clone();
+    let first = call.clone();
+    let case = Case::new("typed_valid", &contract, &script.to_string());
+    let (ok, stdout, _) = case.run("execution.json");
+    assert!(ok, "{stdout}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["dispatch_count"],
+        1
+    );
+
+    for (label, path, value) in [
+        ("missing", "/order", None),
+        ("extra", "/SENSITIVE_SENTINEL", Some(json!(true))),
+        ("wrong_type", "/order", Some(json!(false))),
+        ("nested_extra", "/order/extra", Some(json!(1))),
+        ("nullable_missing", "/order/memo", None),
+        ("union", "/order/memo", Some(json!(123))),
+        ("integer", "/order/items/0/count", Some(json!(2.5))),
+        (
+            "unsafe_integer",
+            "/order/items/0/count",
+            Some(json!(9007199254740992_i64)),
+        ),
+        (
+            "boolean",
+            "/order/items/0/active",
+            Some(json!("SENSITIVE_SENTINEL")),
+        ),
+        ("map", "/order/tags/a", Some(json!(false))),
+    ] {
+        let mut invalid = valid.clone();
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        let fields = invalid
+            .pointer_mut(parent)
+            .unwrap()
+            .as_object_mut()
+            .unwrap();
+        if let Some(value) = value {
+            fields.insert(key.into(), value);
+        } else {
+            fields.remove(key);
+        }
+        let mut second = first.clone();
+        second["id"] = json!("c2");
+        second["arguments"] = invalid;
+        script["turns"][0]["tool_calls"] = json!([first, second]);
+        let case = Case::new(&format!("typed_{label}"), &contract, &script.to_string());
+        let (ok, stdout, artifact) = case.run("execution.json");
+        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(report["dispatch_count"], 0, "{label}: {report}");
+        assert!(!ok);
+        assert_eq!(report["stop"], "invalid_arguments");
+        // An untrusted key is not a diagnostic label. Point to its container.
+        let reported = if matches!(label, "extra" | "nested_extra" | "map") {
+            parent
+        } else {
+            path
+        };
+        assert_eq!(report["contract_error"]["path"], reported);
+        assert_eq!(report["contract_error"]["tool"], "WeatherAPI.get_current");
+        assert!(!events(&artifact)
+            .iter()
+            .any(|event| event["op"] == "tool_call"));
+        assert!(!stdout.contains("SENSITIVE_SENTINEL"));
+        assert!(!artifact.to_string().contains("SENSITIVE_SENTINEL"));
+    }
+}
+
+#[test]
+fn typed_turn_checks_native_arguments_and_stops_before_guard() {
+    use serde_json::json;
+    for (provider, source) in [
+        ("openai-compat", RECORDED_OPENAI),
+        ("anthropic-messages", RECORDED_ANTHROPIC),
+    ] {
+        let mut recording: serde_json::Value = serde_json::from_str(source).unwrap();
+        let invalid = json!({"city":{"SENSITIVE_SENTINEL":1}});
+        let response = &mut recording["responses"][0];
+        if provider == "openai-compat" {
+            response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] =
+                json!(invalid.to_string());
+        } else {
+            response["content"][0]["input"] = invalid;
+        }
+        let case = Case::new(
+            &format!("typed_{provider}"),
+            CONTRACT,
+            &recording.to_string(),
+        );
+        let (ok, report, artifact) = run_provider(&case, provider, "execution.json");
+        assert!(!ok);
+        assert_eq!(report["dispatch_count"], 0);
+        assert_eq!(report["stop"], "invalid_arguments");
+        assert_eq!(report["contract_error"]["path"], "/city");
+        assert!(!events(&artifact).iter().any(|e| e["op"] == "tool_call"));
+        assert!(!report.to_string().contains("SENSITIVE_SENTINEL"));
+        assert!(!artifact.to_string().contains("SENSITIVE_SENTINEL"));
+    }
+}
+
+#[test]
+fn typed_turn_stops_on_bad_result_without_erasing_the_dispatch() {
+    let mut script: serde_json::Value = serde_json::from_str(SCRIPT_TWO_CALLS).unwrap();
+    script["tool_results"]["WeatherAPI.get_current"] = serde_json::Value::Null;
+    let case = Case::new("typed_result", CONTRACT, &script.to_string());
+    let (ok, stdout, artifact) = case.run("execution.json");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["dispatch_count"], 1, "{report}");
+    assert!(!ok);
+    assert_eq!(report["turns"], 1);
+    assert_eq!(report["stop"], "invalid_result");
+    assert_eq!(report["contract_error"]["path"], "");
+    assert_eq!(report["contract_error"]["actual"], "null");
+    assert_eq!(report["contract_error"]["expected"], "string");
+    assert_eq!(
+        events(&artifact)
+            .iter()
+            .filter(|e| e["op"] == "tool_call" && e["decision"] == "allowed")
+            .count(),
+        1
+    );
+    let nullable = CONTRACT.replace("-> string", "-> string | null");
+    let case = Case::new("typed_nullable", &nullable, &script.to_string());
+    let (ok, stdout, _) = case.run("execution.json");
+    assert!(ok, "{stdout}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["dispatch_count"],
+        2
+    );
+}
+
+#[test]
 fn every_turn_shares_one_hash_chain() {
     let case = Case::new("multiturn", CONTRACT, SCRIPT_TWO_CALLS);
     let (ok, _stdout, artifact) = case.run("execution.json");

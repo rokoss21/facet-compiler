@@ -14,7 +14,8 @@ use anyhow::{Context, Result};
 use fct_adapter::{AdapterError, AnthropicMessagesAdapter, OpenAiCompatAdapter, ProviderAdapter};
 use fct_ast::{FacetNode, OrderedMap, ScalarValue, ValueNode};
 use fct_engine::{
-    ExecutionGuardDecision, ExecutionMode, ToolDefinition, ToolExecutor, ToolInvocation,
+    EngineError, ExecutionGuardDecision, ExecutionMode, ToolDefinition, ToolExecutor,
+    ToolInvocation,
 };
 use fct_render::{CanonicalMessage, CanonicalPayload, Content, GuardDecision};
 use serde::{Deserialize, Serialize};
@@ -159,15 +160,30 @@ pub enum AgentStop {
     /// The model answered without asking for more tools.
     Completed,
     /// The guard denied a call (§16.6.6, F454).
-    PolicyDenied { name: String },
+    PolicyDenied {
+        name: String,
+    },
     /// The guard could not reach a deterministic decision (F455).
-    GuardUndecidable { name: String },
+    GuardUndecidable {
+        name: String,
+    },
     /// An adapter rejected the whole provider turn before any call could execute.
-    ProviderRejected { reason: String },
+    ProviderRejected {
+        reason: String,
+    },
     /// Neither a successful text completion nor a provider refusal.
     RecordingExhausted,
     /// The recording did not supply a handler for an exposed tool.
     MissingHandler,
+    InvalidArguments {
+        name: String,
+        violation: fct_validator::ToolViolation,
+    },
+    InvalidResult {
+        name: String,
+        violation: fct_validator::ToolViolation,
+    },
+    HandlerFailed,
     /// The turn limit was reached first.
     MaxTurns,
 }
@@ -219,7 +235,12 @@ fn preflight_turn(
         };
         executor
             .validate_invocation(&invocation)
-            .map_err(|_| AgentStop::MissingHandler)?;
+            .map_err(|err| match err {
+                EngineError::InvalidArguments { name, violation } => {
+                    AgentStop::InvalidArguments { name, violation }
+                }
+                _ => AgentStop::MissingHandler,
+            })?;
         prepared.push(invocation);
     }
     Ok(prepared)
@@ -315,14 +336,17 @@ pub fn drive(
         let signature = signatures
             .get(name)
             .context("exposed tool lacks a declaration")?;
-        executor.register_tool(ToolDefinition {
-            name: name.clone(),
-            description: tool.description.clone(),
-            input_schema: serde_json::to_value(&tool.parameters)?,
-            output_schema: Some(fct_render::type_node_to_json_schema(
-                &signature.return_type,
-            )?),
-        })?;
+        executor.register_interface_tool(
+            ToolDefinition {
+                name: name.clone(),
+                description: tool.description.clone(),
+                input_schema: serde_json::to_value(&tool.parameters)?,
+                output_schema: Some(fct_render::type_node_to_json_schema(
+                    &signature.return_type,
+                )?),
+            },
+            signature,
+        )?;
         let Some(result) = tool_results.get(name) else {
             continue;
         };
@@ -396,9 +420,17 @@ pub fn drive(
                 break;
             }
 
-            let result = executor
-                .execute(invocation)
-                .with_context(|| format!("tool {name} failed"))?;
+            let result = match executor.execute(invocation) {
+                Ok(result) if result.error.is_none() => result,
+                Err(EngineError::InvalidResult { name, violation }) => {
+                    stop = AgentStop::InvalidResult { name, violation };
+                    break;
+                }
+                _ => {
+                    stop = AgentStop::HandlerFailed;
+                    break;
+                }
+            };
 
             info!("turn {}: {} -> ok", turn, name);
 
@@ -543,6 +575,9 @@ pub fn execute_agent(
         AgentStop::ProviderRejected { .. } => "provider_rejected".to_string(),
         AgentStop::RecordingExhausted => "recording_exhausted".to_string(),
         AgentStop::MissingHandler => "missing_handler".to_string(),
+        AgentStop::InvalidArguments { .. } => "invalid_arguments".to_string(),
+        AgentStop::InvalidResult { .. } => "invalid_result".to_string(),
+        AgentStop::HandlerFailed => "handler_failed".to_string(),
         AgentStop::PolicyDenied { name } => format!("policy_denied:{name}"),
         AgentStop::GuardUndecidable { name } => format!("guard_undecidable:{name}"),
     };
@@ -553,6 +588,13 @@ pub fn execute_agent(
             "turns": outcome.turns,
             "dispatch_count": outcome.dispatch_count,
             "stop": stop,
+            "contract_error": match &outcome.stop {
+                AgentStop::InvalidArguments { name, violation } | AgentStop::InvalidResult { name, violation } =>
+                    Some(serde_json::json!({
+                        "tool": name, "path": violation.path, "expected": violation.expected, "actual": violation.actual
+                    })),
+                _ => None,
+            },
             "provider_error": match &outcome.stop {
                 AgentStop::ProviderRejected { reason } => Some(reason),
                 _ => None,
@@ -567,6 +609,11 @@ pub fn execute_agent(
     // The artifact is written first: a denied run is exactly the case where the
     // provenance record matters most.
     match outcome.stop {
+        AgentStop::InvalidArguments { name, violation }
+        | AgentStop::InvalidResult { name, violation } => {
+            Err(anyhow::anyhow!("{stop} for {name}: {violation}"))
+        }
+        AgentStop::HandlerFailed => Err(anyhow::anyhow!("recorded tool handler failed")),
         AgentStop::MissingHandler => Err(anyhow::anyhow!("missing recorded tool handler")),
         AgentStop::RecordingExhausted => Err(anyhow::anyhow!(
             "recording exhausted at turn {}",

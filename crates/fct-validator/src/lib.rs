@@ -59,12 +59,14 @@ use fct_ast::FacetDocument;
 pub mod checker;
 pub mod constraints;
 pub mod errors;
+mod interface;
 pub mod types;
 
 // Re-export public API
 pub use checker::{runtime_value_matches_type, TypeChecker, ValidationProfile};
 pub use constraints::TypeConstraints;
 pub use errors::{ValidationError, ValidationResult};
+pub use interface::{validate_tool_arguments, validate_tool_result, ToolViolation};
 pub use types::{
     AudioType, EmbeddingType, FacetType, ImageType, MultimodalType, PrimitiveType, StructField,
 };

@@ -1144,7 +1144,7 @@ fn matcher_matches(pattern: &str, value: &str) -> bool {
     }
 }
 
-fn is_valid_effect_class(effect: &str) -> bool {
+pub(crate) fn is_valid_effect_class(effect: &str) -> bool {
     matches!(
         effect,
         "read" | "write" | "external" | "payment" | "filesystem" | "network"
