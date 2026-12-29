@@ -1,4 +1,8 @@
 {
+  "38ad7a578cfd0b53": {
+    "tests": ["agent_loop_tests::scripted_turn_cannot_call_hidden_or_unhandled_tools", "agent_loop_tests::disabled_system_does_not_steal_the_following_tool_reference"],
+    "note": "Section 16.6.4: literal and computed false gates omit message_emit and tool_expose, without hiding the next enabled system's tools."
+  },
   "110bf47fcc09a0d4": {
     "tests": ["agent_loop_tests::tool_defaults_cannot_grant_dispatch_without_a_matching_allow"],
     "note": "Section 16.6.3: write, payment and filesystem attempts without a matched call rule enter zero handlers, including under permissive document defaults."

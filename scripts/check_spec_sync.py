@@ -34,7 +34,7 @@ def main():
     with TemporaryDirectory() as tmp:
         for name, command in [
             ("requirements.json", ["scripts/extract_requirements.py", str(spec), "--out"]),
-            ("coverage-report.md", ["scripts/conformance_coverage.py", "--baseline", "65", "--markdown"]),
+            ("coverage-report.md", ["scripts/conformance_coverage.py", "--baseline", "66", "--markdown"]),
         ]:
             generated = Path(tmp) / name
             result = subprocess.run([sys.executable, *command, str(generated)], cwd=ROOT)

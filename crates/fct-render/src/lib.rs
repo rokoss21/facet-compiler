@@ -142,6 +142,7 @@ impl Renderer {
         let mut assistant_messages: Vec<CanonicalMessage> = Vec::new();
         let effective_policy = collect_effective_policy(document);
         let mut message_guard_decisions: Vec<GuardDecision> = Vec::new();
+        let mut system_included = Vec::new();
 
         // Process allocated sections in canonical order
         for section_result in &allocation.sections {
@@ -149,6 +150,8 @@ impl Renderer {
 
             match section_role_for_section(section) {
                 Some("system") => {
+                    // Keep an entry even for a dropped or policy-denied system section.
+                    system_included.push(false);
                     if section_result.final_size > 0 {
                         let guard = evaluate_message_emit(
                             effective_policy.as_ref(),
@@ -183,6 +186,7 @@ impl Renderer {
                         }
 
                         let content = render_value_node(&section.content)?;
+                        *system_included.last_mut().unwrap() = true;
                         system_messages.push(CanonicalMessage {
                             role: "system".to_string(),
                             content,
@@ -329,8 +333,13 @@ impl Renderer {
         payload.messages.extend(assistant_messages);
 
         // Extract tool definitions from @interface blocks
-        let (tools, mut tool_guard_decisions) =
-            extract_tools_with_guard(document, &mode, &host_profile_id, computed_vars.as_ref())?;
+        let (tools, mut tool_guard_decisions) = extract_included_tools(
+            document,
+            &mode,
+            &host_profile_id,
+            computed_vars.as_ref(),
+            Some(&system_included),
+        )?;
         payload.tools = tools;
         let mut guard_decisions = Vec::new();
         guard_decisions.append(&mut message_guard_decisions);
@@ -774,18 +783,22 @@ fn section_role_for_section(section: &fct_engine::Section) -> Option<&str> {
     section_role(&section.id)
 }
 
-/// Extract tool definitions from @interface blocks in the document
-#[allow(dead_code)]
-fn extract_tools(document: &FacetDocument) -> Result<Vec<ToolDefinition>, RenderError> {
-    let (tools, _) = extract_tools_with_guard(document, "exec", "local.default.v1", None)?;
-    Ok(tools)
-}
-
+#[cfg(test)]
 fn extract_tools_with_guard(
     document: &FacetDocument,
     mode: &str,
     host_profile_id: &str,
     computed_vars: Option<&HashMap<String, ValueNode>>,
+) -> Result<(Vec<ToolDefinition>, Vec<GuardDecision>), RenderError> {
+    extract_included_tools(document, mode, host_profile_id, computed_vars, None)
+}
+
+fn extract_included_tools(
+    document: &FacetDocument,
+    mode: &str,
+    host_profile_id: &str,
+    computed_vars: Option<&HashMap<String, ValueNode>>,
+    system_included: Option<&[bool]>,
 ) -> Result<(Vec<ToolDefinition>, Vec<GuardDecision>), RenderError> {
     let mut tools = Vec::new();
     let mut guard_decisions = Vec::new();
@@ -793,9 +806,28 @@ fn extract_tools_with_guard(
     let mut referenced_interfaces = HashSet::new();
     let mut has_tool_refs = false;
     let effective_policy = collect_effective_policy(document);
+    let mut included = system_included.map(|flags| flags.iter());
 
     for node in &document.blocks {
         if let FacetNode::System(system_block) = node {
+            // Layout omits when=false blocks entirely; they must not consume
+            // another system's slot, even when the two share the same id.
+            let gates = system_block.attributes.get("when").into_iter().chain(
+                system_block.body.iter().filter_map(|node| match node {
+                    BodyNode::KeyValue(kv) if kv.key == "when" => Some(&kv.value),
+                    _ => None,
+                }),
+            );
+            let mut enabled = true;
+            for gate in gates {
+                enabled &= eval_policy_cond(gate, computed_vars).map_err(|_| {
+                    RenderError::ConversionError("F451: invalid system gate".into())
+                })?;
+            }
+            let visible = enabled
+                && included
+                    .as_mut()
+                    .is_none_or(|flags| flags.next() == Some(&true));
             for body in &system_block.body {
                 let BodyNode::KeyValue(kv) = body else {
                     continue;
@@ -804,6 +836,11 @@ fn extract_tools_with_guard(
                     continue;
                 }
 
+                // Empty/hidden explicit references must not fall back to all interfaces.
+                has_tool_refs = true;
+                if !visible {
+                    continue;
+                }
                 let entries = match &kv.value {
                     ValueNode::List(items) => items,
                     _ => {
@@ -812,7 +849,6 @@ fn extract_tools_with_guard(
                         ))
                     }
                 };
-                has_tool_refs = true;
                 for item in entries {
                     match item {
                         ValueNode::Variable(name) => {
@@ -908,8 +944,8 @@ fn extract_tools_with_guard(
     Ok((tools, guard_decisions))
 }
 
-/// Convert FACET TypeNode to JSON schema
-fn type_node_to_json_schema(
+/// Convert a validated interface parameter or return type to JSON Schema.
+pub fn type_node_to_json_schema(
     type_node: &fct_ast::TypeNode,
 ) -> Result<serde_json::Value, RenderError> {
     match type_node {

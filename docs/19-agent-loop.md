@@ -48,12 +48,16 @@ Each turn:
 
 1. the client returns an answer for the current canonical payload
 2. no tool calls → the run completes with that text
-3. otherwise, for each call: the declared `effect` is looked up from
-   `@interface`, the guard decides, and only then does the tool execute
-4. the result enters the next turn's context
+3. check the entire call list for nonblank, unique IDs, exposed tools and
+   available mock handlers before invoking the first one
+4. in recorded order, evaluate policy using each declared effect immediately
+   before the corresponding call; put the result in the next turn's context
 
-Tools are registered from the contract's own `@interface` blocks, so a call to
-something the contract never declared has nowhere to land.
+Only tools in the rendered request are registered. Supplying a result for
+a hidden name cannot expose it. A missing handler stops the run with
+`missing_handler`. An unknown or hidden call stops it with `provider_rejected`.
+Neither reaches a handler for that turn. A later policy denial, in contrast,
+does not undo calls already authorized and executed.
 
 ## What lands in the artifact
 

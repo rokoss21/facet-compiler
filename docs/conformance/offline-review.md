@@ -22,7 +22,7 @@ an OS sandbox. The following are required controls, not all implemented.
 
 | Threat | Required check | Evidence or remaining blocker |
 | --- | --- | --- |
-| Direct call or hidden tool | Only an exposed, typed proposal can enter a guarded handler. | The CLI checks policy, but public Rust `execute` / `execute_batch` are not enforcement boundaries. GUARD-01/02: prevent bypass and test the full turn, including scripted calls. |
+| Direct call or hidden tool | Only an exposed, typed proposal can enter a guarded handler. | CLI tests reject hidden and unhandled calls before dispatch. Public Rust `execute` / `execute_batch` are not enforcement boundaries (GUARD-01). |
 | Schema or registry replacement | Bind identity, schema and effect from the selected contract, not provider text. Reject unsupported mappings. | Adapter fixtures reject unknown names. TYPE and GUARD-04: validate arguments and results against the same descriptor, pin the registry across dispatch. |
 | Prompt or result injection | A claimed approval never changes host authority. Deny unmatched calls even with permissive document defaults. | `tests/agent_loop_tests.rs` and `tests/guard_defaults_tests.rs` count actual entries. Trusted actor, state and predicates still require SPEC-05. |
 | Incomplete or failed answer | Decode the entire recorded turn before considering dispatch. | ADP-01/02: both recorded profiles reject a broken second call or failing terminal status, including a plausible payment request. Not a live or streaming test. |
@@ -49,7 +49,9 @@ contradictory recorded provider turn stops without dispatching any call
 from that turn. Supply complete, correctly correlated answers rather than
 relying on fallback arguments or the first choice. An exhausted recording
 now exits unsuccessfully with a summary and the decisions so far. For
-guarded execution, replace permissive contract defaults with scoped
+scripted calls, supply unique, nonblank IDs and handlers for the exposed
+tools you call. References in omitted system blocks no longer grant
+visibility. For guarded execution, replace permissive contract defaults with scoped
 `allow` rules. A separate `tool_expose` rule is not a call grant. Existing
 explicit deny rules still win.
 

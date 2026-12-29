@@ -18,7 +18,7 @@ use fct_engine::{
 };
 use fct_render::{CanonicalMessage, CanonicalPayload, Content, GuardDecision};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::{
@@ -166,6 +166,8 @@ pub enum AgentStop {
     ProviderRejected { reason: String },
     /// Neither a successful text completion nor a provider refusal.
     RecordingExhausted,
+    /// The recording did not supply a handler for an exposed tool.
+    MissingHandler,
     /// The turn limit was reached first.
     MaxTurns,
 }
@@ -185,26 +187,42 @@ pub struct AgentOutcome {
     pub stop: AgentStop,
 }
 
-/// Look up the declared effect class for `Interface.fn` (§13.1, §16.5.2).
-///
-/// The guard needs it before the call is initiated; an unknown tool has no
-/// declared effect and therefore no non-null class, which the guard treats as
-/// unsafe (§16.4.3).
-fn declared_effect(document: &fct_ast::FacetDocument, canonical_name: &str) -> Option<String> {
-    let (interface_name, fn_name) = canonical_name.split_once('.')?;
-    for node in &document.blocks {
-        if let FacetNode::Interface(interface) = node {
-            if interface.name != interface_name {
-                continue;
-            }
-            for function in &interface.functions {
-                if function.name == fn_name {
-                    return function.effect.clone();
-                }
-            }
+fn preflight_turn(
+    calls: Vec<ToolCallRequest>,
+    executor: &ToolExecutor,
+) -> Result<Vec<ToolInvocation>, AgentStop> {
+    let mut ids = HashSet::new();
+    let mut prepared = Vec::with_capacity(calls.len());
+    for call in calls {
+        if !call
+            .id
+            .as_ref()
+            .is_some_and(|id| !id.trim().is_empty() && ids.insert(id.clone()))
+        {
+            return Err(AgentStop::ProviderRejected {
+                reason: "invalid_call_id".into(),
+            });
         }
+        if executor.get_tool(&call.name).is_none() {
+            return Err(AgentStop::ProviderRejected {
+                reason: "unknown_tool_call".into(),
+            });
+        }
+        let invocation = ToolInvocation {
+            tool_name: call.name,
+            arguments: call
+                .arguments
+                .into_iter()
+                .map(|(key, value)| (key, json_to_value_node(&value)))
+                .collect(),
+            invocation_id: call.id,
+        };
+        executor
+            .validate_invocation(&invocation)
+            .map_err(|_| AgentStop::MissingHandler)?;
+        prepared.push(invocation);
     }
-    None
+    Ok(prepared)
 }
 
 fn json_to_value_node(value: &serde_json::Value) -> ValueNode {
@@ -281,27 +299,33 @@ pub fn drive(
 
     let mut executor = ToolExecutor::new();
 
-    // Register every tool the contract declares, so a call to something the
-    // contract never declared fails as an unknown tool rather than silently
-    // finding a handler.
+    // A GuardDecision records permission, not whether a handler actually ran.
+    let dispatch_count = Arc::new(AtomicUsize::new(0));
+    let mut signatures = HashMap::new();
     for node in &document.blocks {
         if let FacetNode::Interface(interface) = node {
             for function in &interface.functions {
-                executor
-                    .register_tool(ToolDefinition {
-                        name: format!("{}.{}", interface.name, function.name),
-                        description: format!("Declared by @interface {}", interface.name),
-                        input_schema: serde_json::json!({ "type": "object" }),
-                        output_schema: None,
-                    })
-                    .map_err(|e| anyhow::anyhow!("failed to register tool: {}", e))?;
+                signatures.insert(format!("{}.{}", interface.name, function.name), function);
             }
         }
     }
-
-    // A GuardDecision records permission, not whether a handler actually ran.
-    let dispatch_count = Arc::new(AtomicUsize::new(0));
-    for (name, result) in tool_results {
+    // A mock result or a declaration alone must never widen canonical.tools.
+    for tool in &payload.tools {
+        let name = &tool.name;
+        let signature = signatures
+            .get(name)
+            .context("exposed tool lacks a declaration")?;
+        executor.register_tool(ToolDefinition {
+            name: name.clone(),
+            description: tool.description.clone(),
+            input_schema: serde_json::to_value(&tool.parameters)?,
+            output_schema: Some(fct_render::type_node_to_json_schema(
+                &signature.return_type,
+            )?),
+        })?;
+        let Some(result) = tool_results.get(name) else {
+            continue;
+        };
         let value = json_to_value_node(result);
         let counter = Arc::clone(&dispatch_count);
         executor
@@ -339,18 +363,16 @@ pub fn drive(
             break;
         }
 
-        for call in &answer.tool_calls {
-            let effect = declared_effect(&document, &call.name);
-            let mut arguments = HashMap::new();
-            for (key, value) in &call.arguments {
-                arguments.insert(key.clone(), json_to_value_node(value));
+        let prepared = match preflight_turn(answer.tool_calls, &executor) {
+            Ok(prepared) => prepared,
+            Err(reason) => {
+                stop = reason;
+                break;
             }
-
-            let invocation = ToolInvocation {
-                tool_name: call.name.clone(),
-                arguments,
-                invocation_id: call.id.clone(),
-            };
+        };
+        for invocation in prepared {
+            let name = invocation.tool_name.clone();
+            let effect = signatures[&name].effect.as_deref();
 
             // The guard decides before anything external happens (§16.6.1a).
             let decision = executor.evaluate_tool_call_guard(
@@ -359,43 +381,39 @@ pub fn drive(
                 Some(&computed_vars),
                 mode,
                 &payload.metadata.host_profile_id,
-                effect.as_deref(),
+                effect,
             )?;
             let denied = decision.decision == "denied";
             let undecidable = decision.error_code.as_deref() == Some("F455");
             decisions.push(engine_decision_to_render(decision));
 
             if undecidable {
-                stop = AgentStop::GuardUndecidable {
-                    name: call.name.clone(),
-                };
+                stop = AgentStop::GuardUndecidable { name };
                 break;
             }
             if denied {
-                stop = AgentStop::PolicyDenied {
-                    name: call.name.clone(),
-                };
+                stop = AgentStop::PolicyDenied { name };
                 break;
             }
 
             let result = executor
                 .execute(invocation)
-                .with_context(|| format!("tool {} failed", call.name))?;
+                .with_context(|| format!("tool {name} failed"))?;
 
-            info!("turn {}: {} -> ok", turn, call.name);
+            info!("turn {}: {} -> ok", turn, name);
 
             // Tool output enters the next turn as context. Canonical roles are
             // system/user/assistant (§12.3), so a result is carried as a user
             // message; the loop shape is host-defined, the roles are not.
             payload.messages.push(CanonicalMessage {
                 role: "assistant".to_string(),
-                content: Content::Text(format!("[tool_call] {}", call.name)),
+                content: Content::Text(format!("[tool_call] {name}")),
             });
             payload.messages.push(CanonicalMessage {
                 role: "user".to_string(),
                 content: Content::Text(format!(
                     "[tool_result] {} {}",
-                    call.name,
+                    name,
                     value_preview(&result.result)
                 )),
             });
@@ -524,6 +542,7 @@ pub fn execute_agent(
         AgentStop::MaxTurns => "max_turns".to_string(),
         AgentStop::ProviderRejected { .. } => "provider_rejected".to_string(),
         AgentStop::RecordingExhausted => "recording_exhausted".to_string(),
+        AgentStop::MissingHandler => "missing_handler".to_string(),
         AgentStop::PolicyDenied { name } => format!("policy_denied:{name}"),
         AgentStop::GuardUndecidable { name } => format!("guard_undecidable:{name}"),
     };
@@ -548,6 +567,7 @@ pub fn execute_agent(
     // The artifact is written first: a denied run is exactly the case where the
     // provenance record matters most.
     match outcome.stop {
+        AgentStop::MissingHandler => Err(anyhow::anyhow!("missing recorded tool handler")),
         AgentStop::RecordingExhausted => Err(anyhow::anyhow!(
             "recording exhausted at turn {}",
             outcome.turns

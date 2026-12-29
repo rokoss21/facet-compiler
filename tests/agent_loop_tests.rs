@@ -230,6 +230,131 @@ fn tool_defaults_cannot_grant_dispatch_without_a_matching_allow() {
 }
 
 #[test]
+fn scripted_turn_cannot_call_hidden_or_unhandled_tools() {
+    let denied = CONTRACT.replace(
+        "@policy",
+        r#"@policy
+  deny: [{ op: "tool_expose", name: "WeatherAPI.get_current" }]"#,
+    );
+    let gated = CONTRACT.replace("@system", "@system(when=false)");
+    let excluded = CONTRACT.replace("tools: [$WeatherAPI]", "tools: []");
+    let blocked = CONTRACT.replace(
+        "@policy",
+        r#"@policy
+  deny: [{ op: "message_emit", name: "system#1" }]"#,
+    );
+    let no_handler = SCRIPT.replace(r#""WeatherAPI.get_current": "Rain, 11C""#, "");
+    for (label, contract, script, reason) in [
+        ("denied", denied.as_str(), SCRIPT, "unknown_tool_call"),
+        ("gated", &gated, SCRIPT, "unknown_tool_call"),
+        ("excluded", &excluded, SCRIPT, "unknown_tool_call"),
+        ("blocked", &blocked, SCRIPT, "unknown_tool_call"),
+        ("unhandled", CONTRACT, &no_handler, "missing_handler"),
+    ] {
+        let case = Case::new(&format!("hidden_{label}"), contract, script);
+        let (ok, stdout, artifact) = case.run("execution.json");
+        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(report["dispatch_count"], 0, "{label}: {report}");
+        assert!(!ok);
+        if reason == "missing_handler" {
+            assert_eq!(report["stop"], reason);
+            assert!(report["provider_error"].is_null());
+        } else {
+            assert_eq!(report["stop"], "provider_rejected");
+            assert_eq!(report["provider_error"], reason, "{label}");
+        }
+        let log = events(&artifact);
+        assert!(!log.iter().any(|e| e["op"] == "tool_call"));
+        if matches!(label, "gated" | "excluded" | "blocked") {
+            assert!(!log.iter().any(|e| e["op"] == "tool_expose"));
+        }
+        if label == "gated" {
+            assert!(!log
+                .iter()
+                .any(|e| e["op"] == "message_emit" && e["name"] == "system#1"));
+        }
+        if label == "denied" {
+            assert!(log
+                .iter()
+                .any(|e| e["op"] == "tool_expose" && e["decision"] == "denied"));
+        }
+    }
+}
+
+#[test]
+fn disabled_system_does_not_steal_the_following_tool_reference() {
+    let contract = CONTRACT.replace(
+        "@system",
+        r#"@vars
+  enabled: false
+@interface Hidden
+  fn read() -> string (effect="read")
+@system
+  when: $enabled
+  tools: [$Hidden]
+  content: "Hidden"
+@system"#,
+    );
+    let case = Case::new("system_refs", &contract, SCRIPT);
+    let (ok, stdout, artifact) = case.run("execution.json");
+    assert!(ok, "{stdout}");
+    let log = events(&artifact);
+    assert!(!log
+        .iter()
+        .any(|e| e["name"] == "Hidden.read" || e["name"] == "system#1"));
+    assert!(log.iter().any(|e| e["name"] == "system#2"));
+    assert!(log
+        .iter()
+        .any(|e| e["op"] == "tool_expose" && e["name"] == "WeatherAPI.get_current"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["dispatch_count"],
+        1
+    );
+}
+
+#[test]
+fn scripted_turn_checks_every_call_before_dispatch() {
+    use serde_json::json;
+
+    let mut script: serde_json::Value = serde_json::from_str(SCRIPT).unwrap();
+    let first = script["turns"][0]["tool_calls"][0].clone();
+    let second = json!({"id":"c2","name":"WeatherAPI.get_current","arguments":{"city":"Vilnius"}});
+    for (label, key, value) in [
+        ("unknown", "name", json!("SENSITIVE_SENTINEL")),
+        ("duplicate", "id", json!("c1")),
+        ("missing_id", "id", json!(null)),
+        ("blank_id", "id", json!(" ")),
+    ] {
+        let mut invalid = second.clone();
+        invalid[key] = value;
+        script["turns"][0]["tool_calls"] = json!([first, invalid]);
+        let case = Case::new(&format!("batch_{label}"), CONTRACT, &script.to_string());
+        let (ok, stdout, artifact) = case.run("execution.json");
+        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(report["dispatch_count"], 0, "{label}: {report}");
+        assert!(!ok);
+        assert_eq!(report["stop"], "provider_rejected");
+        assert!(!events(&artifact).iter().any(|e| e["op"] == "tool_call"));
+        assert!(!stdout.contains("SENSITIVE_SENTINEL"));
+        assert!(!artifact.to_string().contains("SENSITIVE_SENTINEL"));
+    }
+
+    script["turns"][0]["tool_calls"] = json!([first, second]);
+    let batch = Case::new("batch_valid", CONTRACT, &script.to_string());
+    let (ok, stdout, artifact) = batch.run("execution.json");
+    assert!(ok, "{stdout}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["dispatch_count"],
+        2
+    );
+    let sequential = Case::new("batch_sequential", CONTRACT, SCRIPT_TWO_CALLS);
+    let (ok, _, reference) = sequential.run("execution.json");
+    assert!(ok);
+    assert_eq!(events(&artifact), events(&reference));
+    assert_eq!(head(&artifact), head(&reference));
+}
+
+#[test]
 fn every_turn_shares_one_hash_chain() {
     let case = Case::new("multiturn", CONTRACT, SCRIPT_TWO_CALLS);
     let (ok, _stdout, artifact) = case.run("execution.json");
