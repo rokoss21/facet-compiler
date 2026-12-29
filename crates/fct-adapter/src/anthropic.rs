@@ -1,8 +1,9 @@
 //! Native Anthropic Messages translation for recorded, client-tool turns.
-//! No HTTP, streaming, thinking-block replay or server tools are implemented here.
+//! No HTTP, streaming or server tools are implemented here.
+use crate::continuation::AssistantBlock;
 use crate::{
     mangle_tool_name, rejected_turn, AdapterError, AdapterResult, CanonicalToolCall,
-    ProviderAdapter, ProviderTurn, ToolNameMap,
+    ProviderAdapter, ToolNameMap, TurnEnvelope,
 };
 use fct_render::{CanonicalPayload, Content, ContentItem};
 use serde_json::{json, Value};
@@ -52,6 +53,10 @@ impl AnthropicMessagesAdapter {
 }
 
 impl ProviderAdapter for AnthropicMessagesAdapter {
+    fn turn_profile(&self) -> Option<crate::TurnProfile> {
+        Some(crate::TurnProfile::Messages)
+    }
+
     fn provider_id(&self) -> &str {
         &self.provider_id
     }
@@ -117,11 +122,11 @@ impl ProviderAdapter for AnthropicMessagesAdapter {
         Ok(request)
     }
 
-    fn parse_response(
+    fn parse_turn(
         &self,
         canonical: &CanonicalPayload,
         response: &Value,
-    ) -> AdapterResult<ProviderTurn> {
+    ) -> AdapterResult<TurnEnvelope> {
         // Read terminal status first. Even a perfectly formed earlier tool block
         // must never escape a failed or incomplete turn into the execution loop.
         crate::check_envelope(self.provider_id(), response)?;
@@ -146,18 +151,30 @@ impl ProviderAdapter for AnthropicMessagesAdapter {
             .get("content")
             .and_then(Value::as_array)
             .ok_or_else(|| AdapterError::MalformedResponse("missing content block array".into()))?;
-        let mut text = None;
-        let mut calls = Vec::new();
+        let mut ordered = Vec::with_capacity(blocks.len());
+        let mut has_text = false;
         let mut ids = HashSet::new();
         for block in blocks {
+            let fields = block.as_object().map_or(0, |object| object.len());
+            let nonblank = |key: &str| block[key].as_str().is_some_and(|s| !s.trim().is_empty());
             match block.get("type").and_then(Value::as_str) {
-                Some("text") => {
+                // Only the session retains these blocks. Never expose them as display text.
+                Some("thinking")
+                    if fields == 3 && block["thinking"].is_string() && nonblank("signature") =>
+                {
+                    ordered.push(AssistantBlock::Protected(block.clone()));
+                }
+                Some("redacted_thinking") if fields == 2 && nonblank("data") => {
+                    ordered.push(AssistantBlock::Protected(block.clone()));
+                }
+                Some("text") if fields == 2 => {
                     let part = block.get("text").and_then(Value::as_str).ok_or_else(|| {
                         AdapterError::MalformedResponse("missing text in content block".into())
                     })?;
-                    text.get_or_insert_with(String::new).push_str(part);
+                    has_text |= !part.is_empty();
+                    ordered.push(AssistantBlock::Text(part.to_owned()));
                 }
-                Some("tool_use") => {
+                Some("tool_use") if fields == 4 => {
                     let provider_name =
                         block.get("name").and_then(Value::as_str).ok_or_else(|| {
                             AdapterError::MalformedResponse("missing tool_use name".into())
@@ -186,11 +203,14 @@ impl ProviderAdapter for AnthropicMessagesAdapter {
                                 "tool_use input must be an object".into(),
                             )
                         })?;
-                    calls.push(CanonicalToolCall {
-                        name: name.into(),
-                        arguments,
-                        id: Some(id.into()),
-                    });
+                    ordered.push(AssistantBlock::Call(
+                        CanonicalToolCall {
+                            name: name.into(),
+                            arguments,
+                            id: Some(id.into()),
+                        },
+                        block.clone(),
+                    ));
                 }
                 _ => {
                     return Err(AdapterError::MalformedResponse(
@@ -199,19 +219,16 @@ impl ProviderAdapter for AnthropicMessagesAdapter {
                 }
             }
         }
-        if (stop == "tool_use") != !calls.is_empty() {
+        if (stop == "tool_use") == ids.is_empty() {
             return Err(AdapterError::MalformedResponse(
                 "stop_reason disagrees with tool_use blocks".into(),
             ));
         }
-        if stop == "end_turn" && text.as_deref().unwrap_or_default().is_empty() {
+        if stop == "end_turn" && !has_text {
             return Err(AdapterError::MalformedResponse(
                 "empty completed turn".into(),
             ));
         }
-        Ok(ProviderTurn {
-            text,
-            tool_calls: calls,
-        })
+        Ok(TurnEnvelope { blocks: ordered })
     }
 }

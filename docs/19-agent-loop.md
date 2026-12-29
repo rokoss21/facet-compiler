@@ -19,6 +19,7 @@ single compile-and-stop invocation, which is why the loop lives here.
 ```rust
 pub trait ModelClient {
     fn complete(&mut self, turn: usize, request: &CanonicalPayload) -> Result<ModelTurn, ClientError>;
+    fn finish(&mut self, replies: &[ToolReply]) -> Result<(), AdapterError>;
 }
 ```
 
@@ -46,13 +47,16 @@ facet-fct agent --input contract.facet --script turns.json --artifact execution.
 
 Each turn:
 
-1. the client returns an answer for the current canonical payload
+1. read the next answer for the original request and any completed exchanges
 2. no tool calls → the run completes with that text
-3. check the entire call list for nonblank, unique IDs, exposed tools,
+3. check the entire call list for nonblank, session-unique IDs, exposed tools,
    FTS argument types and available mock handlers before invoking the first one
 4. in recorded order, evaluate policy using each declared effect and append
    the decision to the in-memory log before dispatch. Check the return type
-   before using the result.
+   before using the result
+5. only after all calls succeed, pass the typed replies to `finish` in call
+   order. The provider client creates a native continuation. The scripted
+   client already has a fixed next answer and sends nothing.
 
 Only tools in the rendered request are registered. Supplying a result for
 a hidden name cannot expose it. A missing handler stops the run with
@@ -145,10 +149,9 @@ over `hash_chain.head` is only meaningful if the head is reproducible.
 
 - `F455` means the guard could not decide or record the decision. A known
   policy denial is `F454`. Neither grants permission to call the handler.
-- Tool results are appended to the rendered payload as messages. A turn is
-  therefore a patched payload rather than a recompiled contract — acceptable for
-  provenance, but the next step is to feed results back through the document so
-  every turn is a compiled artifact in its own right.
+- The original Canonical JSON is unchanged. Native history is separate;
+  the host does not yet recompile or budget subsequent exchanges. The
+  Appendix F chain records guard decisions, not tool results or delivery.
 - `ScriptedClient` and `RecordedProviderClient` are offline clients. The latter
   supports OpenAI-compatible and native Anthropic Messages recordings, but
   neither makes network calls. See [Provider adapters](20-adapters.md).

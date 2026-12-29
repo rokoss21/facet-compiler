@@ -107,6 +107,38 @@ not the raw provider error. The summary is not a provenance event.
 Run `python3 scripts/demo_provider_rejection.py target/debug/facet-fct` after
 `cargo build --bin facet-fct` to compare guard events with mock dispatches.
 
+## Recorded tool continuations
+
+The review build implements [RFC 0004, facet.turn/1](https://github.com/rokoss21/facet-standard/tree/b441efc658baa7be19d9c215bf088476a51e19de/rfcs/0004-turn-envelope).
+This is a host proposal, not a change to FACET v2.1.3. A `ToolSession`
+owns one adapter, model and immutable canonical base. Changing targets
+requires a new session. Never log the native request: it may contain
+protected provider data.
+
+1. Read `request()`. Decode the recorded response with `decode_json` and
+   pass it to `accept`. The returned text and calls are for display and
+   dispatch, not for reconstructing history.
+2. Validate and authorize calls in the host. Give `finish` one typed reply
+   per call, in order. Missing, extra, swapped or reused IDs stop the session.
+   No partial exchange becomes a request. Earlier effects are not rolled back.
+3. Read the next `request()` only after the entire batch succeeds.
+
+| Profile | Assistant | Following results |
+| --- | --- | --- |
+| Chat Completions | Optional text and ordered `tool_calls` | One `role: tool` message per `tool_call_id` |
+| Messages | Ordered text, `tool_use`, signed `thinking` and `redacted_thinking` blocks | One user container with only `tool_result` blocks, each with `tool_use_id` and `is_error` |
+
+For the weather recording, the reply content is the JSON text
+`{"kind":"tool_result","value":"Rain, 11C"}`. The ID travels in the native
+field. A host may explicitly mark an error recoverable, for example
+`{"kind":"tool_error","code":"unavailable"}`. Use only safe labels of
+1-64 lowercase ASCII letters, digits or underscores. The CLI does not
+turn denials, invalid returns or handler failures into recoverable errors.
+Protected blocks are retained unchanged, not authenticated by FACET.
+
+Run `cargo test --test turn_envelope_tests` to compare both next requests
+against the same two-call recording and check invalid reply batches.
+
 ## What is not here yet
 
 - **No HTTP or streaming.** The adapter translates; carrying bytes and
@@ -114,11 +146,9 @@ Run `python3 scripts/demo_provider_rejection.py target/debug/facet-fct` after
 - The Anthropic system list preserves text-block order, not the boundaries
   between multiple system messages. This mapping is experimental, not a
   claim of one-to-one message equivalence.
-- The Anthropic implementation is an offline **client-tool** adapter for
-  text and text blocks. Canonical media, server tools and thinking-block
-  replay require additional mappings and are rejected rather than silently
-  dropped. In the recorded CLI, results remain host-generated canonical text;
-  it is not a live vendor-native tool-result continuation protocol.
+- Both profiles cover offline client tools only. Canonical media, server
+  tools and unsupported assistant blocks are rejected. The host does not
+  yet recompile or budget the growing native history.
 - JSON-object parsing is not full Appendix D argument or result validation.
   The host must enforce the declared schema and side-effect policy at dispatch.
 - `target_provider_id` does not enter the provenance hash chain: Appendix F.4

@@ -16,10 +16,14 @@ use std::collections::HashMap;
 use thiserror::Error;
 
 pub mod anthropic;
+mod continuation;
 mod ingress;
 pub mod openai;
 
 pub use anthropic::AnthropicMessagesAdapter;
+pub use continuation::{
+    ToolOutcome, ToolReply, ToolSession, TurnEnvelope, TurnProfile, TURN_VERSION,
+};
 pub use ingress::{decode_json, MAX_JSON_BYTES};
 pub use openai::OpenAiCompatAdapter;
 
@@ -87,7 +91,7 @@ pub struct CanonicalToolCall {
     pub id: Option<String>,
 }
 
-/// One turn of a conversation, in canonical terms.
+/// Display/dispatch projection only. Use ToolSession to preserve native block order.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProviderTurn {
     pub text: Option<String>,
@@ -114,6 +118,11 @@ pub trait ProviderAdapter {
     /// Stable identifier for this target, e.g. `openai-compat.v1`.
     fn provider_id(&self) -> &str;
 
+    /// Opt in to a recorded continuation dialect, independently of deployment ID.
+    fn turn_profile(&self) -> Option<TurnProfile> {
+        None
+    }
+
     /// Render a canonical payload into the provider's request body.
     fn render_request(&self, canonical: &CanonicalPayload) -> AdapterResult<serde_json::Value>;
 
@@ -123,7 +132,21 @@ pub trait ProviderAdapter {
         &self,
         canonical: &CanonicalPayload,
         response: &serde_json::Value,
-    ) -> AdapterResult<ProviderTurn>;
+    ) -> AdapterResult<ProviderTurn> {
+        Ok(self.parse_turn(canonical, response)?.projection())
+    }
+
+    /// Preserve ordered blocks for a provider-bound session. Single-shot
+    /// adapters can still implement just `parse_response`.
+    fn parse_turn(
+        &self,
+        _canonical: &CanonicalPayload,
+        _response: &serde_json::Value,
+    ) -> AdapterResult<TurnEnvelope> {
+        Err(AdapterError::UnsupportedRequest(
+            "continuation not supported".into(),
+        ))
+    }
 }
 
 /// Two-way mapping between canonical tool names and provider-safe ones.

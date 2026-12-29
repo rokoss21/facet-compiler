@@ -11,12 +11,14 @@
 //! behaviour testable without a network.
 
 use anyhow::{Context, Result};
-use fct_adapter::{AdapterError, AnthropicMessagesAdapter, OpenAiCompatAdapter, ProviderAdapter};
-use fct_ast::ValueNode;
+use fct_adapter::{
+    AdapterError, AnthropicMessagesAdapter, OpenAiCompatAdapter, ProviderAdapter, ToolOutcome,
+    ToolReply, ToolSession,
+};
 use fct_engine::{
     EngineError, ExecutionGuardDecision, ExecutionMode, ToolExecutor, ToolInvocation,
 };
-use fct_render::{CanonicalMessage, CanonicalPayload, Content, GuardDecision};
+use fct_render::{CanonicalPayload, GuardDecision};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -66,6 +68,8 @@ pub trait ModelClient {
         turn: usize,
         request: &CanonicalPayload,
     ) -> Result<ModelTurn, ClientError>;
+
+    fn finish(&mut self, replies: &[ToolReply]) -> Result<(), AdapterError>;
 }
 
 /// A recorded conversation.
@@ -87,32 +91,49 @@ pub struct Script {
 
 /// Replays recorded provider responses through an adapter.
 pub struct RecordedProviderClient {
-    adapter: Box<dyn ProviderAdapter>,
+    adapter: Option<Box<dyn ProviderAdapter>>,
+    session: Option<ToolSession>,
     responses: Vec<serde_json::Value>,
 }
 
 impl RecordedProviderClient {
     pub fn new(adapter: Box<dyn ProviderAdapter>, responses: Vec<serde_json::Value>) -> Self {
-        Self { adapter, responses }
+        Self {
+            adapter: Some(adapter),
+            session: None,
+            responses,
+        }
     }
 }
 
 impl ModelClient for RecordedProviderClient {
+    fn finish(&mut self, replies: &[ToolReply]) -> Result<(), AdapterError> {
+        self.session
+            .as_mut()
+            .ok_or_else(|| AdapterError::UnsupportedRequest("session not started".into()))?
+            .finish(replies)
+    }
+
     fn complete(
         &mut self,
         turn: usize,
         request: &CanonicalPayload,
     ) -> Result<ModelTurn, ClientError> {
-        // Rendering is exercised even though the response is recorded: a request
-        // the adapter cannot render is a failure worth surfacing here.
-        self.adapter.render_request(request)?;
-
+        if let Some(adapter) = self.adapter.take() {
+            self.session = Some(ToolSession::new(adapter, request)?);
+        }
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| AdapterError::UnsupportedRequest("session not started".into()))?;
+        // An offline recording stands in for transport of this native request.
+        session.request()?;
         let raw = self
             .responses
             .get(turn)
             .ok_or(ClientError::RecordingExhausted)?;
 
-        let parsed = self.adapter.parse_response(request, raw)?;
+        let parsed = session.accept(raw)?;
 
         Ok(ModelTurn {
             text: parsed.text,
@@ -140,6 +161,11 @@ impl ScriptedClient {
 }
 
 impl ModelClient for ScriptedClient {
+    fn finish(&mut self, _replies: &[ToolReply]) -> Result<(), AdapterError> {
+        // The next scripted answer is fixed; it has no provider wire format.
+        Ok(())
+    }
+
     fn complete(
         &mut self,
         turn: usize,
@@ -205,8 +231,8 @@ pub struct AgentOutcome {
 fn preflight_turn(
     calls: Vec<ToolCallRequest>,
     executor: &ToolExecutor,
+    ids: &mut HashSet<String>,
 ) -> Result<Vec<ToolInvocation>, AgentStop> {
-    let mut ids = HashSet::new();
     let mut prepared = Vec::with_capacity(calls.len());
     for call in calls {
         if !call
@@ -292,7 +318,7 @@ pub fn drive(
         target_provider_id,
     )?;
 
-    let mut payload = compiled.payload;
+    let payload = compiled.payload;
     let mut decisions = compiled.guard_decisions;
     let policy = compiled.effective_policy;
     let computed_vars = compiled.computed_vars;
@@ -326,6 +352,7 @@ pub fn drive(
     let mut final_text = None;
     let mut turn = 0;
     let mut stop = AgentStop::MaxTurns;
+    let mut call_ids = HashSet::new();
 
     while turn < max_turns {
         let next = client.complete(turn, &payload);
@@ -350,13 +377,14 @@ pub fn drive(
             break;
         }
 
-        let prepared = match preflight_turn(answer.tool_calls, &executor) {
+        let prepared = match preflight_turn(answer.tool_calls, &executor, &mut call_ids) {
             Ok(prepared) => prepared,
             Err(reason) => {
                 stop = reason;
                 break;
             }
         };
+        let mut replies = Vec::with_capacity(prepared.len());
         for invocation in prepared {
             let name = invocation.tool_name.clone();
             let effect = executor.contract(&name).map(|contract| contract.effect());
@@ -396,26 +424,27 @@ pub fn drive(
                 }
             };
 
+            let (Some(id), Ok(value)) = (
+                result.invocation_id,
+                fct_engine::value_node_to_json(&result.result),
+            ) else {
+                stop = AgentStop::HandlerFailed;
+                break;
+            };
+            replies.push(ToolReply {
+                id,
+                outcome: ToolOutcome::ToolResult { value },
+            });
             info!("turn {}: {} -> ok", turn, name);
-
-            // Tool output enters the next turn as context. Canonical roles are
-            // system/user/assistant (§12.3), so a result is carried as a user
-            // message; the loop shape is host-defined, the roles are not.
-            payload.messages.push(CanonicalMessage {
-                role: "assistant".to_string(),
-                content: Content::Text(format!("[tool_call] {name}")),
-            });
-            payload.messages.push(CanonicalMessage {
-                role: "user".to_string(),
-                content: Content::Text(format!(
-                    "[tool_result] {} {}",
-                    name,
-                    value_preview(&result.result)
-                )),
-            });
         }
 
         if stop != AgentStop::MaxTurns {
+            break;
+        }
+        if let Err(error) = client.finish(&replies) {
+            stop = AgentStop::ProviderRejected {
+                reason: error.public_reason().to_owned(),
+            };
             break;
         }
     }
@@ -428,13 +457,6 @@ pub fn drive(
         payload,
         stop,
     })
-}
-
-fn value_preview(value: &ValueNode) -> String {
-    match value {
-        ValueNode::String(s) => s.clone(),
-        other => format!("{:?}", other),
-    }
 }
 
 /// `facet-fct agent` — run a contract through the loop against a recorded script.
@@ -591,5 +613,70 @@ pub fn execute_agent(
             Err(anyhow::anyhow!("F455: guard could not decide on {}", name))
         }
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn validated_output_enters_only_the_native_continuation() {
+        let contract =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/spec/06_interfaces_policy.facet");
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/turn_envelope.json")).unwrap();
+        let weather = "Rain, 11C";
+        let results = HashMap::from([("WeatherAPI.get_current".into(), json!(weather))]);
+        for client in fixture["clients"].as_array().unwrap() {
+            let provider = client["provider_id"].as_str().unwrap();
+            let chat = provider == "openai-compat.v1";
+            let adapter: Box<dyn ProviderAdapter> = if chat {
+                Box::new(OpenAiCompatAdapter::new("fixture"))
+            } else {
+                Box::new(AnthropicMessagesAdapter::new("fixture", 512))
+            };
+            let response = client["response"]
+                .to_string()
+                .replace("Inventory__lookup", "WeatherAPI__get_current")
+                .replace("sku", "city");
+            let mut replay = RecordedProviderClient::new(
+                adapter,
+                vec![serde_json::from_str(&response).unwrap()],
+            );
+            let run = drive(
+                &contract,
+                None,
+                100000,
+                32000,
+                ExecutionMode::Exec,
+                &mut replay,
+                &results,
+                2,
+                provider,
+            )
+            .unwrap();
+            assert_eq!(run.stop, AgentStop::RecordingExhausted);
+            assert_eq!(run.dispatch_count, 2);
+            assert_eq!(run.payload.messages.len(), 2);
+            let request = replay.session.as_ref().unwrap().request().unwrap();
+            let messages = request["messages"].as_array().unwrap();
+            let replies = if chat {
+                assert_eq!(messages.len(), 5);
+                &messages[3..]
+            } else {
+                assert_eq!(messages.len(), 3);
+                messages[2]["content"].as_array().unwrap().as_slice()
+            };
+            assert_eq!(replies.len(), 2);
+            for (reply, id) in replies.iter().zip(["c1", "c2"]) {
+                assert_eq!(reply[if chat { "tool_call_id" } else { "tool_use_id" }], id);
+                assert_eq!(
+                    reply["content"],
+                    r#"{"kind":"tool_result","value":"Rain, 11C"}"#
+                );
+            }
+        }
     }
 }

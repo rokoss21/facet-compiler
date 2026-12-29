@@ -2,9 +2,10 @@
 //!
 //! Offline Chat Completions profile, not the separate Responses protocol.
 
+use crate::continuation::AssistantBlock;
 use crate::{
     mangle_tool_name, rejected_turn, AdapterError, AdapterResult, CanonicalToolCall,
-    ProviderAdapter, ProviderTurn, ToolNameMap,
+    ProviderAdapter, ToolNameMap, TurnEnvelope,
 };
 use fct_render::{CanonicalPayload, Content, ContentItem};
 use serde_json::Value;
@@ -61,6 +62,10 @@ impl OpenAiCompatAdapter {
 }
 
 impl ProviderAdapter for OpenAiCompatAdapter {
+    fn turn_profile(&self) -> Option<crate::TurnProfile> {
+        Some(crate::TurnProfile::Chat)
+    }
+
     fn provider_id(&self) -> &str {
         &self.provider_id
     }
@@ -116,11 +121,11 @@ impl ProviderAdapter for OpenAiCompatAdapter {
         Ok(request)
     }
 
-    fn parse_response(
+    fn parse_turn(
         &self,
         canonical: &CanonicalPayload,
         response: &serde_json::Value,
-    ) -> AdapterResult<ProviderTurn> {
+    ) -> AdapterResult<TurnEnvelope> {
         crate::check_envelope(self.provider_id(), response)?;
         let choices = response
             .get("choices")
@@ -157,6 +162,14 @@ impl ProviderAdapter for OpenAiCompatAdapter {
                 return Err(rejected_turn(self.provider_id(), "refusal"));
             }
         }
+        if message.iter().any(|(key, value)| {
+            !matches!(key.as_str(), "role" | "content" | "refusal" | "tool_calls")
+                && !value.is_null()
+        }) {
+            return Err(AdapterError::MalformedResponse(
+                "unsupported assistant content".into(),
+            ));
+        }
         let text = match message.get("content") {
             None | Some(Value::Null) => None,
             Some(Value::String(text)) => Some(text.clone()),
@@ -186,10 +199,18 @@ impl ProviderAdapter for OpenAiCompatAdapter {
                 "empty completed turn".into(),
             ));
         }
-        let mut tool_calls = Vec::new();
+        let mut blocks = Vec::new();
+        if let Some(text) = text {
+            blocks.push(AssistantBlock::Text(text));
+        }
         let mut ids = HashSet::new();
         for call in raw_calls {
-            if call.get("type").and_then(Value::as_str) != Some("function") {
+            if call.get("type").and_then(Value::as_str) != Some("function")
+                || call.as_object().is_none_or(|obj| obj.len() != 3)
+                || call["function"]
+                    .as_object()
+                    .is_none_or(|obj| obj.len() != 2)
+            {
                 return Err(AdapterError::MalformedResponse(
                     "unsupported tool call type".into(),
                 ));
@@ -224,12 +245,15 @@ impl ProviderAdapter for OpenAiCompatAdapter {
                     "tool call arguments must be a JSON object".into(),
                 ));
             };
-            tool_calls.push(CanonicalToolCall {
-                name: canonical_name.into(),
-                arguments,
-                id: Some(id.into()),
-            });
+            blocks.push(AssistantBlock::Call(
+                CanonicalToolCall {
+                    name: canonical_name.into(),
+                    arguments,
+                    id: Some(id.into()),
+                },
+                call.clone(),
+            ));
         }
-        Ok(ProviderTurn { text, tool_calls })
+        Ok(TurnEnvelope { blocks })
     }
 }

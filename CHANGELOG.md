@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 ## [Unreleased]
 
 ### Added
+- **Recorded native tool continuations (review build).** Chat Completions
+  and Messages keep ordered assistant blocks and correlate typed replies
+  by session-unique call IDs. No synthetic tool text is added to Canonical
+  JSON. This offline profile does not yet budget subsequent exchanges.
 - **Bounded JSON decoding (review build).** Runtime inputs, recordings and
   encoded tool arguments reject duplicate keys, excessive nesting and
   numeric underflow to zero before dispatch. Recorded calls now require

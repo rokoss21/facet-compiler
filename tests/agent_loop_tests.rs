@@ -564,6 +564,60 @@ fn second_denial_does_not_undo_the_first_dispatch_in_the_same_turn() {
 }
 
 #[test]
+fn continuation_rejects_session_id_reuse_before_a_second_dispatch() {
+    use serde_json::Value;
+    for (provider, recording) in [
+        ("openai-compat", RECORDED_OPENAI),
+        ("anthropic-messages", RECORDED_ANTHROPIC),
+        ("script", SCRIPT_TWO_CALLS),
+    ] {
+        let mut script: Value = serde_json::from_str(recording).unwrap();
+        let key = if provider == "script" {
+            "turns"
+        } else {
+            "responses"
+        };
+        let turns = script[key].as_array_mut().unwrap();
+        turns.insert(1, turns[0].clone());
+        let case = Case::new(&format!("reuse_{provider}"), CONTRACT, &script.to_string());
+        let (ok, summary, artifact) = if provider == "script" {
+            let (ok, report, artifact) = case.run("execution.json");
+            (ok, serde_json::from_str(&report).unwrap(), artifact)
+        } else {
+            run_provider(&case, provider, "execution.json")
+        };
+        assert_eq!(summary["dispatch_count"], 1, "{provider}: {summary}");
+        assert!(!ok);
+        assert_eq!(
+            events(&artifact)
+                .iter()
+                .filter(|e| e["op"] == "tool_call")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn continuation_keeps_protected_blocks_out_of_public_reports() {
+    use serde_json::{json, Value};
+    let mut script: Value = serde_json::from_str(RECORDED_ANTHROPIC).unwrap();
+    let blocks = script["responses"][0]["content"].as_array_mut().unwrap();
+    blocks.insert(
+        0,
+        json!({"type":"thinking","thinking":"SENSITIVE_SENTINEL","signature":"test-only"}),
+    );
+    blocks.push(json!({"type":"redacted_thinking","data":"SENSITIVE_SENTINEL"}));
+    let case = Case::new("protected_blocks", CONTRACT, &script.to_string());
+    let (ok, summary, artifact) = run_provider(&case, "anthropic-messages", "execution.json");
+    assert!(ok, "{summary}");
+    assert_eq!(summary["dispatch_count"], 1);
+    for public in [&summary, &artifact] {
+        assert!(!public.to_string().contains("SENSITIVE_SENTINEL"));
+    }
+}
+
+#[test]
 fn every_turn_shares_one_hash_chain() {
     let case = Case::new("multiturn", CONTRACT, SCRIPT_TWO_CALLS);
     let (ok, _stdout, artifact) = case.run("execution.json");
