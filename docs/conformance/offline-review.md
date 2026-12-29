@@ -24,7 +24,7 @@ an OS sandbox. The following are required controls, not all implemented.
 | --- | --- | --- |
 | Direct call or hidden tool | Only an exposed, typed proposal can enter a guarded handler. | CLI rejects hidden and unhandled calls. Rust `execute` / `execute_batch` fail closed (F455). Trusted host state and SDK/MCP paths remain open (GUARD-01). |
 | Schema or registry replacement | Bind identity, schema and effect from the selected contract, not provider text. Reject unsupported mappings. | Adapter fixtures reject unknown names. TYPE and GUARD-04: validate arguments and results against the same descriptor, pin the registry across dispatch. |
-| Prompt or result injection | A claimed approval never changes host authority. Deny unmatched calls even with permissive document defaults. | `tests/agent_loop_tests.rs` and `tests/guard_defaults_tests.rs` count actual entries. Trusted actor, state and predicates still require SPEC-05. |
+| Prompt or result injection | A claimed approval never changes host authority. Deny unmatched calls even with permissive document defaults. | `tests/agent_loop_tests.rs` and `tests/guard_defaults_tests.rs` count actual entries. SPEC-05 has offline decision vectors only; trusted host integration is GUARD-04. |
 | Incomplete or failed answer | Decode the entire recorded turn before considering dispatch. | ADP-01/02: both recorded profiles reject a broken second call or failing terminal status, including a plausible payment request. Not a live or streaming test. |
 | Timeout or missing acknowledgement | Stop; distinguish known denial from an unknown result and reconcile before retry. | ADP-06 retains earlier guard events on exhausted recordings. Handler failures, durable receipts and restart recovery are open. |
 | Concurrent state change | Reserve integer minor units atomically against the trusted snapshot. | GUARD-05 / STATE: race two otherwise valid requests against one remaining balance; at most one reservation may commit. No ledger yet. |
@@ -77,6 +77,25 @@ memory. `execute_with_guard` returns the decision on success but does not
 retain failed attempts for the caller. Legacy `register_tool` (including
 synthetic `@test` mocks) has no FTS signature. Neither a caller-provided
 policy nor an in-memory recording proves trusted identity or durable state.
+
+## RFC 0003: offline guard-context experiment
+
+[RFC 0003](https://github.com/rokoss21/facet-standard/tree/be5f05cee84f18f9d3a9c510a83c7277106619e2/rfcs/0003-trusted-guard)
+proposes an extra restriction after the v1 guard allows a call. The
+[test host](../../tests/guard_context_tests.rs) replays the
+[same fixture](../../tests/fixtures/guard_context.json) twice. It checks
+the actual parsed policy, RFC 0002 schema and operation bindings, then
+counts entries into a synthetic handler. A changed but still eligible
+proposal needs a new decision. Raw tool results do not supply host facts.
+
+Run `cargo test --locked --offline --test guard_context_tests`.
+The interpreter lives under `tests/support/`, not in the CLI or public
+runtime. The test host does not authenticate users, reserve a budget,
+persist evidence or lock external state. These examples do not count as
+new v2.1.3 coverage. The shared production call evaluator still implements
+only the original policy operators. Rust callers should type-check policy
+before invocation: malformed deny lists encountered at runtime now fail
+closed instead of being skipped.
 
 ## Reproduce the comparison
 

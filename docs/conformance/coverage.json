@@ -15,6 +15,8 @@
   },
   "b6baf2471f9cb4a5": {
     "tests": [
+      "guard_defaults_tests::malformed_deny_cannot_fall_through_to_a_tool_grant",
+      "guard_defaults_tests::malformed_deny_cannot_fall_through_to_a_lens_grant",
       "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers",
       "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
       "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect"
@@ -24,6 +26,7 @@
   },
   "ef50f1a8004341e0": {
     "tests": [
+      "guard_defaults_tests::raw_tool_policy_preserves_deny_order_and_lazy_conditions",
       "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions"
     ],
     "negative": "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
@@ -241,6 +244,7 @@
   },
   "1a6c0bb0ebcebe9b": {
     "tests": [
+      "guard_defaults_tests::raw_tool_policy_preserves_deny_order_and_lazy_conditions",
       "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect",
       "guard_defaults_tests::raw_guard_distinguishes_absent_from_malformed_defaults",
       "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
