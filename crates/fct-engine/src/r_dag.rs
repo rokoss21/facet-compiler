@@ -1016,8 +1016,7 @@ fn rule_matches_lens_call(
 
     let name_match = match map.get("name") {
         Some(ValueNode::String(pattern)) => matcher_matches(pattern, lens_name),
-        Some(_) => return RuleMatch::Undecidable(rule_id),
-        None => true,
+        _ => return RuleMatch::Undecidable(rule_id),
     };
     if !name_match {
         return RuleMatch::NoMatch;

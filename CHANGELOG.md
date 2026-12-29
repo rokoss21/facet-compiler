@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
   target instead of `unknown-provider`. See `docs/20-adapters.md`.
 
 ### Changed
+- The review CLI returns machine-readable `test --output json` even for an
+  empty suite. Each test has its own source-bound Appendix F chain, including
+  denied mock attempts. The suite timestamp and duration are not evidence.
+- Pure-mode volatile lenses now record a denied F801 attempt. A raw lens
+  grant with no required name cannot authorize dispatch (F455 at runtime).
 - **Breaking safety change (review branch):** raw `ToolExecutor::execute`
   and `execute_batch` can no longer dispatch. They return F455 per call.
   Use `execute_recorded` with host-supplied policy, mode and evidence sink.

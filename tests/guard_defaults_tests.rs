@@ -312,6 +312,53 @@ fn pure_lens_modes_never_dispatch_and_record_volatile_denials() {
 }
 
 #[test]
+fn lens_guard_requires_a_name_and_evaluates_only_active_conditions() {
+    for (rule, code) in [
+        ("", Some("F455")),
+        (r#", name: "counted", when: $absent"#, Some("F455")),
+        (
+            r#", name: "counted", when: {all: [false, $absent]}"#,
+            Some("F454"),
+        ),
+        (
+            r#", name: "counted", when: {any: [true, $absent]}, unless: false"#,
+            None,
+        ),
+        (r#", name: "counted", unless: true"#, Some("F454")),
+        (r#", name: "counted", effect: "read""#, Some("F454")),
+    ] {
+        let doc = fct_parser::parse_document(&format!(
+            "@vars\n  answer: \"hello\" |> counted()\n@policy\n  allow: [{{op: \"lens_call\"{rule}}}]\n"
+        )).unwrap();
+        let mut engine = RDagEngine::new();
+        engine.build(&doc).unwrap();
+        let mut ctx = ExecutionContext::new_with_mode(1000, ExecutionMode::Exec);
+        let calls = Arc::new(AtomicUsize::new(0));
+        ctx.lens_registry.register(Box::new(CountingLens(
+            TrustLevel::Bounded,
+            Arc::clone(&calls),
+        )));
+        let result = engine.execute(&mut ctx);
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            usize::from(code.is_none()),
+            "{rule}"
+        );
+        assert_eq!(ctx.guard_decisions.len(), 1);
+        let event = &ctx.guard_decisions[0];
+        assert_eq!(event.effect_class.as_deref(), Some("network"));
+        assert_eq!(event.error_code.as_deref(), code);
+        if let Some(code) = code {
+            assert!(result.unwrap_err().to_string().contains(code));
+            assert_eq!(event.decision, "denied");
+        } else {
+            result.unwrap();
+            assert_eq!(event.decision, "allowed");
+        }
+    }
+}
+
+#[test]
 fn guarded_lens_defaults_never_replace_an_explicit_allow() {
     for level in [TrustLevel::Bounded, TrustLevel::Volatile] {
         for (policy, permitted) in [
