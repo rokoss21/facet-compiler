@@ -20,7 +20,7 @@ pub struct OperationContext<'a> {
     pub computed_vars: Option<&'a HashMap<String, ValueNode>>,
 }
 
-fn check_digest(value: &str) -> EngineResult<()> {
+pub(crate) fn check_digest(value: &str) -> EngineResult<()> {
     if value.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
             && hex

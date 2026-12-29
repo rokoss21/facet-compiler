@@ -71,11 +71,11 @@
       "text": "A host MAY include a secondary legacy code in auxiliary diagnostics, but the primary error identifier MUST be namespaced."
     },
     {
-      "id": "7730e1547df62024",
+      "id": "f9d24a28c921f25e",
       "section": "2.3",
       "section_title": "Edition selection (Normative)",
       "strength": "MUST",
-      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.3\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"` and `\"2.2.0-alpha.2\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
+      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.4\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"` and `\"2.2.0-alpha.3\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
     },
     {
       "id": "2050ef539e91b275",
@@ -799,6 +799,34 @@
       "text": "The host MUST check the key and frozen proposal together before dispatch. Only a guarded allow may claim a fresh key. For an existing key, reject a changed proposal as a conflict without replacing it. An identical proposal identifies a duplicate, not permission to dispatch again. Retain the claim across an unconfirmed outcome (§13.6). A claim is not a receipt, a durable reservation or a guarantee of exactly-once execution. Hosts must describe the lifetime and sharing scope of their claim store."
     },
     {
+      "id": "a004fe65e8660f52",
+      "section": "13.8",
+      "section_title": "Durable operation lifecycle (Normative when used)",
+      "strength": "MUST",
+      "text": "This section applies to Hypervisor hosts claiming durable tracked execution under §13.7, not to transient claim stores. A trusted host selects the store, tenant scope, fixed budget and nonnegative integer charge in the same unit. The host MUST validate the turn first and record the guard decision before reservation. A denied attempt records `proposed → denied` without a claim or debit. A permitted attempt records `proposed → authorized`. An insufficient budget cancels it before entry. Neither an allow nor a proposal proves dispatch."
+    },
+    {
+      "id": "6d3664b05f7fc571",
+      "section": "13.8",
+      "section_title": "Durable operation lifecycle (Normative when used)",
+      "strength": "MUST",
+      "text": "The host MUST atomically commit the unique operation claim, frozen proposal, charge and budget reservation (`reserved`) before committing `dispatching` and only then entering the handler. An identical outstanding or completed claim is a duplicate; changed proposal or charge is a conflict. Never dispatch on either, insufficient budget, or an unavailable pre-entry commit. Do not reset an existing budget on reopen. Keep separate attempts distinguishable. A cancelled pre-dispatch attempt may release its claim; a later attempt requires fresh authorization."
+    },
+    {
+      "id": "8d5843135a19e222",
+      "section": "13.8",
+      "section_title": "Durable operation lifecycle (Normative when used)",
+      "strength": "MUST",
+      "text": "The host MUST preserve ordered transitions and record `succeeded` only on a validated result and trusted success confirmation. Record `failed_confirmed` only for confirmed absence of effect. Handler errors, invalid returns, lost acknowledgements and unconfirmed outcomes leave `unknown`, not a successful return. Do not release reserved funds for uncertainty. A failed post-entry commit is uncertain even if the caller did not get a reply."
+    },
+    {
+      "id": "a473f98cc84061ed",
+      "section": "13.8",
+      "section_title": "Durable operation lifecycle (Normative when used)",
+      "strength": "MUST",
+      "text": "Recovery MUST run without concurrent execution of the affected attempts and without invoking handlers. Cancel orphaned pre-dispatch reservations and refund them once. Convert interrupted `dispatching` to `unknown`. Keep terminal outcomes and unconfirmed claims across restart; do not retry automatically. Reconcile only an `unknown` operation, once, against trusted evidence bound to the operation, proposal and charge. Append `reconciled` with the confirmed outcome. Successful charges stay consumed. Refund confirmed failures exactly once, atomically with their transition. A repeated recovery cannot change the accounting."
+    },
+    {
       "id": "efcede82f2a66d10",
       "section": "14.1",
       "section_title": "`@vars` (Normative)",
@@ -883,11 +911,11 @@
       "text": "Any dependency cycle MUST raise `F505`."
     },
     {
-      "id": "2c23ba3c7c829593",
+      "id": "089af4dcec3dfc1d",
       "section": "14.8",
       "section_title": "Variable path traversal (Normative)",
       "strength": "MUST",
-      "text": "list indexing is not standardized in v2.2.0-alpha.3; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
+      "text": "list indexing is not standardized in v2.2.0-alpha.4; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
     },
     {
       "id": "0534e54f2886bf3f",
@@ -1408,11 +1436,11 @@
       "text": "Phase 5 MUST produce a provider-agnostic Canonical JSON object with:"
     },
     {
-      "id": "3e03c32a3c6a0be5",
+      "id": "30df9f71eb8124cc",
       "section": "18.1",
       "section_title": "Canonical JSON model (Normative)",
       "strength": "MUST",
-      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.3. MUST be incremented by the FACET standard if policy semantics change in a future version."
+      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.4. MUST be incremented by the FACET standard if policy semantics change in a future version."
     },
     {
       "id": "ff2962f25dcd294b",

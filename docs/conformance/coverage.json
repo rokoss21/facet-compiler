@@ -1,4 +1,41 @@
 {
+  "a004fe65e8660f52": {
+    "tests": [
+      "operation_ledger_tests::rfc_0010_balances_and_transitions_match_on_disk_and_in_memory",
+      "operation_ledger_tests::guard_failure_and_invalid_calls_never_reserve_or_dispatch"
+    ],
+    "positive": "operation_ledger_tests::rfc_0010_balances_and_transitions_match_on_disk_and_in_memory",
+    "negative": "operation_ledger_tests::guard_failure_and_invalid_calls_never_reserve_or_dispatch",
+    "note": "Trace guard denials and exhausted budgets without debiting or entering a handler. Invalid arguments and Pure calls never reserve."
+  },
+  "6d3664b05f7fc571": {
+    "tests": [
+      "operation_ledger_tests::rfc_0010_balances_and_transitions_match_on_disk_and_in_memory",
+      "operation_ledger_tests::process_restart_never_redelivers_an_uncertain_or_completed_operation",
+      "operation_ledger_tests::separate_connections_share_claims_and_never_reset_a_budget"
+    ],
+    "positive": "operation_ledger_tests::rfc_0010_balances_and_transitions_match_on_disk_and_in_memory",
+    "negative": "operation_ledger_tests::separate_connections_share_claims_and_never_reset_a_budget",
+    "note": "Commit scoped claims and integer charges together before dispatch; reject conflicts and reopens with a different budget."
+  },
+  "8d5843135a19e222": {
+    "tests": [
+      "operation_ledger_tests::rfc_0010_balances_and_transitions_match_on_disk_and_in_memory",
+      "operation_ledger_tests::process_restart_never_redelivers_an_uncertain_or_completed_operation"
+    ],
+    "positive": "operation_ledger_tests::rfc_0010_balances_and_transitions_match_on_disk_and_in_memory",
+    "negative": "operation_ledger_tests::process_restart_never_redelivers_an_uncertain_or_completed_operation",
+    "note": "Validate and confirm before success. Hold the charge for invalid results, missing acknowledgements and interrupted execution."
+  },
+  "a473f98cc84061ed": {
+    "tests": [
+      "operation_ledger_tests::process_restart_never_redelivers_an_uncertain_or_completed_operation",
+      "operation_ledger_tests::rfc_0010_balances_and_transitions_match_on_disk_and_in_memory"
+    ],
+    "positive": "operation_ledger_tests::process_restart_never_redelivers_an_uncertain_or_completed_operation",
+    "negative": "operation_ledger_tests::rfc_0010_balances_and_transitions_match_on_disk_and_in_memory",
+    "note": "Kill and reopen at four boundaries. Refund only cancelled or confirmed no-effect reservations; reject mismatched or repeated reconciliation."
+  },
   "e54f4626536f7c7e": {
     "tests": [
       "operation_identity_tests::recorded_attempts_match_rfc_0009_and_enter_exactly_three_handlers",
@@ -939,7 +976,7 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "3e03c32a3c6a0be5": {
+  "30df9f71eb8124cc": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
@@ -947,7 +984,7 @@
     ],
     "note": "Pin policy_version to string 1 for all supported editions and verify consistency between canonical metadata and evidence."
   },
-  "7730e1547df62024": {
+  "f9d24a28c921f25e": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"

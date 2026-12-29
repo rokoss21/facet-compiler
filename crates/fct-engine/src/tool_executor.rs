@@ -6,6 +6,8 @@
 
 use crate::call_guard::{evaluate_call, CallDecision};
 use crate::errors::{EngineError, EngineResult};
+#[cfg(not(target_family = "wasm"))]
+use crate::ledger::{ConfirmedOutcome, OperationLedger};
 use crate::operation::{OperationClaims, OperationContext, OperationProposal};
 use crate::r_dag::ExecutionGuardDecision;
 #[cfg(test)]
@@ -72,6 +74,56 @@ pub struct ToolExecutor {
     contracts: HashMap<String, ToolContract>,
     /// Tool handlers (runtime implementations)
     handlers: HashMap<String, ToolHandler>,
+}
+
+/// Single-use capability tied to the authorized invocation, executor and store.
+/// Dropping it leaves a reservation for explicit quiescent recovery.
+#[cfg(not(target_family = "wasm"))]
+#[must_use = "dispatch or cancel this reservation"]
+pub struct ReservedOperation<'a> {
+    executor: &'a ToolExecutor,
+    invocation: ToolInvocation,
+    ledger: &'a OperationLedger,
+    id: i64,
+    proposal: OperationProposal,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl ReservedOperation<'_> {
+    pub fn proposal(&self) -> &OperationProposal {
+        &self.proposal
+    }
+
+    pub fn cancel(self) -> EngineResult<()> {
+        self.ledger.transition(self.id, "reserved", "cancelled")
+    }
+
+    /// Confirm only from authoritative host evidence, not merely a typed reply.
+    /// The callback never sees invalid returns or untrusted handler errors.
+    pub fn dispatch(
+        self,
+        confirm: impl FnOnce(&OperationProposal, &ToolResult) -> Option<ConfirmedOutcome>,
+    ) -> EngineResult<ToolResult> {
+        self.ledger.transition(self.id, "reserved", "dispatching")?;
+        let result = self.executor.dispatch_authorized(self.invocation);
+        let outcome = match &result {
+            Ok(value) => confirm(&self.proposal, value),
+            Err(_) => None,
+        };
+        self.ledger
+            .transition(
+                self.id,
+                "dispatching",
+                outcome.map_or("unknown", ConfirmedOutcome::state),
+            )
+            .map_err(|_| EngineError::LedgerOutcomeUnknown)?;
+        let result = result?;
+        match outcome {
+            Some(ConfirmedOutcome::Succeeded) => Ok(result),
+            Some(ConfirmedOutcome::FailedConfirmed) => Err(EngineError::OperationFailedConfirmed),
+            None => Err(EngineError::LedgerOutcomeUnknown),
+        }
+    }
 }
 
 impl ToolExecutor {
@@ -332,19 +384,7 @@ impl ToolExecutor {
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<(ToolResult, ExecutionGuardDecision)> {
         let contract = self.operation_contract(&invocation)?;
-        let mode = match context.mode {
-            crate::ExecutionMode::Pure => "pure",
-            crate::ExecutionMode::Exec => "exec",
-        };
-        let decision = self.authorize_recorded(
-            &invocation,
-            context.policy,
-            context.computed_vars,
-            mode,
-            context.host_profile_id,
-            Some(contract.effect()),
-            record,
-        )?;
+        let decision = self.authorize_operation(&invocation, context, contract, record)?;
         claims.claim(OperationProposal::for_validated_call(
             context,
             contract,
@@ -354,8 +394,79 @@ impl ToolExecutor {
         Ok((result, decision))
     }
 
-    fn operation_contract(&self, invocation: &ToolInvocation) -> EngineResult<&ToolContract> {
+    fn authorize_operation(
+        &self,
+        invocation: &ToolInvocation,
+        context: &OperationContext<'_>,
+        contract: &ToolContract,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
+    ) -> EngineResult<ExecutionGuardDecision> {
+        let mode = match context.mode {
+            crate::ExecutionMode::Pure => "pure",
+            crate::ExecutionMode::Exec => "exec",
+        };
+        self.authorize_recorded(
+            invocation,
+            context.policy,
+            context.computed_vars,
+            mode,
+            context.host_profile_id,
+            Some(contract.effect()),
+            record,
+        )
+    }
+
+    /// Reserve one call after host preflight of the complete turn. Charge is
+    /// chosen by the trusted host, never read from unvalidated provider data.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn reserve_operation<'a>(
+        &'a self,
+        invocation: ToolInvocation,
+        context: &OperationContext<'_>,
+        ledger: &'a mut OperationLedger,
+        charge: i64,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
+    ) -> EngineResult<ReservedOperation<'a>> {
         if self.edition != fct_ast::Edition::Preview {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        ledger.check_scope(context.scope_hash, charge)?;
+        let contract = self.operation_contract(&invocation)?;
+        // Pure mode may record a denial in the caller's guard log, never in SQLite.
+        if context.mode == crate::ExecutionMode::Pure {
+            self.authorize_operation(&invocation, context, contract, record)?;
+            return Err(EngineError::ToolIoProhibited {
+                name: invocation.tool_name,
+            });
+        }
+        let proposal = self.propose_operation(&invocation, context)?;
+        match self.authorize_operation(&invocation, context, contract, record) {
+            Ok(_) => {}
+            Err(e @ EngineError::PolicyDenied { .. }) => {
+                ledger.denied(&proposal, charge, "F454")?;
+                return Err(e);
+            }
+            Err(e @ EngineError::GuardUndecidable { .. }) => {
+                ledger.denied(&proposal, charge, "F455")?;
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        }
+        let id = ledger.reserve(&proposal, charge)?;
+        Ok(ReservedOperation {
+            executor: self,
+            invocation,
+            ledger,
+            id,
+            proposal,
+        })
+    }
+
+    fn operation_contract(&self, invocation: &ToolInvocation) -> EngineResult<&ToolContract> {
+        if !matches!(
+            self.edition,
+            fct_ast::Edition::Alpha3 | fct_ast::Edition::Preview
+        ) {
             return Err(EngineError::InvalidOperationContext);
         }
         self.contract(&invocation.tool_name)

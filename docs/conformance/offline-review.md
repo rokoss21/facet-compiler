@@ -26,20 +26,20 @@ an OS sandbox. The following are required controls, not all implemented.
 | Schema or registry replacement | Bind identity, schema and effect from the selected contract, not provider text. Reject unsupported mappings. | Adapter fixtures reject unknown names. TYPE and GUARD-04: validate arguments and results against the same descriptor, pin the registry across dispatch. |
 | Prompt or result injection | A claimed approval never changes host authority. Deny unmatched calls even with permissive document defaults. | `tests/agent_loop_tests.rs` and `tests/guard_defaults_tests.rs` count actual entries. SPEC-05 has offline decision vectors only; trusted host integration is GUARD-04. |
 | Incomplete or failed answer | Decode the entire recorded turn before considering dispatch. | ADP-01/02: both recorded profiles reject a broken second call or failing terminal status, including a plausible payment request. Not a live or streaming test. |
-| Timeout or missing acknowledgement | Stop; distinguish known denial from an unknown result and reconcile before retry. | ADP-06 retains earlier guard events on exhausted recordings. Handler failures, durable receipts and restart recovery are open. |
-| Concurrent state change | Reserve integer minor units atomically against the trusted snapshot. | GUARD-05 / STATE: race two otherwise valid requests against one remaining balance; at most one reservation may commit. No ledger yet. |
-| Replay or modified evidence | Bind stable business identity to operation state. Verify sequence and chain before replay, without invoking real handlers. | EVID-01/04: offline `verify` checks Appendix F and draft operation receipts, optionally against a retained head. No signature authentication, duplicate suppression, durable writes or crash recovery. |
+| Timeout or missing acknowledgement | Stop; distinguish known denial from an unknown result and reconcile before retry. | ADP-06 retains earlier guard events on exhausted recordings. The native ledger holds uncertain charges across restart. The agent CLI does not emit durable lifecycle receipts. |
+| Concurrent state change | Reserve integer minor units atomically against the trusted snapshot. | GUARD-05 / STATE: race two otherwise valid requests against one remaining balance; at most one reservation may commit. The native ledger serializes reservations. The trusted snapshot and concurrent payment matrix are separate work. |
+| Replay or modified evidence | Bind stable business identity to operation state. Verify sequence and chain before replay, without invoking real handlers. | EVID-01/04: offline `verify` checks Appendix F and draft operation receipts, optionally against a retained head. Verification alone never dispatches, writes ledger state or authenticates a signature. |
 | Cross-tenant reuse | Scope registry, grants, state, operation keys and evidence access to the authenticated tenant. | GUARD-04: reject a swapped tenant or stale snapshot before dispatch. No multi-tenant guarantee. |
 
 ## Version decision
 
-The [current pin](edition.json) pairs **fct 0.2.0-alpha.3** with
-[FACET 2.2.0-alpha.3](https://github.com/rokoss21/facet-standard/blob/0c4e46c5a5693be399b321a6a09fa88d4ccbde0a/SPECIFICATION.md). This is a review build, not an RC or production release.
+The [current pin](edition.json) pairs **fct 0.2.0-alpha.4** with
+[FACET 2.2.0-alpha.4](https://github.com/rokoss21/facet-standard/blob/c586ecd38eb8119ae06aa1f684c0d7b256110aeb/SPECIFICATION.md). This is a review build, not an RC or production release.
 The selector and constrained signatures add syntax; they cannot be a
 silent 2.1.3 patch. Dropping the selector does not translate a constrained
 signature to a legacy one. Remove the new syntax too or expect F452.
 
-Both the 2.2.0-alpha.1 and 2.2.0-alpha.2 selectors remain valid. Alpha.2 specifies the distinction
+The alpha.1, alpha.2 and alpha.3 selectors remain valid. Alpha.2 specifies the distinction
 between a returned value and a tool error, including what to report after
 an unconfirmed outcome (§13.6). The [RFC 0008 corpus](../../tests/fixtures/tool_outcomes.json)
 runs through the [offline agent tests](../../tests/agent_loop_tests.rs).
@@ -115,7 +115,7 @@ policy nor an in-memory recording proves trusted identity or durable state.
 
 ## Logical operation identity
 
-**Opt-in Rust API, §13.7, FACET 2.2.0-alpha.3.** Suppose a provider sends
+**Opt-in Rust API, §13.7, introduced in FACET 2.2.0-alpha.3.** Suppose a provider sends
 a second `Stock.reserve` call after losing a reply. A new provider ID does
 not say whether the user intended another reservation. The host, not the
 model, must supply that distinction.
@@ -157,6 +157,56 @@ or proof of downstream success. Do not substitute it for a durable ledger.
 Run `cargo test --locked --offline --test operation_identity_tests` for the
 [seven recorded attempts](../../tests/fixtures/operation_identity.json)
 and [Rust integration checks](../../tests/operation_identity_tests.rs).
+
+## Durable operation ledger
+
+**Native Rust hosts, §13.8, FACET 2.2.0-alpha.4.** Use this path instead of
+`OperationClaims` when a new process must recognize a previous attempt.
+The ordinary CLI, WebAssembly and other execution paths do not acquire
+durability by setting the source edition. A SQLite file is not an Appendix F
+artifact or a provider receipt.
+
+| Host action | Boundary |
+| --- | --- |
+| Initialize once | `OperationLedger::create(path, scope_hash, budget)` requires a new private file. Use a trusted directory and a fixed nonnegative integer budget per scope. |
+| Reopen | `OperationLedger::open(path, scope_hash, budget)` requires the existing file and original settings. Never create a replacement after an open error. |
+| Propose | Validate the complete turn. Bind the actor, scope, document and intent as above. Derive the charge from trusted host state in the same unit as the budget, not from a model assertion. |
+| Authorize and reserve | `executor.reserve_operation(invocation, &context, &mut ledger, charge, record)` records the guard decision before the claim. A duplicate or conflict cannot enter the handler. |
+| Execute | Consume the returned ticket once with `dispatch`, or call `cancel` before dispatch. Dropping a ticket leaves a reservation for explicit recovery. |
+| Confirm | The callback sees only a typed result. Return `Some(ConfirmedOutcome::Succeeded)` only with independent success confirmation, `Some(ConfirmedOutcome::FailedConfirmed)` only for confirmed absence of effect, otherwise `None`. |
+
+The reservation and the budget check share an immediate transaction. The
+ledger commits `dispatching` before entering the handler and holds no open
+transaction across the call. Inspect `available()` and `attempts(operation_id)`
+for remaining capacity and history. Validation errors after entry, handler
+errors and missing confirmation never count as success.
+
+### Restart after an interrupted call
+
+Stop **all** workers using this store before calling `recover_quiescent()`.
+Opening another connection is not evidence that a worker stopped. Recovery
+does not call handlers and can be repeated.
+
+| Last committed state | Recovery | Available from 10 after a charge of 4 |
+| --- | --- | ---: |
+| Before reservation | Nothing to resume | 10 |
+| Reserved | Cancel and refund once | 10 |
+| Dispatching, including a lost reply | Mark unknown; keep the claim | 6 |
+| Success committed before a reply | Preserve success | 6 |
+
+Only after verifying a trusted receipt against the original operation,
+proposal and charge may the host use `reconcile(&proposal, charge, outcome, receipt_hash)`.
+The ledger checks the binding and accepts only one transition from unknown.
+It does not verify the receipt's authenticity. Confirmed failure releases
+the charge, success consumes it. Neither permits a second dispatch on that key.
+An unreadable or stale store requires investigation, not a blind retry.
+
+Run `cargo test --locked --offline --test operation_ledger_tests` for the
+[executable host example](../../tests/operation_ledger_tests.rs) and
+[RFC 0010 cases](../../tests/fixtures/operation_ledger.json).
+The fixture uses synthetic tools, a file and an in-memory SQLite database.
+Only the file survives process exit. This test covers process loss, not
+power loss, distributed locking, provider idempotency or exactly-once delivery.
 
 ## RFC 0003: offline guard-context experiment
 

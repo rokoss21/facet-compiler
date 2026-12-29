@@ -58,6 +58,8 @@ class SpecSyncTests(unittest.TestCase):
         for file in [
             legacy, prior, next(self.root.glob("FACET-v*-alpha.2-Language-Specification.md")),
             self.root / "tests/fixtures/interface_constraints.json",
+            next(self.root.glob("FACET-v*-alpha.3-Language-Specification.md")),
+            self.root / "tests/fixtures/operation_ledger.json",
             self.root / "tests/fixtures/operation_identity.json",
             self.root / "tests/fixtures/tool_outcomes.json",
         ]:

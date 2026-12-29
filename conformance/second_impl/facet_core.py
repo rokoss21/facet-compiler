@@ -28,7 +28,8 @@ from typing import Any
 FACET_VERSION = "2.1.3"
 ALPHA1_VERSION = "2.2.0-alpha.1"
 ALPHA2_VERSION = "2.2.0-alpha.2"
-PREVIEW_VERSION = "2.2.0-alpha.3"
+ALPHA3_VERSION = "2.2.0-alpha.3"
+PREVIEW_VERSION = "2.2.0-alpha.4"
 POLICY_VERSION = "1"
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -420,7 +421,7 @@ def parse_document(source: str, base_dir: Path) -> tuple[list[Block], str]:
         index += 1
         body, index = parse_body(lines, index, 2, meta=name == "meta")
         if name == "meta" and isinstance(body, dict) and "facet_version" in body:
-            if selected or body["facet_version"] not in (FACET_VERSION, ALPHA1_VERSION, ALPHA2_VERSION, PREVIEW_VERSION):
+            if selected or body["facet_version"] not in (FACET_VERSION, ALPHA1_VERSION, ALPHA2_VERSION, ALPHA3_VERSION, PREVIEW_VERSION):
                 raise FacetError("F452", "duplicate or unsupported edition selector")
             selected = True
         blocks.append(Block(name=name, attributes=attributes, body=body))

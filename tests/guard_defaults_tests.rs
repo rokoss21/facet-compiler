@@ -654,9 +654,14 @@ fn edition_isolates_lens_cache_and_guard_input_even_for_identical_values() {
     let calls = Arc::new(AtomicUsize::new(0));
     let mut old = counted_context(ExecutionMode::Exec, TrustLevel::Bounded, &calls);
     argument_engine(source).execute(&mut old).unwrap();
-    for (i, edition) in ["2.2.0-alpha.1", "2.2.0-alpha.2", "2.2.0-alpha.3"]
-        .iter()
-        .enumerate()
+    for (i, edition) in [
+        "2.2.0-alpha.1",
+        "2.2.0-alpha.2",
+        "2.2.0-alpha.3",
+        "2.2.0-alpha.4",
+    ]
+    .iter()
+    .enumerate()
     {
         let active = argument_engine(&format!("@meta\n  facet_version: \"{edition}\"\n{source}"));
         let mut pure = counted_context(ExecutionMode::Pure, TrustLevel::Bounded, &calls);

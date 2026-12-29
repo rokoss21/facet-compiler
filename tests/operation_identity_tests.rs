@@ -1,42 +1,24 @@
 //! §13.7: tracked calls use only the host's scoped intent, never a provider ID.
+#[path = "support/tracked.rs"]
+mod tracked;
 #[path = "support/typed.rs"]
 mod typed;
+use tracked::{context, invocation, object};
 
-use fct_ast::{Edition, OrderedMap, ValueNode};
+use fct_ast::{Edition, ValueNode};
 use fct_engine::{
     operation_id, EngineError, EngineResult, ExecutionMode, OperationClaims, OperationContext,
-    ToolExecutor, ToolInvocation,
+    ToolExecutor,
 };
 use serde_json::{json, Value};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
 };
-use typed::{contract, node};
+use typed::contract;
 
 fn vectors() -> Value {
     serde_json::from_str(include_str!("fixtures/operation_identity.json")).unwrap()
-}
-
-fn object(value: &Value) -> OrderedMap<String, ValueNode> {
-    let ValueNode::Map(map) = node(value) else {
-        panic!()
-    };
-    map
-}
-
-fn context<'a>(v: &'a Value, policy: &'a OrderedMap<String, ValueNode>) -> OperationContext<'a> {
-    let h = &v["handles"];
-    OperationContext {
-        scope_hash: h["scope"].as_str().unwrap(),
-        document_hash: v["document_hash"].as_str().unwrap(),
-        intent_hash: h["intent"].as_str().unwrap(),
-        actor_hash: h["actor"].as_str().unwrap(),
-        host_profile_id: v["host_profile_id"].as_str().unwrap(),
-        mode: ExecutionMode::Exec,
-        policy: Some(policy),
-        computed_vars: None,
-    }
 }
 
 fn executor(source: &str, calls: &Arc<AtomicUsize>, fail: bool) -> ToolExecutor {
@@ -56,14 +38,6 @@ fn executor(source: &str, calls: &Arc<AtomicUsize>, fail: bool) -> ToolExecutor 
         })
         .unwrap();
     executor
-}
-
-fn invocation(args: &Value, id: &str) -> ToolInvocation {
-    ToolInvocation {
-        tool_name: "Stock.reserve".into(),
-        arguments: object(args).into_iter().collect(),
-        invocation_id: Some(id.into()),
-    }
 }
 
 fn call(

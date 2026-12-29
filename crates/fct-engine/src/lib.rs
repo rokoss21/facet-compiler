@@ -79,6 +79,8 @@ mod box_model;
 mod call_guard;
 mod errors;
 mod evidence;
+#[cfg(not(target_family = "wasm"))]
+mod ledger;
 mod local_value;
 mod mock_system;
 mod operation;
@@ -98,6 +100,8 @@ mod tool_schemas;
 pub use box_model::{AllocatedSection, AllocationResult, Section, TokenBoxModel};
 pub use errors::{EngineError, EngineResult};
 pub use evidence::{execution_chain_head, execution_provenance};
+#[cfg(not(target_family = "wasm"))]
+pub use ledger::{Attempt, ConfirmedOutcome, OperationLedger};
 pub use local_value::{resolve_message_value, resolve_variable_ref};
 pub use mock_system::{EnhancedMockRegistry, MockBehavior, MockBuilder, MockDefinition};
 pub use operation::{operation_id, OperationClaims, OperationContext, OperationProposal};
@@ -112,6 +116,8 @@ pub use test_runner::{
 pub use tokenizer::{
     count_facet_units, count_facet_units_in_value, count_tokens, count_tokens_in_value, Tokenizer,
 };
+#[cfg(not(target_family = "wasm"))]
+pub use tool_executor::ReservedOperation;
 pub use tool_executor::{
     value_node_map_to_json, value_node_to_json, ToolDefinition, ToolExecutor, ToolHandler,
     ToolInvocation, ToolResult,

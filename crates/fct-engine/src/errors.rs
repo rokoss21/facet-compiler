@@ -17,6 +17,16 @@ pub enum EngineError {
     OperationConflict,
     #[error("operation claim limit reached; no entry was evicted")]
     OperationStoreFull,
+    #[error("operation ledger unavailable or incompatible; stop execution")]
+    LedgerUnavailable,
+    #[error("operation ledger transition rejected; check the current state")]
+    LedgerStateMismatch,
+    #[error("operation outcome unknown; reconcile before continuing")]
+    LedgerOutcomeUnknown,
+    #[error("host confirmed absence of the requested effect")]
+    OperationFailedConfirmed,
+    #[error("insufficient operation budget")]
+    InsufficientBudget,
 
     #[error(transparent)]
     Render(#[from] crate::render::RenderError),

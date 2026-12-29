@@ -5,9 +5,9 @@ title: CLI Reference
 
 # 06. CLI Reference (`facet-fct`)
 
-Review build: **fct 0.2.0-alpha.3**. The default language is **FACET 2.1.3**.
-The [2.2.0-alpha.3 preview](04-type-system.html#preview-constrained-interfaces)
-is selected in the entry document, not with a CLI flag. The §13.7 tracked-call API is for Rust hosts. Selecting the edition does not give separate CLI invocations a shared operation store.
+Review build: **fct 0.2.0-alpha.4**. The default language is **FACET 2.1.3**.
+The [2.2.0-alpha.4 preview](04-type-system.html#preview-constrained-interfaces)
+is selected in the entry document, not with a CLI flag. The tracked-call (§13.7) and native ledger (§13.8) APIs are for Rust hosts. Selecting the edition does not give separate CLI invocations a shared operation store.
 
 ## Install from the default branch
 
@@ -28,7 +28,7 @@ alias fct=facet-fct
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
   --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.3
+# fct 0.2.0-alpha.4
 ```
 
 Use the full path above instead of `facet-fct` to test the preview without
