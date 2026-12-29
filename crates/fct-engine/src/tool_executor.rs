@@ -4,9 +4,10 @@
 // Runtime tool calling system for FACET interfaces
 // Supports multiple LLM providers: OpenAI, Anthropic, Llama
 
+use crate::call_guard::{evaluate_call, CallDecision};
 use crate::errors::{EngineError, EngineResult};
 use crate::r_dag::ExecutionGuardDecision;
-use fct_ast::{FunctionSignature, OrderedMap, ScalarValue, ValueNode, FACET_VERSION};
+use fct_ast::{FunctionSignature, OrderedMap, ValueNode, FACET_VERSION};
 use fct_validator::{ToolContract, ValidationError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -55,13 +56,6 @@ pub struct ToolResult {
 
 /// Tool execution handler function type
 pub type ToolHandler = Box<dyn Fn(&ToolInvocation) -> EngineResult<ValueNode> + Send + Sync>;
-
-#[derive(Debug, Clone)]
-struct ToolPolicyDecision {
-    allowed: bool,
-    policy_rule_id: Option<String>,
-    error_code: Option<String>,
-}
 
 // ============================================================================
 // TOOL EXECUTOR
@@ -210,16 +204,17 @@ impl ToolExecutor {
             .map(ToolContract::effect);
         let conflicting_effect = registered_effect.is_some() && registered_effect != effect_class;
         let effect_class = registered_effect.or(effect_class);
-        let mut decision =
-            evaluate_tool_call(policy, &invocation.tool_name, effect_class, computed_vars);
+        let mut decision = evaluate_call(
+            policy,
+            "tool_call",
+            &invocation.tool_name,
+            effect_class,
+            computed_vars,
+        );
         // Preserve a known policy deny in exec; missing evidence cannot grant a call.
         let invalid_effect = !effect_class.is_some_and(crate::r_dag::is_valid_effect_class);
         if mode != "exec" || (decision.allowed && (conflicting_effect || invalid_effect)) {
-            decision = ToolPolicyDecision {
-                allowed: false,
-                policy_rule_id: None,
-                error_code: Some(if mode == "pure" { "F801" } else { "F455" }.into()),
-            };
+            decision = CallDecision::denied(if mode == "pure" { "F801" } else { "F455" }, None);
         }
         let input_hash = tool_call_input_hash(
             &invocation.tool_name,
@@ -389,234 +384,6 @@ fn contract_error(error: ValidationError) -> EngineError {
 impl Default for ToolExecutor {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-fn evaluate_tool_call(
-    policy: Option<&OrderedMap<String, ValueNode>>,
-    tool_name: &str,
-    effect_class: Option<&str>,
-    computed_vars: Option<&HashMap<String, ValueNode>>,
-) -> ToolPolicyDecision {
-    let Some(policy_map) = policy else {
-        return ToolPolicyDecision {
-            allowed: false,
-            policy_rule_id: None,
-            error_code: Some("F454".to_string()),
-        };
-    };
-
-    if let Some(deny_rules) = policy_map.get("deny").and_then(as_rule_list) {
-        for rule in deny_rules {
-            match rule_matches_tool_call(rule, tool_name, effect_class, computed_vars) {
-                RuleMatch::Matched(rule_id) => {
-                    return ToolPolicyDecision {
-                        allowed: false,
-                        policy_rule_id: rule_id,
-                        error_code: Some("F454".to_string()),
-                    }
-                }
-                RuleMatch::Undecidable(rule_id) => {
-                    return ToolPolicyDecision {
-                        allowed: false,
-                        policy_rule_id: rule_id,
-                        error_code: Some("F455".to_string()),
-                    }
-                }
-                RuleMatch::NoMatch => {}
-            }
-        }
-    }
-
-    if let Some(allow_rules) = policy_map.get("allow").and_then(as_rule_list) {
-        for rule in allow_rules {
-            match rule_matches_tool_call(rule, tool_name, effect_class, computed_vars) {
-                RuleMatch::Matched(rule_id) => {
-                    return ToolPolicyDecision {
-                        allowed: true,
-                        policy_rule_id: rule_id,
-                        error_code: None,
-                    }
-                }
-                RuleMatch::Undecidable(rule_id) => {
-                    return ToolPolicyDecision {
-                        allowed: false,
-                        policy_rule_id: rule_id,
-                        error_code: Some("F455".to_string()),
-                    }
-                }
-                RuleMatch::NoMatch => {}
-            }
-        }
-    }
-
-    ToolPolicyDecision {
-        allowed: false,
-        policy_rule_id: None,
-        error_code: Some(crate::call_default_error(policy_map, "tool_call").into()),
-    }
-}
-
-fn as_rule_list(value: &ValueNode) -> Option<&Vec<ValueNode>> {
-    match value {
-        ValueNode::List(items) => Some(items),
-        _ => None,
-    }
-}
-
-enum RuleMatch {
-    Matched(Option<String>),
-    Undecidable(Option<String>),
-    NoMatch,
-}
-
-fn rule_matches_tool_call(
-    rule: &ValueNode,
-    tool_name: &str,
-    effect_class: Option<&str>,
-    computed_vars: Option<&HashMap<String, ValueNode>>,
-) -> RuleMatch {
-    let ValueNode::Map(map) = rule else {
-        return RuleMatch::NoMatch;
-    };
-
-    let Some(ValueNode::String(op)) = map.get("op") else {
-        return RuleMatch::NoMatch;
-    };
-    if op != "tool_call" {
-        return RuleMatch::NoMatch;
-    }
-    let rule_id = match map.get("id") {
-        Some(ValueNode::String(id)) => Some(id.clone()),
-        _ => None,
-    };
-
-    let name_match = match map.get("name") {
-        Some(ValueNode::String(pattern)) => matcher_matches(pattern, tool_name),
-        _ => return RuleMatch::Undecidable(rule_id),
-    };
-    if !name_match {
-        return RuleMatch::NoMatch;
-    }
-
-    if let Some(effect_matcher) = map.get("effect") {
-        match effect_matcher {
-            ValueNode::String(pattern) => {
-                let Some(op_effect) = effect_class else {
-                    return RuleMatch::NoMatch;
-                };
-                if !matcher_matches(pattern, op_effect) {
-                    return RuleMatch::NoMatch;
-                }
-            }
-            _ => return RuleMatch::Undecidable(rule_id),
-        }
-    }
-
-    let when_eval = match map.get("when") {
-        None => true,
-        Some(cond) => match eval_policy_cond(cond, computed_vars) {
-            Ok(v) => v,
-            Err(()) => return RuleMatch::Undecidable(rule_id),
-        },
-    };
-    if !when_eval {
-        return RuleMatch::NoMatch;
-    }
-
-    let unless_eval = match map.get("unless") {
-        None => false,
-        Some(cond) => match eval_policy_cond(cond, computed_vars) {
-            Ok(v) => v,
-            Err(()) => return RuleMatch::Undecidable(rule_id),
-        },
-    };
-    if unless_eval {
-        return RuleMatch::NoMatch;
-    }
-
-    RuleMatch::Matched(rule_id)
-}
-
-fn eval_policy_cond(
-    cond: &ValueNode,
-    computed_vars: Option<&HashMap<String, ValueNode>>,
-) -> Result<bool, ()> {
-    match cond {
-        ValueNode::Scalar(ScalarValue::Bool(v)) => Ok(*v),
-        ValueNode::Variable(var_ref) => {
-            let vars = computed_vars.ok_or(())?;
-            let value = resolve_policy_var(var_ref, vars)?;
-            match value {
-                ValueNode::Scalar(ScalarValue::Bool(v)) => Ok(*v),
-                _ => Err(()),
-            }
-        }
-        ValueNode::Map(map) => {
-            if map.len() != 1 {
-                return Err(());
-            }
-
-            let (op, arg) = map.iter().next().ok_or(())?;
-            match op.as_str() {
-                "not" => Ok(!eval_policy_cond(arg, computed_vars)?),
-                "all" => {
-                    let items = match arg {
-                        ValueNode::List(items) if !items.is_empty() => items,
-                        _ => return Err(()),
-                    };
-                    for item in items {
-                        if !eval_policy_cond(item, computed_vars)? {
-                            return Ok(false);
-                        }
-                    }
-                    Ok(true)
-                }
-                "any" => {
-                    let items = match arg {
-                        ValueNode::List(items) if !items.is_empty() => items,
-                        _ => return Err(()),
-                    };
-                    for item in items {
-                        if eval_policy_cond(item, computed_vars)? {
-                            return Ok(true);
-                        }
-                    }
-                    Ok(false)
-                }
-                _ => Err(()),
-            }
-        }
-        _ => Err(()),
-    }
-}
-
-fn resolve_policy_var<'a>(
-    var_ref: &str,
-    vars: &'a HashMap<String, ValueNode>,
-) -> Result<&'a ValueNode, ()> {
-    let mut parts = var_ref.split('.');
-    let base = parts.next().ok_or(())?;
-    let mut current = vars.get(base).ok_or(())?;
-
-    for seg in parts {
-        if seg.chars().all(|c| c.is_ascii_digit()) {
-            return Err(());
-        }
-        current = match current {
-            ValueNode::Map(map) => map.get(seg).ok_or(())?,
-            _ => return Err(()),
-        };
-    }
-
-    Ok(current)
-}
-
-fn matcher_matches(pattern: &str, value: &str) -> bool {
-    if let Some(prefix) = pattern.strip_suffix(".*") {
-        value.starts_with(prefix)
-    } else {
-        pattern == value
     }
 }
 

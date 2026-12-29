@@ -67,6 +67,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
   Validate the whole turn's arguments against the declared interfaces before
   the first handler, then check each result before continuing. See the
   [agent guide](docs/19-agent-loop.md) for stop reasons and host limits.
+- **Malformed rule lists no longer bypass the Rust call guard.** Tool and
+  guarded lens calls now share the same evaluator. When given an unchecked
+  policy, a malformed deny list or rule encountered before a grant stops
+  dispatch with F455. A decisive denial remains F454. Normal compilation
+  still rejects invalid policy structure in Phase 2.
 - **Unmatched guarded calls now fail closed (§16.6.3).** A document setting
   `defaults.tool_call` or `defaults.lens_call` to `true` / `"allow"` no longer
   grants execution. Add an explicit, scoped allow rule for each intended call.

@@ -76,6 +76,7 @@
 // ============================================================================
 
 mod box_model;
+mod call_guard;
 mod errors;
 mod evidence;
 mod mock_system;
@@ -85,25 +86,6 @@ mod test_runner;
 mod tokenizer;
 mod tool_executor;
 mod tool_schemas;
-
-// Section 16.6.3: document defaults are not a host grant. This host does
-// not grant implicit read access either. Invalid raw ASTs still fail closed.
-fn call_default_error(
-    policy: &fct_ast::OrderedMap<String, fct_ast::ValueNode>,
-    op: &str,
-) -> &'static str {
-    use fct_ast::{ScalarValue, ValueNode};
-    let defaults = match policy.get("defaults") {
-        None => return "F454",
-        Some(ValueNode::Map(map)) => map,
-        _ => return "F455",
-    };
-    match defaults.get(op) {
-        None | Some(ValueNode::Scalar(ScalarValue::Bool(_))) => "F454",
-        Some(ValueNode::String(value)) if matches!(value.as_str(), "allow" | "deny") => "F454",
-        _ => "F455",
-    }
-}
 
 // ============================================================================
 // PUBLIC API EXPORTS

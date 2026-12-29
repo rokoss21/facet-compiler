@@ -1,0 +1,236 @@
+//! Shared v2.1.3 decision order for tool and guarded lens calls.
+use fct_ast::{OrderedMap, ScalarValue, ValueNode};
+use std::collections::HashMap;
+
+pub(crate) struct CallDecision {
+    pub allowed: bool,
+    pub policy_rule_id: Option<String>,
+    pub error_code: Option<String>,
+}
+
+impl CallDecision {
+    pub fn denied(code: &str, id: Option<String>) -> Self {
+        Self {
+            allowed: false,
+            policy_rule_id: id,
+            error_code: Some(code.into()),
+        }
+    }
+}
+
+pub(crate) fn evaluate_call(
+    policy: Option<&OrderedMap<String, ValueNode>>,
+    op: &str,
+    name: &str,
+    effect: Option<&str>,
+    variables: Option<&HashMap<String, ValueNode>>,
+) -> CallDecision {
+    let Some(policy) = policy else {
+        return CallDecision::denied("F454", None);
+    };
+    // Public Rust callers can pass a raw map without running Phase 2.
+    if policy
+        .keys()
+        .any(|k| !matches!(k.as_str(), "allow" | "deny" | "defaults"))
+    {
+        return CallDecision::denied("F455", None);
+    }
+    for list in ["deny", "allow"] {
+        let Some(rules) = policy.get(list) else {
+            continue;
+        };
+        let ValueNode::List(rules) = rules else {
+            return CallDecision::denied("F455", None);
+        };
+        for rule in rules {
+            let ValueNode::Map(fields) = rule else {
+                return CallDecision::denied("F455", None);
+            };
+            let id = match fields.get("id") {
+                Some(ValueNode::String(s)) => Some(s.clone()),
+                None => None,
+                _ => return CallDecision::denied("F455", None),
+            };
+            match rule_matches(fields, op, name, effect, variables) {
+                Err(()) => return CallDecision::denied("F455", id),
+                Ok(false) => continue,
+                Ok(true) if list == "deny" => return CallDecision::denied("F454", id),
+                Ok(true) => {
+                    if !valid_defaults(policy.get("defaults")) {
+                        return CallDecision::denied("F455", None);
+                    }
+                    return CallDecision {
+                        allowed: true,
+                        policy_rule_id: id,
+                        error_code: None,
+                    };
+                }
+            }
+        }
+    }
+    // Document defaults never grant runtime I/O in this host.
+    let code = if valid_defaults(policy.get("defaults")) {
+        "F454"
+    } else {
+        "F455"
+    };
+    CallDecision::denied(code, None)
+}
+
+fn valid_op(op: &str) -> bool {
+    matches!(
+        op,
+        "tool_call" | "tool_expose" | "lens_call" | "message_emit"
+    )
+}
+
+fn valid_defaults(defaults: Option<&ValueNode>) -> bool {
+    match defaults {
+        None => true,
+        Some(ValueNode::Map(map)) => map.iter().all(|(op, value)| {
+            valid_op(op)
+                && match value {
+                    ValueNode::Scalar(ScalarValue::Bool(_)) => true,
+                    ValueNode::String(v) => matches!(v.as_str(), "allow" | "deny"),
+                    _ => false,
+                }
+        }),
+        _ => false,
+    }
+}
+
+fn rule_matches(
+    fields: &OrderedMap<String, ValueNode>,
+    op: &str,
+    name: &str,
+    effect: Option<&str>,
+    variables: Option<&HashMap<String, ValueNode>>,
+) -> Result<bool, ()> {
+    if fields.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "id" | "op" | "name" | "effect" | "when" | "unless"
+        )
+    }) {
+        return Err(());
+    }
+    let Some(ValueNode::String(kind)) = fields.get("op") else {
+        return Err(());
+    };
+    if !valid_op(kind) {
+        return Err(());
+    }
+    if kind != op {
+        return Ok(false);
+    }
+    if !matches_pattern(fields.get("name").ok_or(())?, Some(name))? {
+        return Ok(false);
+    }
+    if let Some(pattern) = fields.get("effect") {
+        if !matches_pattern(pattern, effect)? {
+            return Ok(false);
+        }
+    }
+    if let Some(when) = fields.get("when") {
+        if !eval_policy_cond(when, variables)? {
+            return Ok(false);
+        }
+    }
+    if let Some(unless) = fields.get("unless") {
+        if eval_policy_cond(unless, variables)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn matches_pattern(pattern: &ValueNode, value: Option<&str>) -> Result<bool, ()> {
+    let ValueNode::String(pattern) = pattern else {
+        return Err(());
+    };
+    let prefix = pattern.strip_suffix(".*");
+    let stem = prefix.unwrap_or(pattern);
+    if stem.is_empty() || stem.contains('*') || stem.chars().any(char::is_whitespace) {
+        return Err(());
+    }
+    Ok(value.is_some_and(|s| match prefix {
+        Some(_) => s
+            .strip_prefix(stem)
+            .is_some_and(|tail| tail.starts_with('.')),
+        None => s == pattern,
+    }))
+}
+
+fn eval_policy_cond(
+    cond: &ValueNode,
+    computed_vars: Option<&HashMap<String, ValueNode>>,
+) -> Result<bool, ()> {
+    match cond {
+        ValueNode::Scalar(ScalarValue::Bool(v)) => Ok(*v),
+        ValueNode::Variable(var_ref) => {
+            let vars = computed_vars.ok_or(())?;
+            let value = resolve_policy_var(var_ref, vars)?;
+            match value {
+                ValueNode::Scalar(ScalarValue::Bool(v)) => Ok(*v),
+                _ => Err(()),
+            }
+        }
+        ValueNode::Map(map) => {
+            if map.len() != 1 {
+                return Err(());
+            }
+
+            let (op, arg) = map.iter().next().ok_or(())?;
+            match op.as_str() {
+                "not" => Ok(!eval_policy_cond(arg, computed_vars)?),
+                "all" => {
+                    let items = match arg {
+                        ValueNode::List(items) if !items.is_empty() => items,
+                        _ => return Err(()),
+                    };
+                    for item in items {
+                        if !eval_policy_cond(item, computed_vars)? {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
+                }
+                "any" => {
+                    let items = match arg {
+                        ValueNode::List(items) if !items.is_empty() => items,
+                        _ => return Err(()),
+                    };
+                    for item in items {
+                        if eval_policy_cond(item, computed_vars)? {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
+                }
+                _ => Err(()),
+            }
+        }
+        _ => Err(()),
+    }
+}
+
+fn resolve_policy_var<'a>(
+    var_ref: &str,
+    vars: &'a HashMap<String, ValueNode>,
+) -> Result<&'a ValueNode, ()> {
+    let mut parts = var_ref.split('.');
+    let base = parts.next().ok_or(())?;
+    let mut current = vars.get(base).ok_or(())?;
+
+    for seg in parts {
+        if seg.chars().all(|c| c.is_ascii_digit()) {
+            return Err(());
+        }
+        current = match current {
+            ValueNode::Map(map) => map.get(seg).ok_or(())?,
+            _ => return Err(()),
+        };
+    }
+
+    Ok(current)
+}

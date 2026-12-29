@@ -232,6 +232,175 @@ fn raw_guard_distinguishes_absent_from_malformed_defaults() {
     }
 }
 
+fn raw_policy(source: &str) -> OrderedMap<String, ValueNode> {
+    use fct_ast::{BodyNode, FacetNode};
+    let doc = fct_parser::parse_document(&format!("@policy\n{source}\n")).unwrap();
+    let FacetNode::Policy(policy) = &doc.blocks[0] else {
+        panic!("missing policy")
+    };
+    policy
+        .body
+        .iter()
+        .map(|entry| {
+            let BodyNode::KeyValue(kv) = entry else {
+                panic!("expected a policy key")
+            };
+            (kv.key.clone(), kv.value.clone())
+        })
+        .collect()
+}
+
+#[test]
+fn malformed_deny_cannot_fall_through_to_a_tool_grant() {
+    let mut executor = ToolExecutor::new();
+    let name = "Orders.reserve";
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&calls);
+    executor
+        .register_tool(fct_engine::ToolDefinition {
+            name: name.into(),
+            description: String::new(),
+            input_schema: serde_json::json!({}),
+            output_schema: None,
+        })
+        .unwrap();
+    executor
+        .register_handler(name.into(), move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(ValueNode::String("mock".into()))
+        })
+        .unwrap();
+    for deny in [
+        "false",
+        "[false]",
+        "[{ name: \"Orders.reserve\" }]",
+        "[{ op: \"bogus\", name: \"Orders.reserve\" }]",
+        "[{ op: \"tool_call\", name: \"Orders.*.*\" }]",
+        "[{ op: \"tool_call\", name: \"Orders.reserve\", action: false }]",
+    ] {
+        let policy = raw_policy(&format!(
+            "  deny: {deny}\n  allow: [{{ op: \"tool_call\", name: \"Orders.reserve\" }}]"
+        ));
+        let mut events = Vec::new();
+        let res = executor.execute_recorded(
+            ToolInvocation {
+                tool_name: name.into(),
+                arguments: HashMap::new(),
+                invocation_id: None,
+            },
+            Some(&policy),
+            None,
+            "exec",
+            "test",
+            Some("write"),
+            |event| {
+                events.push(event.clone());
+                Ok(())
+            },
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 0, "{deny}");
+        assert!(
+            matches!(res, Err(EngineError::GuardUndecidable { .. })),
+            "{deny}"
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].error_code.as_deref(), Some("F455"));
+    }
+}
+
+#[test]
+fn malformed_deny_cannot_fall_through_to_a_lens_grant() {
+    for deny in [
+        "false",
+        "[false]",
+        "[{ op: \"lens_call\", name: \"counted\", id: 1 }]",
+    ] {
+        let doc = fct_parser::parse_document(&format!(
+            "@vars\n  v: \"hello\" |> counted()\n@policy\n  deny: {deny}\n  allow: [{{ op: \"lens_call\", name: \"counted\" }}]\n"
+        )).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut ctx = ExecutionContext::new_with_mode(1000, ExecutionMode::Exec);
+        ctx.lens_registry.register(Box::new(CountingLens(
+            TrustLevel::Bounded,
+            Arc::clone(&calls),
+        )));
+        let mut engine = RDagEngine::new();
+        engine.build(&doc).unwrap();
+        let res = engine.execute(&mut ctx);
+        assert_eq!(calls.load(Ordering::Relaxed), 0, "{deny}");
+        assert!(
+            matches!(res, Err(EngineError::GuardUndecidable { .. })),
+            "{deny}"
+        );
+        assert_eq!(ctx.guard_decisions.len(), 1);
+        assert_eq!(ctx.guard_decisions[0].error_code.as_deref(), Some("F455"));
+    }
+}
+
+#[test]
+fn raw_tool_policy_preserves_deny_order_and_lazy_conditions() {
+    let executor = ToolExecutor::new();
+    let invocation = ToolInvocation {
+        tool_name: "Orders.reserve".into(),
+        arguments: HashMap::new(),
+        invocation_id: None,
+    };
+    for (deny, code, rule) in [
+        (
+            r#"{id: "first", op: "tool_call", name: "Orders.*"}, false"#,
+            Some("F454"),
+            "first",
+        ),
+        (
+            r#"{id: "blocked", op: "tool_call", name: "Orders.*", when: {any: [true, $missing]}}"#,
+            Some("F454"),
+            "blocked",
+        ),
+        (
+            r#"{id: "eval", op: "tool_call", name: "Orders.*", when: {any: [false, $missing]}}"#,
+            Some("F455"),
+            "eval",
+        ),
+        (
+            r#"{op: "tool_call", name: "Orders.*", when: {all: [false, $missing]}, unless: $absent}"#,
+            None,
+            "grant",
+        ),
+        (
+            r#"{op: "tool_call", name: "Orders.*", unless: true}"#,
+            None,
+            "grant",
+        ),
+        (
+            r#"{op: "tool_call", name: "Orders.*", effect: "read", when: $missing}"#,
+            None,
+            "grant",
+        ),
+        (
+            r#"{op: "tool_call", name: "Order.*", when: $missing}"#,
+            None,
+            "grant",
+        ),
+    ] {
+        let policy = raw_policy(&format!(
+            "  deny: [{deny}]\n  allow: [{{id: \"grant\", op: \"tool_call\", name: \"Orders.reserve\", effect: \"write\"}}]"
+        ));
+        let event = executor
+            .evaluate_tool_call_guard(
+                &invocation,
+                Some(&policy),
+                None,
+                "exec",
+                "test",
+                Some("write"),
+            )
+            .unwrap();
+        assert_eq!(event.error_code.as_deref(), code, "{deny}");
+        assert_eq!(event.policy_rule_id.as_deref(), Some(rule));
+        assert_eq!(event.decision == "allowed", code.is_none());
+    }
+}
+
 struct CountingLens(TrustLevel, Arc<AtomicUsize>);
 
 impl Lens for CountingLens {
