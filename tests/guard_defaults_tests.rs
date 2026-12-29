@@ -644,6 +644,44 @@ fn argument_engine(source: &str) -> RDagEngine {
 }
 
 #[test]
+fn edition_isolates_lens_cache_and_guard_input_even_for_identical_values() {
+    use sha2::{Digest, Sha256};
+    let source = r#"@vars
+  answer: "hello" |> counted()
+@policy
+  allow: [{ op: "lens_call", name: "counted", effect: "network" }]
+"#;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut old = counted_context(ExecutionMode::Exec, TrustLevel::Bounded, &calls);
+    argument_engine(source).execute(&mut old).unwrap();
+    let active = argument_engine(&format!(
+        "@meta\n  facet_version: \"2.2.0-alpha.1\"\n{source}"
+    ));
+    let mut pure = counted_context(ExecutionMode::Pure, TrustLevel::Bounded, &calls);
+    pure.lens_cache = old.lens_cache;
+    assert!(active
+        .execute(&mut pure)
+        .unwrap_err()
+        .to_string()
+        .contains("F803"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let mut new = counted_context(ExecutionMode::Exec, TrustLevel::Bounded, &calls);
+    active.execute(&mut new).unwrap();
+    let input = serde_json::json!({
+        "lens":{"name":"counted","version":"1"}, "input":"hello","args":[],"named_args":{},
+        "facet_version":"2.2.0-alpha.1","host_profile_id":new.host_profile_id,
+    });
+    let key = format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap()));
+    assert!(new.lens_cache.contains_key(&key));
+    assert_eq!(new.guard_decisions[0].input_hash, format!("sha256:{key}"));
+    assert_ne!(
+        old.guard_decisions[0].input_hash,
+        new.guard_decisions[0].input_hash
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
 fn denied_outer_lens_never_evaluates_an_allowed_bounded_argument() {
     for arg in [
         r#""inner" |> counted()"#,

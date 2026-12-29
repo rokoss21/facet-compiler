@@ -1,4 +1,4 @@
-//! FACET v2.1.3 Renderer
+//! Edition-aware FACET renderer
 //!
 //! Converts Token Box Model allocation results into canonical JSON format
 //! suitable for LLM providers.
@@ -6,9 +6,10 @@
 use crate::call_guard::{eval_policy_cond, evaluate_call, CallDecision};
 use crate::r_dag::collect_effective_policy;
 use crate::AllocationResult;
+#[cfg(test)]
+use fct_ast::FACET_VERSION;
 use fct_ast::{
-    BodyNode, FacetDocument, FacetNode, OrderedMap, ScalarValue, ValueNode, FACET_VERSION,
-    POLICY_VERSION,
+    BodyNode, FacetDocument, FacetNode, OrderedMap, ScalarValue, ValueNode, POLICY_VERSION,
 };
 use fct_validator::ToolContract;
 use serde::{Deserialize, Serialize};
@@ -126,6 +127,7 @@ impl Renderer {
         context: RenderContext,
         guard_decisions: &mut Vec<GuardDecision>,
     ) -> Result<(CanonicalPayload, Vec<ToolContract>), RenderError> {
+        let edition = fct_validator::document_edition(document)?;
         let document_hash = match context.document_hash {
             Some(hash) => hash,
             None => fallback_document_hash(document)?,
@@ -149,7 +151,7 @@ impl Renderer {
 
         let mut payload = CanonicalPayload {
             metadata: Metadata {
-                facet_version: FACET_VERSION.to_string(),
+                facet_version: edition.version().to_string(),
                 profile,
                 mode: mode.clone(),
                 host_profile_id: host_profile_id.clone(),
@@ -185,7 +187,8 @@ impl Renderer {
                 None,
                 computed_vars.as_ref(),
             );
-            let input_hash = message_emit_input_hash(&section.id, role, &host_profile_id)?;
+            let input_hash =
+                message_emit_input_hash(&section.id, role, &host_profile_id, edition.version())?;
             if !record_visibility(
                 guard_decisions,
                 guard,
@@ -640,6 +643,7 @@ fn extract_included_tools(
     system_included: Option<&[bool]>,
     guard_decisions: &mut Vec<GuardDecision>,
 ) -> Result<Vec<ToolContract>, RenderError> {
+    let edition = fct_validator::document_edition(document)?;
     let mut tools = Vec::new();
     let mut referenced_interfaces = HashSet::new();
     let mut has_tool_refs = false;
@@ -710,7 +714,7 @@ fn extract_included_tools(
                 continue;
             }
             for function in &interface_block.functions {
-                let contract = ToolContract::from_signature(&interface_block.name, function)?;
+                let contract = ToolContract::for_edition(&interface_block.name, function, edition)?;
                 let canonical_name = contract.name().to_owned();
                 let guard = evaluate_call(
                     effective_policy.as_ref(),
@@ -719,7 +723,11 @@ fn extract_included_tools(
                     Some(contract.effect()),
                     computed_vars,
                 );
-                let input_hash = tool_expose_input_hash(&interface_block.name, host_profile_id)?;
+                let input_hash = tool_expose_input_hash(
+                    &interface_block.name,
+                    host_profile_id,
+                    edition.version(),
+                )?;
                 if !record_visibility(
                     guard_decisions,
                     guard,
@@ -749,11 +757,12 @@ pub fn type_node_to_json_schema(
 fn tool_expose_input_hash(
     interface_name: &str,
     host_profile_id: &str,
+    facet_version: &str,
 ) -> Result<String, RenderError> {
     let input_obj = serde_json::json!({
         "interface": interface_name,
         "host_profile_id": host_profile_id,
-        "facet_version": FACET_VERSION,
+        "facet_version": facet_version,
     });
     let canonical = canonicalize_json(&input_obj)?;
     let hash = Sha256::digest(canonical.as_bytes());
@@ -764,12 +773,13 @@ fn message_emit_input_hash(
     message_id: &str,
     role: &str,
     host_profile_id: &str,
+    facet_version: &str,
 ) -> Result<String, RenderError> {
     let input_obj = serde_json::json!({
         "message_id": message_id,
         "role": role,
         "host_profile_id": host_profile_id,
-        "facet_version": FACET_VERSION,
+        "facet_version": facet_version,
     });
     let canonical = canonicalize_json(&input_obj)?;
     let hash = Sha256::digest(canonical.as_bytes());

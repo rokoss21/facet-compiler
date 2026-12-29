@@ -7,7 +7,9 @@
 use crate::call_guard::{evaluate_call, CallDecision};
 use crate::errors::{EngineError, EngineResult};
 use crate::r_dag::ExecutionGuardDecision;
-use fct_ast::{FunctionSignature, OrderedMap, ValueNode, FACET_VERSION};
+#[cfg(test)]
+use fct_ast::FACET_VERSION;
+use fct_ast::{FunctionSignature, OrderedMap, ValueNode};
 use fct_validator::{ToolContract, ValidationError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -64,6 +66,7 @@ pub type ToolHandler = Box<dyn Fn(&ToolInvocation) -> EngineResult<ValueNode> + 
 /// Tool execution engine
 /// Manages tool registration, validation, and execution
 pub struct ToolExecutor {
+    edition: fct_ast::Edition,
     /// Registered tools
     tools: HashMap<String, ToolDefinition>,
     contracts: HashMap<String, ToolContract>,
@@ -74,7 +77,12 @@ pub struct ToolExecutor {
 impl ToolExecutor {
     /// Create a new tool executor
     pub fn new() -> Self {
+        Self::for_edition(fct_ast::Edition::Legacy)
+    }
+
+    pub fn for_edition(edition: fct_ast::Edition) -> Self {
         Self {
+            edition,
             tools: HashMap::new(),
             contracts: HashMap::new(),
             handlers: HashMap::new(),
@@ -83,6 +91,15 @@ impl ToolExecutor {
 
     /// Legacy registration without a checked interface signature.
     pub fn register_tool(&mut self, tool: ToolDefinition) -> EngineResult<()> {
+        if self.edition != fct_ast::Edition::Legacy {
+            return Err(EngineError::ConstraintViolation {
+                message: "This edition requires a typed tool contract".into(),
+            });
+        }
+        self.insert_tool(tool)
+    }
+
+    fn insert_tool(&mut self, tool: ToolDefinition) -> EngineResult<()> {
         if self.tools.contains_key(&tool.name) {
             return Err(EngineError::ExecutionError {
                 message: format!("Tool '{}' is already registered", tool.name),
@@ -105,8 +122,8 @@ impl ToolExecutor {
                 .ok_or_else(|| EngineError::ConstraintViolation {
                     message: "Expected a qualified tool name".into(),
                 })?;
-        let contract =
-            ToolContract::from_signature(interface, signature).map_err(contract_error)?;
+        let contract = ToolContract::for_edition(interface, signature, self.edition)
+            .map_err(contract_error)?;
         if tool.name != contract.name()
             || &tool.input_schema != contract.input_schema()
             || tool.output_schema.as_ref() != Some(contract.output_schema())
@@ -124,9 +141,14 @@ impl ToolExecutor {
         contract: ToolContract,
         description: String,
     ) -> EngineResult<()> {
+        if contract.facet_version() != self.edition.version() {
+            return Err(EngineError::ConstraintViolation {
+                message: "Tool contract belongs to a different FACET edition".into(),
+            });
+        }
         contract.validate_dispatch().map_err(contract_error)?;
         let name = contract.name().to_owned();
-        self.register_tool(ToolDefinition {
+        self.insert_tool(ToolDefinition {
             name: name.clone(),
             description,
             input_schema: contract.input_schema().clone(),
@@ -174,7 +196,8 @@ impl ToolExecutor {
         }
 
         if let Some(contract) = self.contract(&invocation.tool_name) {
-            fct_validator::validate_tool_arguments(contract.signature(), &invocation.arguments)
+            contract
+                .validate_arguments(&invocation.arguments)
                 .map_err(|violation| EngineError::InvalidArguments {
                     name: invocation.tool_name.clone(),
                     violation,
@@ -220,6 +243,7 @@ impl ToolExecutor {
             &invocation.tool_name,
             &invocation.arguments,
             host_profile_id,
+            self.edition.version(),
         )?;
 
         Ok(ExecutionGuardDecision {
@@ -323,12 +347,12 @@ impl ToolExecutor {
         match handler(&invocation) {
             Ok(result) => {
                 if let Some(contract) = self.contract(&invocation.tool_name) {
-                    fct_validator::validate_tool_result(contract.signature(), &result).map_err(
-                        |violation| EngineError::InvalidResult {
+                    contract.validate_result(&result).map_err(|violation| {
+                        EngineError::InvalidResult {
                             name: invocation.tool_name.clone(),
                             violation,
-                        },
-                    )?;
+                        }
+                    })?;
                 }
                 Ok(ToolResult {
                     tool_name: invocation.tool_name,
@@ -365,7 +389,7 @@ impl ToolExecutor {
     }
 }
 
-fn contract_error(error: ValidationError) -> EngineError {
+pub(crate) fn contract_error(error: ValidationError) -> EngineError {
     match error {
         ValidationError::InvalidEffectDeclaration { message } => {
             EngineError::InvalidEffectDeclaration { message }
@@ -395,6 +419,7 @@ fn tool_call_input_hash(
     tool_name: &str,
     args: &HashMap<String, ValueNode>,
     host_profile_id: &str,
+    facet_version: &str,
 ) -> EngineResult<String> {
     let (interface_name, fn_name) = match tool_name.split_once('.') {
         Some((iface, func)) => (iface, func),
@@ -406,7 +431,7 @@ fn tool_call_input_hash(
         "fn": fn_name,
         "args": value_node_map_to_json(args)?,
         "host_profile_id": host_profile_id,
-        "facet_version": FACET_VERSION,
+        "facet_version": facet_version,
     });
     let canonical = canonicalize_json(&input_obj)?;
     Ok(format!("sha256:{:x}", Sha256::digest(canonical.as_bytes())))

@@ -5,7 +5,7 @@ title: Type System
 
 # 04. FACET Type System (FTS)
 
-This page summarizes normative FTS behavior from FACET v2.1.3.
+This page covers FACET 2.1.3 first. The last section requires the 2.2 preview.
 
 ## Primitive types
 
@@ -106,3 +106,41 @@ This must fail with `F451` (wrong input type for lens).
 - `embedding<size=N>` mapped to fixed-length numeric array
 
 Unmappable type usage must raise `F452`.
+
+## Preview: constrained interfaces
+
+Requires [fct 0.2.0-alpha.1](06-cli.html#try-the-review-build-separately).
+This example is from [FACET 2.2.0-alpha.1](https://github.com/rokoss21/facet-standard/blob/1fdda2c90d71d2817f674c079a0491be3053ed74/SPECIFICATION.md) §§2.3, 13.4–13.5 and Appendix D.
+
+```facet
+@meta
+  facet_version: "2.2.0-alpha.1"
+@interface Stock
+  fn reserve(sku: string<pattern="^[A-Z]{2}[0-9]+$">, units: int<min=1, max=8>, lane: string<enum=["normal", "rush"]> | null) -> int<min=0> (effect="write")
+```
+
+`{"sku":"AB1","units":2,"lane":null}` is a valid proposal, **not** a grant
+to reserve stock. The host must separately authorize the call. With
+`units: 9`, a missing `lane` or a lowercase SKU, no handler in that turn
+starts. If a handler returns `-1`, the result is rejected before continuing;
+a write that already happened is not undone.
+
+- Put the selector once in the entry file. Imports inherit it. Omit it or
+  select `"2.1.3"` to use the default grammar. `@meta.version` is application
+  metadata. Duplicate, unsupported or imported selectors fail with `F452`.
+  Core still rejects `@interface` with `F801`.
+- Apply inclusive `min` and `max` to numeric types. Values must be finite
+  and have magnitude at most 9007199254740991, even under `any`. Integer and
+  floating tokens are distinct; embeddings accept either numeric kind.
+- `enum` members must be distinct literals of the declared primitive type.
+  String `pattern` uses the portable ASCII subset in §13.4, not arbitrary
+  regular expressions. Unsupported constraints fail with `F452`, malformed
+  syntax with `F003`.
+- Constraints also apply inside lists, maps, structs, unions and return types.
+  Objects are closed except for declared maps. Union members must have
+  disjoint JSON kinds: `int | float` cannot be registered. Nullable fields
+  still require a key. The provider schema alone cannot enforce all FTS rules.
+
+The request, typed descriptor, cache keys and evidence carry or bind the
+selected edition. Policy semantics are unchanged (`policy_version: "1"`).
+Keep evidence and caches from different editions separate.

@@ -61,12 +61,15 @@ pub mod constraints;
 mod contract;
 pub mod errors;
 mod interface;
+mod refinement;
 pub mod types;
 
 // Re-export public API
 pub use checker::{runtime_value_matches_type, TypeChecker, ValidationProfile};
 pub use constraints::TypeConstraints;
-pub use contract::{is_valid_effect_class, type_node_to_json_schema, ToolContract};
+pub use contract::{
+    document_edition, is_valid_effect_class, type_node_to_json_schema, ToolContract,
+};
 pub use errors::{ValidationError, ValidationResult};
 pub use interface::{
     validate_json_domain, validate_tool_arguments, validate_tool_result, ToolViolation,

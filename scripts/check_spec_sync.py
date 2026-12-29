@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,19 +18,41 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--standard", type=Path, help="local facet-standard Git checkout")
     args = parser.parse_args()
-    pin = json.loads((DOCS / "baseline.json").read_text(encoding="utf-8"))
+    legacy = json.loads((DOCS / "baseline.json").read_text(encoding="utf-8"))
+    pin = json.loads((DOCS / "edition.json").read_text(encoding="utf-8"))
     if not re.fullmatch(r"[0-9a-f]{40}", pin["spec_sha"]):
-        sys.exit("Invalid spec_sha in baseline.json")
-    spec = ROOT / f"FACET-v{pin['spec_version']}-Production-Language-Specification.md"
-    source = spec.read_bytes()
-    if hashlib.sha256(source).hexdigest() != pin["spec_sha256"]:
-        sys.exit(f"{spec.name}: SHA-256 differs from baseline.json")
-    if args.standard:
-        original = subprocess.check_output([
-            "git", "-C", str(args.standard), "show", pin["spec_sha"] + ":SPECIFICATION.md",
-        ])
-        if original != source:
-            sys.exit(f"{spec.name} differs from facet-standard at {pin['spec_sha']}")
+        sys.exit("Invalid spec_sha in edition.json")
+    cargo = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    if cargo["package"]["version"] != pin["compiler_version"]:
+        sys.exit("compiler_version differs from Cargo.toml")
+    ast = (ROOT / "crates/fct-ast/src/lib.rs").read_text(encoding="utf-8")
+    for constant, manifest, field in [
+        ("FACET_VERSION", legacy, "spec_version"),
+        ("PREVIEW_VERSION", pin, "spec_version"),
+        ("POLICY_VERSION", pin, "policy_version"),
+    ]:
+        if f'pub const {constant}: &str = "{manifest[field]}";' not in ast.splitlines():
+            sys.exit(f"{field} differs from {constant} in fct-ast")
+
+    spec = ROOT / f"FACET-v{pin['spec_version']}-Language-Specification.md"
+    stable = ROOT / f"FACET-v{legacy['spec_version']}-Production-Language-Specification.md"
+    vectors = ROOT / "tests/fixtures/interface_constraints.json"
+    for file, digest, upstream in [
+        (spec, pin["spec_sha256"], "SPECIFICATION.md"),
+        (stable, legacy["spec_sha256"], f"archive/facet-v{legacy['spec_version']}.md"),
+        (vectors, pin["vectors_sha256"], "rfcs/0007-interface-constraints/vectors.json"),
+    ]:
+        source = file.read_bytes()
+        if hashlib.sha256(source).hexdigest() != digest:
+            sys.exit(f"{file.name}: SHA-256 differs from pinned digest")
+        if args.standard:
+            original = subprocess.check_output([
+                "git", "-C", str(args.standard), "show", f"{pin['spec_sha']}:{upstream}",
+            ])
+            if original != source:
+                sys.exit(f"{file.name} differs from facet-standard at {pin['spec_sha']}")
+    if f"**Version:** {pin['spec_version']}" not in spec.read_text(encoding="utf-8").splitlines():
+        sys.exit("spec_version differs from normative text")
 
     with TemporaryDirectory() as tmp:
         for name, command in [

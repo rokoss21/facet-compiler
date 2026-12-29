@@ -56,16 +56,32 @@ pub fn execute_codegen(
         return Err(anyhow::anyhow!("Input file does not exist: {:?}", input));
     }
 
-    // Create output directory
-    fs::create_dir_all(&output)
-        .with_context(|| format!("Failed to create output directory: {:?}", output))?;
-
     // Parse the FACET document
     let content = fs::read_to_string(&input)
         .with_context(|| format!("Failed to read input file: {:?}", input))?;
 
     let document = fct_parser::parse_document(&content)
         .map_err(|e| anyhow::anyhow!("Failed to parse FACET document: {}", e))?;
+    let base_dir = input
+        .canonicalize()?
+        .parent()
+        .context("Missing input directory")?
+        .to_owned();
+    let document = fct_resolver::Resolver::new(fct_resolver::ResolverConfig {
+        allowed_roots: vec![base_dir.clone()],
+        base_dir,
+    })
+    .resolve(document)?;
+    fct_validator::document_edition(&document)?;
+    if document.blocks.iter().any(|block| {
+        matches!(block, fct_ast::FacetNode::Interface(api)
+        if api.functions.iter().any(fct_ast::FunctionSignature::has_constraints))
+    }) {
+        anyhow::bail!("F452: SDK generation cannot preserve constrained interface types");
+    }
+
+    fs::create_dir_all(&output)
+        .with_context(|| format!("Failed to create output directory: {:?}", output))?;
 
     // Extract SDK name
     let sdk_name = name.unwrap_or_else(|| {
@@ -145,6 +161,7 @@ fn type_node_to_string(type_node: &fct_ast::TypeNode) -> String {
             "object" => "object".to_string(),
             _ => name.clone(),
         },
+        fct_ast::TypeNode::Constrained { .. } => unreachable!("checked before SDK generation"),
         fct_ast::TypeNode::Struct(_) => "object".to_string(),
         fct_ast::TypeNode::List(inner_type) => format!("{}[]", type_node_to_string(inner_type)),
         fct_ast::TypeNode::Map(_) => "object".to_string(),

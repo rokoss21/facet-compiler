@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 FACET_VERSION = "2.1.3"
+PREVIEW_VERSION = "2.2.0-alpha.1"
 POLICY_VERSION = "1"
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -327,7 +328,9 @@ def unbalanced(text: str) -> bool:
     return depth > 0
 
 
-def parse_body(lines: list[tuple[int, str]], start: int, indent: int) -> tuple[Any, int]:
+def parse_body(
+    lines: list[tuple[int, str]], start: int, indent: int, *, meta: bool = False
+) -> tuple[Any, int]:
     """Parse a block body at `indent`: a map, or a list of `- ` items (§5.2)."""
     mapping: dict[str, Any] = {}
     items: list[Any] = []
@@ -369,6 +372,8 @@ def parse_body(lines: list[tuple[int, str]], start: int, indent: int) -> tuple[A
             if not key:
                 raise FacetError("F003", f"invalid line: {content!r}")
 
+        if meta and key == "facet_version" and key in mapping:
+            raise FacetError("F452", "duplicate edition selector")
         index += 1
         if rest == "":
             nested, index = parse_body(lines, index, indent + 2)
@@ -387,6 +392,7 @@ def parse_document(source: str, base_dir: Path) -> tuple[list[Block], str]:
     lines = strip_comment_lines(resolved_source)
 
     blocks: list[Block] = []
+    selected = False
     index = 0
     while index < len(lines):
         indent, content = lines[index]
@@ -410,7 +416,11 @@ def parse_document(source: str, base_dir: Path) -> tuple[list[Block], str]:
         name = match.group(1)
         attributes = parse_attributes(match.group(3) or "")
         index += 1
-        body, index = parse_body(lines, index, 2)
+        body, index = parse_body(lines, index, 2, meta=name == "meta")
+        if name == "meta" and isinstance(body, dict) and "facet_version" in body:
+            if selected or body["facet_version"] not in (FACET_VERSION, PREVIEW_VERSION):
+                raise FacetError("F452", "duplicate or unsupported edition selector")
+            selected = True
         blocks.append(Block(name=name, attributes=attributes, body=body))
 
     return blocks, resolved_source
@@ -426,8 +436,17 @@ def skip_opaque_body(lines: list[tuple[int, str]], start: int, indent: int) -> i
 
 def expand_imports(source: str, base_dir: Path, seen: set[Path]) -> str:
     """§7.1-§7.2: expand in place, in source order, inside the sandbox."""
+    source = normalize(source)
+    if seen:
+        # After expansion a module's selector could be mistaken for the entry's.
+        lines = strip_comment_lines(source)
+        for i, (indent, header) in enumerate(lines):
+            if indent == 0 and re.fullmatch(r"@meta(?:\(.*\))?", header):
+                body, _ = parse_body(lines, i + 1, 2, meta=True)
+                if isinstance(body, dict) and "facet_version" in body:
+                    raise FacetError("F452", "imported modules inherit the entry edition")
     out: list[str] = []
-    for line in normalize(source).split("\n"):
+    for line in source.split("\n"):
         stripped = line.strip()
         if stripped.startswith("@import"):
             match = re.match(r'@import\s+"([^"]+)"$', stripped)
@@ -566,7 +585,7 @@ def render(
 
     return {
         "metadata": {
-            "facet_version": FACET_VERSION,
+            "facet_version": (merged_singleton(blocks, "meta") or {}).get("facet_version", FACET_VERSION),
             "profile": "core",
             "mode": "pure",
             "host_profile_id": host_profile_id,

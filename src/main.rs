@@ -1,4 +1,4 @@
-//! # FACET v2.1.3 Compiler Main Entry Point
+//! # FACET compiler entry point
 //!
 //! This is the main entry point for the FACET compiler. It provides a CLI interface
 //! for building, running, and testing FACET documents.

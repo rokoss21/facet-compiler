@@ -216,8 +216,70 @@ fn parse_primary_type(input: SpanInput) -> ParseResult<TypeNode> {
         parse_embedding_type,
         parse_image_type,
         parse_audio_type,
-        map(identifier, TypeNode::Primitive),
+        interface_primitive,
     ))(input)
+}
+
+fn interface_primitive(input: SpanInput) -> ParseResult<TypeNode> {
+    let (rest, primitive) = identifier(input)?;
+    let (cursor, _) = space0(rest)?;
+    if !cursor.fragment().starts_with('<') {
+        return Ok((rest, TypeNode::Primitive(primitive)));
+    }
+    let constraint = nom::sequence::separated_pair(
+        identifier,
+        delimited(space0, char('='), space0),
+        alt((
+            map(
+                delimited(
+                    terminated(char('['), space0),
+                    separated_list0(delimited(space0, char(','), space0), constraint_atom),
+                    preceded(space0, char(']')),
+                ),
+                ValueNode::List,
+            ),
+            constraint_atom,
+        )),
+    );
+    let (rest, constraints) = delimited(
+        terminated(char('<'), space0),
+        separated_list1(delimited(space0, char(','), space0), constraint),
+        preceded(space0, char('>')),
+    )(cursor)?;
+    Ok((
+        rest,
+        TypeNode::Constrained {
+            primitive,
+            constraints,
+        },
+    ))
+}
+
+fn constraint_atom(input: SpanInput) -> ParseResult<ValueNode> {
+    let out_of_range = || {
+        nom::Err::Failure(nom::error::VerboseError {
+            errors: vec![(
+                input,
+                nom::error::VerboseErrorKind::Context("F452: unrepresentable constraint"),
+            )],
+        })
+    };
+    let (rest, (raw, node)) = nom::combinator::consumed(alt((
+        map(string_literal, ValueNode::String),
+        map(scalar_value, ValueNode::Scalar),
+        // A well-formed integer outside i64 is a constraint error, not a missing atom.
+        |s| {
+            let _ = recognize(pair(opt(char('-')), digit1))(s)?;
+            Err(out_of_range())
+        },
+    )))(input)?;
+    if let ValueNode::Scalar(ScalarValue::Float(f)) = &node {
+        let significand = raw.fragment().split(['e', 'E']).next().unwrap_or_default();
+        if !f.is_finite() || (*f == 0.0 && significand.bytes().any(|b| matches!(b, b'1'..=b'9'))) {
+            return Err(out_of_range());
+        }
+    }
+    Ok((rest, node))
 }
 
 fn parse_list_type(input: SpanInput) -> ParseResult<TypeNode> {
@@ -265,7 +327,14 @@ fn parse_struct_type(input: SpanInput) -> ParseResult<TypeNode> {
         let (after_colon, _) = char(':')(after_name)?;
         let (after_colon, _) = multispace0(after_colon)?;
         let (after_ty, field_ty) = type_node(after_colon)?;
-        fields.insert(field_name, field_ty);
+        if fields.insert(field_name, field_ty).is_some() {
+            return Err(nom::Err::Failure(nom::error::VerboseError {
+                errors: vec![(
+                    after_ty,
+                    nom::error::VerboseErrorKind::Context("F452: duplicate struct member"),
+                )],
+            }));
+        }
 
         let (after_sep_ws, _) = multispace0(after_ty)?;
         if let Ok((after_comma, _)) =
@@ -1374,8 +1443,19 @@ pub fn parse_document(input: &str) -> Result<FacetDocument, String> {
     // Top level blocks have indentation 0
     let parser = many0(preceded(empty_lines, |i| facet_block(i, 0)));
 
-    let (_input, blocks) = all_consuming(parser)(span_input)
-        .map_err(|e| format!("F003: Unclosed delimiter: {:?}", e))?;
+    let (_input, blocks) =
+        all_consuming(terminated(parser, empty_lines))(span_input).map_err(|e| {
+            if let nom::Err::Failure(details) = &e {
+                if let Some((_, nom::error::VerboseErrorKind::Context(message))) =
+                    details.errors.first()
+                {
+                    if message.starts_with("F452:") {
+                        return message.to_string();
+                    }
+                }
+            }
+            format!("F003: Unclosed delimiter: {:?}", e)
+        })?;
 
     Ok(FacetDocument {
         blocks,
@@ -1420,6 +1500,16 @@ mod tests {
             },
             other => panic!("expected vars block, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn trailing_empty_lines_do_not_hide_invalid_interface_text() {
+        let source =
+            "@interface Stock\n  fn reserve(x: int<min=1>) -> int (effect=\"write\")\n\n# end\n";
+        assert_eq!(parse_document(source).unwrap().blocks.len(), 1);
+        assert!(parse_document(&format!("{source}garbage\n"))
+            .unwrap_err()
+            .starts_with("F003"));
     }
 
     #[test]

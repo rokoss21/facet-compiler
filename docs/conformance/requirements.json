@@ -71,6 +71,27 @@
       "text": "A host MAY include a secondary legacy code in auxiliary diagnostics, but the primary error identifier MUST be namespaced."
     },
     {
+      "id": "06a3e7977cbd75b5",
+      "section": "2.3",
+      "section_title": "Edition selection (Normative)",
+      "strength": "MUST",
+      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.1\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
+    },
+    {
+      "id": "2050ef539e91b275",
+      "section": "2.3",
+      "section_title": "Edition selection (Normative)",
+      "strength": "MUST NOT",
+      "text": "Imported modules MUST inherit the entry edition and MUST NOT declare a selector, even an identical one (`F452`). Check before singleton merging. A valid constrained signature (§13.4) in the 2.1.3 compatibility path MUST be rejected (`F452`); Core rejects interfaces per §2.1.1."
+    },
+    {
+      "id": "47564a17719abd25",
+      "section": "2.3",
+      "section_title": "Edition selection (Normative)",
+      "strength": "MUST",
+      "text": "Implementations MUST bind the selected edition to canonical metadata, typed descriptors, Appendix C cache keys, Appendix F metadata, input hashes and the chain seed. Policy semantics are unchanged: `policy_version` remains `\"1\"`. Do not reinterpret historical artifacts or reuse cached values across editions."
+    },
+    {
       "id": "d428c2e2979cf304",
       "section": "3",
       "section_title": "File Normalization (UTF‑8, NFC, LF)",
@@ -498,11 +519,11 @@
       "text": "Result MUST be deterministic across implementations."
     },
     {
-      "id": "10dc3178966be7f6",
+      "id": "12d0e5f948195747",
       "section": "12.1",
       "section_title": "`@meta` (Normative minimal schema)",
       "strength": "MUST",
-      "text": "`@meta` is optional. If present, it MUST be a map whose values are atoms only:"
+      "text": "This edition requires `@meta` for edition selection (§2.3). It MUST be a map whose values are atoms only:"
     },
     {
       "id": "89f50326a1926132",
@@ -680,6 +701,55 @@
       "text": "Unknown interface reference MUST raise `F452`."
     },
     {
+      "id": "4faf631d9414717d",
+      "section": "13.4",
+      "section_title": "Constrained interface types (Normative)",
+      "strength": "MUST",
+      "text": "An interface parameter or return type, including a nested member, MAY refine `int`, `float`, `string`, `bool` or `null` using a nonempty comma-separated `<name=literal, ...>` suffix. It binds before `|`. The function attributes follow the complete return type. Malformed syntax, including trailing commas, MUST raise `F003`. Duplicate, unknown, inapplicable or unrepresentable constraints MUST raise `F452`, not disappear."
+    },
+    {
+      "id": "94ef91b223b51efb",
+      "section": "13.4",
+      "section_title": "Constrained interface types (Normative)",
+      "strength": "MUST",
+      "text": "Numeric `min` and `max` MUST be inclusive finite numeric literals within ±9007199254740991. The intersection with the base domain MUST be nonempty. Integers use integer tokens, floats use floating tokens. A nonzero significand that rounds to zero is invalid."
+    },
+    {
+      "id": "3bd87f9dc6537a46",
+      "section": "13.4",
+      "section_title": "Constrained interface types (Normative)",
+      "strength": "MUST",
+      "text": "`enum` MUST be a nonempty list of distinct scalar literals of the exact base type, each satisfying the other constraints. Do not coerce strings, booleans or numeric kinds."
+    },
+    {
+      "id": "1b28eb77f5134171",
+      "section": "13.4",
+      "section_title": "Constrained interface types (Normative)",
+      "strength": "MUST",
+      "text": "`pattern` MUST apply only to strings using the linear-time subset below. Invalid or unsupported expressions are rejected at type checking, not deferred until invocation."
+    },
+    {
+      "id": "1d66a8a0a86a0439",
+      "section": "13.5",
+      "section_title": "Typed dispatch (Normative)",
+      "strength": "MUST",
+      "text": "The host MUST derive the closed parameter object and result schema from the resolved declaration, preserving required and union order. Every declared field is required, including a nullable field. No additional object members are permitted except string keys of a declared map. A union used for dispatch MUST have disjoint JSON kinds (number, string, boolean, null, array, object); `any` overlaps every kind. Reject overlaps, including `int | float`, and unsupported mappings at any depth with `F452` before registration."
+    },
+    {
+      "id": "38c31ada71e5e6ae",
+      "section": "13.5",
+      "section_title": "Typed dispatch (Normative)",
+      "strength": "MUST",
+      "text": "Before any handler in a turn starts, the host MUST validate every candidate's arguments against the resolved types and all constraints. An invalid candidate prevents all dispatch for that turn. Use the same typed checks on a successful return before continuation. This does not roll back a handler. A valid value is not authorization. Guard checks still apply separately."
+    },
+    {
+      "id": "f6c41a089309da30",
+      "section": "13.5",
+      "section_title": "Typed dispatch (Normative)",
+      "strength": "MUST",
+      "text": "Numeric inputs and successful results MUST be finite with absolute value at most 9007199254740991, including under `any`. In addition to schema checks, preserve numeric token kinds for FTS primitives. A schema `number` alone cannot enforce `float`; an integer-valued decimal is not an FTS `int`. Embedding components accept either numeric kind. Diagnostics identify the failing trusted path by JSON Pointer; for an undeclared or data-dependent key report its containing object, not untrusted key material."
+    },
+    {
       "id": "efcede82f2a66d10",
       "section": "14.1",
       "section_title": "`@vars` (Normative)",
@@ -764,11 +834,11 @@
       "text": "Any dependency cycle MUST raise `F505`."
     },
     {
-      "id": "de432a8052ffc152",
+      "id": "82728ce76239428e",
       "section": "14.8",
       "section_title": "Variable path traversal (Normative)",
       "strength": "MUST",
-      "text": "list indexing is not standardized in v2.1.3; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
+      "text": "list indexing is not standardized in v2.2.0-alpha.1; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
     },
     {
       "id": "0534e54f2886bf3f",
@@ -1289,11 +1359,11 @@
       "text": "Phase 5 MUST produce a provider-agnostic Canonical JSON object with:"
     },
     {
-      "id": "a1b29086ef0e0c6b",
+      "id": "07690473635345c8",
       "section": "18.1",
       "section_title": "Canonical JSON model (Normative)",
       "strength": "MUST",
-      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.1.3. MUST be incremented by the FACET standard if policy semantics change in a future version."
+      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.1. MUST be incremented by the FACET standard if policy semantics change in a future version."
     },
     {
       "id": "ff2962f25dcd294b",
@@ -1399,6 +1469,13 @@
       "section_title": "— Cache Key & Pure Cache‑Only Contract (Normative)",
       "strength": "MUST NOT",
       "text": "Level‑1 MUST NOT perform network calls; cache hit only, else `F803`."
+    },
+    {
+      "id": "21638030a08f5ee8",
+      "section": "Appendix D",
+      "section_title": "D.1 Primitives",
+      "strength": "MUST",
+      "text": "For §13 use the JSON Schema 2020-12 subset in this appendix. Each applicable constraint MUST appear in the generated schema at its own primitive node, including return types and nested members. The host descriptor closes the parameter root with `additionalProperties: false`. The provider-facing parameter projection does not replace local FTS validation (§13.5)."
     },
     {
       "id": "b63974df03f2f1eb",

@@ -18,7 +18,14 @@ pub fn execute_verify(
     let (format, head, state) = match artifact.get("version") {
         None => {
             let (profile, mode) = context.context("Appendix F requires --profile and --mode")?;
-            ("appendix-f/2.1.3", legacy(&artifact, profile, mode)?, None)
+            let head = legacy(&artifact, profile, mode)?;
+            let format = format!(
+                "appendix-f/{}",
+                artifact["metadata"]["facet_version"]
+                    .as_str()
+                    .context("missing edition")?
+            );
+            (format, head, None)
         }
         Some(version) if version == RECEIPT => {
             ensure!(
@@ -26,7 +33,7 @@ pub fn execute_verify(
                 "receipt context mismatch"
             );
             let (head, state) = receipt(&artifact)?;
-            (RECEIPT, head, Some(state))
+            (RECEIPT.to_string(), head, Some(state))
         }
         _ => bail!("unsupported evidence version"),
     };
@@ -110,7 +117,11 @@ fn legacy(v: &Value, profile: &str, mode: &str) -> Result<String> {
         ],
     )?;
     ensure!(
-        m["facet_version"] == "2.1.3" && m["policy_version"] == "1",
+        m["facet_version"]
+            .as_str()
+            .and_then(fct_ast::Edition::from_version)
+            .is_some()
+            && m["policy_version"] == fct_ast::POLICY_VERSION,
         "unsupported Appendix F version"
     );
     label(&m["host_profile_id"])?;
@@ -224,6 +235,10 @@ fn receipt(v: &Value) -> Result<(String, &str)> {
     ensure!(
         guard["attestation"].is_null(),
         "embedded guard must be unsigned"
+    );
+    ensure!(
+        guard["metadata"]["facet_version"] == fct_ast::FACET_VERSION,
+        "receipt requires its historical guard edition"
     );
     let guard_head = legacy(guard, "hypervisor", "exec")?;
     ensure!(

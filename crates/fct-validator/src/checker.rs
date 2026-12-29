@@ -353,6 +353,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                 path: e.to_string(),
             },
             ResolverError::ParseError(message) => ValidationError::ImportNotFound { path: message },
+            ResolverError::Edition(reason) => Self::policy_err(reason, "facet_version"),
         }
     }
 
@@ -388,7 +389,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
 
             // Validate constraints if present
             if let Some(ref constraints) = var_decl.constraints {
-                self.validate_value_constraints(&kv.value, constraints)?;
+                constraints.validate_scalar(&kv.value)?;
             }
         }
 
@@ -444,23 +445,6 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
             got: format!("{:?}", actual_type),
             location: "variable assignment".to_string(),
         })
-    }
-
-    fn validate_value_constraints(
-        &self,
-        value: &ValueNode,
-        constraints: &TypeConstraints,
-    ) -> ValidationResult<()> {
-        match value {
-            ValueNode::Scalar(scalar) => match scalar {
-                ScalarValue::Int(i) => constraints.validate_int(*i),
-                ScalarValue::Float(f) => constraints.validate_float(*f),
-                ScalarValue::Bool(b) => constraints.validate_bool(*b),
-                ScalarValue::Null => constraints.validate_null(),
-            },
-            ValueNode::String(s) => constraints.validate_string(s),
-            _ => Ok(()), // Non-scalar values can't be constrained with current constraint types
-        }
     }
 
     /// Check that all variable references can be resolved
@@ -726,6 +710,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
 
     /// Validate interface definitions
     fn validate_interfaces(&self, doc: &FacetDocument) -> ValidationResult<()> {
+        let edition = crate::document_edition(doc)?;
         let mut interface_names = HashSet::new();
 
         for block in &doc.blocks {
@@ -746,7 +731,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                         ));
                     }
 
-                    ToolContract::from_signature(&interface.name, func)?;
+                    ToolContract::for_edition(&interface.name, func, edition)?;
                 }
             }
         }

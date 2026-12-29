@@ -146,7 +146,15 @@ impl TestReporter {
 
     /// Generate report from test results
     pub fn generate_report(&self, results: &[TestResult]) -> Result<String, serde_json::Error> {
-        let report = self.build_report(results);
+        self.generate_for_edition(results, fct_ast::Edition::Legacy)
+    }
+
+    pub fn generate_for_edition(
+        &self,
+        results: &[TestResult],
+        edition: fct_ast::Edition,
+    ) -> Result<String, serde_json::Error> {
+        let report = self.build_report(results, edition);
 
         match self.format {
             ReportFormat::Json => serde_json::to_string(&report),
@@ -156,10 +164,10 @@ impl TestReporter {
     }
 
     /// Build test suite report
-    fn build_report(&self, results: &[TestResult]) -> TestSuiteReport {
+    fn build_report(&self, results: &[TestResult], edition: fct_ast::Edition) -> TestSuiteReport {
         let metadata = ReportMetadata {
             timestamp: format_timestamp(SystemTime::now()),
-            facet_version: fct_ast::FACET_VERSION.to_string(),
+            facet_version: edition.version().to_owned(),
             runner_version: env!("CARGO_PKG_VERSION").to_string(),
             environment: std::env::var("FACET_ENV").ok(),
         };
@@ -375,7 +383,7 @@ mod tests {
             create_test_result("test3", false),
         ];
 
-        let report = reporter.build_report(&results);
+        let report = reporter.build_report(&results, fct_ast::Edition::Legacy);
 
         assert_eq!(report.summary.total, 3);
         assert_eq!(report.summary.passed, 2);
@@ -400,7 +408,7 @@ mod tests {
     #[test]
     fn test_report_metadata() {
         let reporter = TestReporter::new(ReportFormat::Json);
-        let report = reporter.build_report(&[]);
+        let report = reporter.build_report(&[], fct_ast::Edition::Legacy);
 
         assert!(!report.metadata.facet_version.is_empty());
         assert!(!report.metadata.timestamp.is_empty());

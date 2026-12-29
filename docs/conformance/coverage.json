@@ -454,8 +454,9 @@
     ],
     "note": "§11.3 packing is deterministic across runs"
   },
-  "10dc3178966be7f6": {
+  "12d0e5f948195747": {
     "tests": [
+      "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports",
       "facet_semantics_tests::meta_rejects_non_atom_values"
     ],
     "note": "§12.1 @meta values are atoms only"
@@ -877,11 +878,103 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "a1b29086ef0e0c6b": {
+  "07690473635345c8": {
     "tests": [
+      "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
       "artifact_verify_tests::reject_bad_versions_ambiguous_json_and_inconsistent_seeds_without_echoing_input"
     ],
-    "note": "Pin policy_version to string 1 for v2.1.3 and verify consistency between canonical metadata and evidence."
+    "note": "Pin policy_version to string 1 for both editions and verify consistency between canonical metadata and evidence."
+  },
+  "06a3e7977cbd75b5": {
+    "tests": [
+      "evidence_tests::edition_binds_request_report_hashes_and_verification",
+      "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"
+    ],
+    "note": "§2.3 Select the source edition explicitly before singleton merge."
+  },
+  "2050ef539e91b275": {
+    "tests": [
+      "evidence_tests::imported_signature_inherits_the_entry_edition_without_lossy_codegen",
+      "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports",
+      "constrained_interface_tests::constrained_syntax_requires_explicit_hypervisor_preview"
+    ],
+    "note": "§2.3 Imports inherit the entry edition. Legacy and Core do not accept the preview grammar as usable interfaces."
+  },
+  "47564a17719abd25": {
+    "tests": [
+      "evidence_tests::edition_binds_request_report_hashes_and_verification",
+      "guard_defaults_tests::edition_isolates_lens_cache_and_guard_input_even_for_identical_values",
+      "constrained_interface_tests::valid_args_dispatched_once"
+    ],
+    "note": "§2.3 Bind request, descriptor, cache, input and chain identities to the selected edition."
+  },
+  "4faf631d9414717d": {
+    "tests": [
+      "constrained_interface_tests::valid_args_dispatched_once",
+      "constrained_interface_tests::invalid_constraints_cannot_be_silently_dropped",
+      "constrained_interface_tests::nested_schema_violations_zero_calls"
+    ],
+    "note": "§13.4 Reject malformed syntax and unsupported or duplicate constraints, including on results."
+  },
+  "94ef91b223b51efb": {
+    "tests": [
+      "constrained_interface_tests::generated_bounds_match_variable_constraints_and_handler_counts",
+      "constrained_interface_tests::invalid_constraints_cannot_be_silently_dropped",
+      "constrained_interface_tests::generated_values_agree_across_fts_schema_and_typed_dispatch"
+    ],
+    "note": "§13.4 Inclusive numeric bounds and token kinds; reject empty or unrepresentable ranges."
+  },
+  "3bd87f9dc6537a46": {
+    "tests": [
+      "constrained_interface_tests::valid_args_dispatched_once",
+      "constrained_interface_tests::invalid_constraints_cannot_be_silently_dropped",
+      "constrained_interface_tests::bad_union_members_zero_calls"
+    ],
+    "note": "§13.4 Typed, distinct enum members compatible with all other constraints."
+  },
+  "1b28eb77f5134171": {
+    "tests": [
+      "constrained_interface_tests::valid_args_dispatched_once",
+      "constrained_interface_tests::invalid_constraints_cannot_be_silently_dropped",
+      "constrained_interface_tests::generated_values_agree_across_fts_schema_and_typed_dispatch"
+    ],
+    "note": "§13.4 Validate portable patterns during compilation and enforce them on dispatch."
+  },
+  "1d66a8a0a86a0439": {
+    "tests": [
+      "constrained_interface_tests::preview_cannot_register_an_untyped_replacement",
+      "constrained_interface_tests::valid_args_dispatched_once",
+      "constrained_interface_tests::missing_extra_wrong_type_zero_calls",
+      "constrained_interface_tests::nested_schema_violations_zero_calls",
+      "constrained_interface_tests::invalid_constraints_cannot_be_silently_dropped"
+    ],
+    "note": "§13.5 Closed parameter and result schemas; nullable fields are required and overlapping unions are rejected."
+  },
+  "38c31ada71e5e6ae": {
+    "tests": [
+      "evidence_tests::preview_mocks_validate_returns_without_fabricating_arguments",
+      "constrained_interface_tests::valid_args_dispatched_once",
+      "agent_loop_tests::preview_preflights_the_whole_turn_and_checks_the_return_before_continuation",
+      "constrained_interface_tests::generated_bounds_match_variable_constraints_and_handler_counts"
+    ],
+    "note": "§13.5 Preflight the whole recorded turn and check returns before continuation; count handler entries."
+  },
+  "f6c41a089309da30": {
+    "tests": [
+      "constrained_interface_tests::generated_values_agree_across_fts_schema_and_typed_dispatch",
+      "constrained_interface_tests::missing_extra_wrong_type_zero_calls",
+      "constrained_interface_tests::nested_schema_violations_zero_calls",
+      "constrained_interface_tests::bad_union_members_zero_calls"
+    ],
+    "note": "§13.5 Preserve numeric kinds and safe domain, trusted paths and map key redaction."
+  },
+  "21638030a08f5ee8": {
+    "tests": [
+      "constrained_interface_tests::valid_args_dispatched_once",
+      "evidence_tests::imported_signature_inherits_the_entry_edition_without_lossy_codegen",
+      "constrained_interface_tests::generated_values_agree_across_fts_schema_and_typed_dispatch"
+    ],
+    "note": "Appendix D: constraints survive schema projection on nested arguments and returns."
   }
 }

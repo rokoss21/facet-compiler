@@ -89,6 +89,9 @@ use tokio::time::timeout;
 /// ```
 #[derive(Error, Debug)]
 pub enum ResolverError {
+    #[error("F452: {0}")]
+    Edition(&'static str),
+
     /// F601: Import file could not be found or accessed.
     ///
     /// This error occurs when an @import statement references a file that
@@ -561,6 +564,7 @@ impl Resolver {
     /// assert_eq!(resolver.resolve(doc.clone()).unwrap(), doc);
     /// ```
     pub fn resolve(&mut self, doc: FacetDocument) -> ResolverResult<FacetDocument> {
+        doc.edition().map_err(ResolverError::Edition)?;
         self.context.import_stack.clear();
         let resolved_blocks = self.resolve_blocks(doc.blocks)?;
         let blocks = self.merge_blocks(resolved_blocks);
@@ -701,6 +705,15 @@ impl Resolver {
             let content = self.read_file_with_timeout(&path)?;
             let imported_doc =
                 fct_parser::parse_document(&content).map_err(ResolverError::ParseError)?;
+            if imported_doc
+                .declared_edition()
+                .map_err(ResolverError::Edition)?
+                .is_some()
+            {
+                return Err(ResolverError::Edition(
+                    "Only the entry document may declare facet_version",
+                ));
+            }
             self.resolve_blocks(imported_doc.blocks)
         })();
         self.context.import_stack.pop();

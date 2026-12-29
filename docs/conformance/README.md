@@ -34,7 +34,11 @@ python3 scripts/test_spec_sync.py
 python3 scripts/check_spec_sync.py --standard ../facet-standard
 ```
 
-CI fetches the exact standard revision, not the tip of its default branch.
+The [current edition manifest](edition.json) pins [FACET 2.2.0-alpha.1](https://github.com/rokoss21/facet-standard/blob/1fdda2c90d71d2817f674c079a0491be3053ed74/SPECIFICATION.md),
+the compiler package version, policy version and RFC 0007 vectors.
+CI fetches that exact revision. It compares both language documents
+(including the frozen 2.1.3 archive) and the fixture against that checkout.
+The initial baseline stays immutable. Run these checks with Python 3.11 or newer.
 The local gate checks the digest and compares newly generated files in a
 temporary directory. It never updates the tracked files.
 
@@ -42,7 +46,7 @@ Re-extract after editing the specification:
 
 ```bash
 python3 scripts/extract_requirements.py \
-  FACET-v2.1.3-Production-Language-Specification.md \
+  FACET-v2.2.0-alpha.1-Language-Specification.md \
   --out docs/conformance/requirements.json
 ```
 
@@ -90,7 +94,7 @@ pin `attestation` to explicit JSON null. The [offline verifier tests](../../test
 also compare legacy bytes, require an external execution context and
 check altered records against a retained head. Accepting the format of a
 signature is not authenticating it. Draft RFC 0005 lifecycle behavior does
-not count toward v2.1.3 coverage. F.5 signing and key discovery are
+not count toward the language coverage report. F.5 signing and key discovery are
 conditional, **unmapped**, not waived. Before emitting signatures, remove the
 two conditional IDs from `ATTESTATION_ONLY` and add their own tests. The §16.6.3
 recommendation to deny tool exposure by default is also open. Do not confuse
@@ -121,7 +125,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **110** mapped statements. `--baseline`
+or identical critical pairs and fewer than **121** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

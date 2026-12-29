@@ -1,0 +1,8 @@
+{
+  "compiler_version": "0.2.0-alpha.1",
+  "spec_version": "2.2.0-alpha.1",
+  "spec_sha": "1fdda2c90d71d2817f674c079a0491be3053ed74",
+  "spec_sha256": "2a404d873676b9979de012f174b2a5af694234b949d4c168c0b98def6a91bbb4",
+  "policy_version": "1",
+  "vectors_sha256": "9d355583d5b3bfbf109f386d6297d1ddba2a63175964f9dc782623a4607a90d6"
+}

@@ -38,6 +38,19 @@ impl TypeConstraints {
         }
     }
 
+    pub(crate) fn validate_scalar(&self, value: &ValueNode) -> Result<(), ValidationError> {
+        match value {
+            ValueNode::Scalar(scalar) => match scalar {
+                ScalarValue::Int(i) => self.validate_int(*i),
+                ScalarValue::Float(f) => self.validate_float(*f),
+                ScalarValue::Bool(b) => self.validate_bool(*b),
+                ScalarValue::Null => self.validate_null(),
+            },
+            ValueNode::String(s) => self.validate_string(s),
+            _ => Ok(()), // Non-scalar values can't be constrained with current constraint types
+        }
+    }
+
     /// Validate an integer value against constraints
     pub fn validate_int(&self, value: i64) -> Result<(), ValidationError> {
         self.validate_enum_value(&ValueNode::Scalar(ScalarValue::Int(value)))?;

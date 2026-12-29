@@ -23,7 +23,13 @@ class SpecSyncTests(unittest.TestCase):
         shutil.copytree(ROOT / "docs/conformance", self.docs)
         shutil.copytree(ROOT / "tests", self.root / "tests")
         shutil.copytree(ROOT / "scripts", self.root / "scripts")
-        self.spec = shutil.copy(next(ROOT.glob("FACET-v*-Production-Language-Specification.md")), self.root)
+        for path in ROOT.glob("FACET-v*-Language-Specification.md"):
+            shutil.copy(path, self.root)
+        for name in ["Cargo.toml", "crates/fct-ast/src/lib.rs"]:
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, self.root / name)
+        pin = json.loads((self.docs / "edition.json").read_text(encoding="utf-8"))
+        self.spec = self.root / f"FACET-v{pin['spec_version']}-Language-Specification.md"
 
     def gate(self):
         return subprocess.run(
@@ -41,6 +47,27 @@ class SpecSyncTests(unittest.TestCase):
         result = self.gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SHA-256", result.stderr)
+
+    def test_legacy_spec_and_constraint_vectors_are_pinned(self):
+        legacy = next(self.root.glob("FACET-v*-Production-Language-Specification.md"))
+        for file in [legacy, self.root / "tests/fixtures/interface_constraints.json"]:
+            with self.subTest(file=file):
+                original = file.read_bytes()
+                file.write_bytes(original + b" ")
+                result = self.gate()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(file.name, result.stderr)
+                file.write_bytes(original)
+
+    def test_runtime_and_compiler_versions_cannot_drift(self):
+        path = self.docs / "edition.json"
+        original = json.loads(path.read_text(encoding="utf-8"))
+        for key in ["compiler_version", "policy_version", "spec_version"]:
+            with self.subTest(key=key):
+                path.write_text(json.dumps({**original, key: "9.9.9"}), encoding="utf-8")
+                result = self.gate()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(key, result.stderr)
 
     def test_stale_outputs_fail_without_overwriting(self):
         for name in ["requirements.json", "coverage-report.md"]:
@@ -163,7 +190,7 @@ class SpecSyncTests(unittest.TestCase):
     def test_invalid_mapping_does_not_write_a_report(self):
         target = self.root / "report.md"
         target.write_bytes(b"preserve")
-        result = self.coverage("--baseline", "212", "--markdown", str(target))
+        result = self.coverage("--baseline", "1000", "--markdown", str(target))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Coverage regressed", result.stdout)
         self.assertEqual(target.read_bytes(), b"preserve")

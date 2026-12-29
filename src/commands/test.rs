@@ -76,6 +76,7 @@ pub fn execute_test(
         .resolve_phase1(&content)
         .map_err(|e| anyhow::anyhow!("Resolution error: {}", e))?;
     let document = phase1.resolved_ast;
+    let edition = fct_validator::document_edition(&document)?;
     let document_hash = format!(
         "sha256:{}",
         compute_document_hash(&phase1.resolved_source_form)
@@ -98,7 +99,7 @@ pub fn execute_test(
 
     if test_blocks.is_empty() {
         if output == "json" {
-            return generate_json_output(&[], &input, start_time.elapsed());
+            return generate_json_output(&[], edition);
         }
         println!("{}", style("No @test blocks found in document").yellow());
         return Ok(());
@@ -129,7 +130,7 @@ pub fn execute_test(
 
     if filtered_tests.is_empty() {
         if output == "json" {
-            return generate_json_output(&[], &input, start_time.elapsed());
+            return generate_json_output(&[], edition);
         }
         println!("{}", style("No tests match the specified filter").yellow());
         return Ok(());
@@ -240,7 +241,7 @@ pub fn execute_test(
     let total_duration = start_time.elapsed();
 
     match output.as_str() {
-        "json" => generate_json_output(&test_results, &input, total_duration)?,
+        "json" => generate_json_output(&test_results, edition)?,
         "junit" => generate_junit_output(&test_results, &input, total_duration)?,
         _ => generate_summary_output(
             &test_results,
@@ -262,14 +263,13 @@ pub fn execute_test(
 /// Generate JSON output using TestReporter
 fn generate_json_output(
     test_results: &[fct_engine::TestResult],
-    _input_file: &Path,
-    _total_duration: std::time::Duration,
+    edition: fct_ast::Edition,
 ) -> Result<()> {
     let reporter = TestReporter {
         format: ReportFormat::Json,
     };
 
-    let report = reporter.generate_report(test_results)?;
+    let report = reporter.generate_for_edition(test_results, edition)?;
     println!("{}", report);
     Ok(())
 }

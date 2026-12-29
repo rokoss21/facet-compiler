@@ -1,6 +1,7 @@
 //! Shared Appendix D mapping. RFC 0002 descriptors are host data, not §18 fields.
+use crate::refinement::{Refinement, Rules};
 use crate::{ValidationError, ValidationResult};
-use fct_ast::{FunctionSignature, TypeNode, FACET_VERSION};
+use fct_ast::{Edition, FacetDocument, FunctionSignature, TypeNode};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -34,6 +35,11 @@ fn invalid(reason: &str, location: &str) -> ValidationError {
     }
 }
 
+pub fn document_edition(doc: &FacetDocument) -> ValidationResult<Edition> {
+    doc.edition()
+        .map_err(|reason| invalid(reason, "facet_version"))
+}
+
 /// Only construct from a resolved declaration. Registration consumes the
 /// descriptor, so caller-provided schema JSON cannot replace its FTS types.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -46,12 +52,22 @@ pub struct ToolContract {
     output_schema: Value,
     #[serde(skip)]
     signature: FunctionSignature,
+    #[serde(skip)]
+    pub(crate) rules: Rules,
 }
 
 impl ToolContract {
     pub fn from_signature(
         interface: &str,
         signature: &FunctionSignature,
+    ) -> ValidationResult<Self> {
+        Self::for_edition(interface, signature, Edition::Legacy)
+    }
+
+    pub fn for_edition(
+        interface: &str,
+        signature: &FunctionSignature,
+        edition: Edition,
     ) -> ValidationResult<Self> {
         let name = format!("{interface}.{}", signature.name);
         if !is_identifier(interface) || !is_identifier(&signature.name) {
@@ -64,19 +80,38 @@ impl ToolContract {
             .ok_or_else(|| ValidationError::InvalidEffectDeclaration {
                 message: format!("Missing or invalid effect for {name}"),
             })?;
-        let output_schema = type_node_to_json_schema(&signature.return_type)?;
-        let input_schema = object_schema(signature.params.iter().map(|p| (&p.name, &p.type_node)))?;
-        Ok(Self {
+        if edition == Edition::Legacy && signature.has_constraints() {
+            return Err(invalid(
+                "Constrained interfaces require FACET 2.2.0-alpha.1",
+                &name,
+            ));
+        }
+        let mut rules = Rules::new();
+        let output_schema = schema_at(&signature.return_type, "return", &mut rules)?;
+        let input_schema = object_schema(
+            signature.params.iter().map(|p| (&p.name, &p.type_node)),
+            "",
+            &mut rules,
+        )?;
+        let contract = Self {
             profile: "facet.tool-contract/1",
-            facet_version: FACET_VERSION,
+            facet_version: edition.version(),
             name,
             effect: effect.into(),
             input_schema,
             output_schema,
             signature: signature.clone(),
-        })
+            rules,
+        };
+        if edition == Edition::Preview {
+            contract.validate_dispatch()?;
+        }
+        Ok(contract)
     }
 
+    pub fn facet_version(&self) -> &'static str {
+        self.facet_version
+    }
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -111,6 +146,8 @@ impl ToolContract {
 
 fn object_schema<'a>(
     fields: impl Iterator<Item = (&'a String, &'a TypeNode)>,
+    prefix: &str,
+    rules: &mut Rules,
 ) -> ValidationResult<Value> {
     let mut properties = serde_json::Map::new();
     let mut required = Vec::new();
@@ -118,7 +155,10 @@ fn object_schema<'a>(
         if !is_identifier(name) || properties.contains_key(name) {
             return Err(invalid("Invalid or duplicate parameter or field", name));
         }
-        properties.insert(name.clone(), type_node_to_json_schema(ty)?);
+        properties.insert(
+            name.clone(),
+            schema_at(ty, &format!("{prefix}/{name}"), rules)?,
+        );
         required.push(name);
     }
     Ok(
@@ -127,6 +167,11 @@ fn object_schema<'a>(
 }
 
 pub fn type_node_to_json_schema(ty: &TypeNode) -> ValidationResult<Value> {
+    schema_at(ty, "", &mut Rules::new())
+}
+
+// A schema path never contains provider keys or concrete array indices.
+fn schema_at(ty: &TypeNode, prefix: &str, rules: &mut Rules) -> ValidationResult<Value> {
     let unsupported = || {
         invalid(
             "Interface type is not mappable to JSON Schema",
@@ -142,15 +187,27 @@ pub fn type_node_to_json_schema(ty: &TypeNode) -> ValidationResult<Value> {
             "any" => json!({}),
             _ => return Err(unsupported()),
         },
-        TypeNode::Struct(fields) => object_schema(fields.iter())?,
-        TypeNode::List(item) => json!({"type":"array","items":type_node_to_json_schema(item)?}),
+        TypeNode::Constrained {
+            primitive,
+            constraints,
+        } => {
+            let mut schema = type_node_to_json_schema(&TypeNode::Primitive(primitive.clone()))?;
+            let rule = Refinement::compile(primitive, constraints, &mut schema)?;
+            rules.insert(prefix.to_owned(), rule);
+            schema
+        }
+        TypeNode::Struct(fields) => object_schema(fields.iter(), prefix, rules)?,
+        TypeNode::List(item) => {
+            json!({"type":"array","items":schema_at(item, &format!("{prefix}/*"), rules)?})
+        }
         TypeNode::Map(item) => {
-            json!({"type":"object","additionalProperties":type_node_to_json_schema(item)?})
+            json!({"type":"object","additionalProperties":schema_at(item, &format!("{prefix}/*"), rules)?})
         }
         TypeNode::Union(types) if !types.is_empty() => {
             let members = types
                 .iter()
-                .map(type_node_to_json_schema)
+                .enumerate()
+                .map(|(i, member)| schema_at(member, &format!("{prefix}/{i}"), rules))
                 .collect::<ValidationResult<Vec<_>>>()?;
             json!({"oneOf":members})
         }
@@ -170,7 +227,10 @@ fn check_unions(ty: &TypeNode) -> ValidationResult<()> {
             let mut kinds = HashSet::new();
             for member in members {
                 let kind = match member {
-                    TypeNode::Primitive(name) => match name.as_str() {
+                    TypeNode::Primitive(name)
+                    | TypeNode::Constrained {
+                        primitive: name, ..
+                    } => match name.as_str() {
                         "int" | "float" => "number",
                         "any" => return Err(invalid("Overlapping union", "any")),
                         other => other,

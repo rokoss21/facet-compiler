@@ -3,7 +3,32 @@ use serde::{Deserialize, Serialize};
 
 pub type OrderedMap<K, V> = IndexMap<K, V>;
 pub const FACET_VERSION: &str = "2.1.3";
+pub const PREVIEW_VERSION: &str = "2.2.0-alpha.1";
 pub const POLICY_VERSION: &str = "1";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Edition {
+    #[default]
+    Legacy,
+    Preview,
+}
+
+impl Edition {
+    pub fn from_version(value: &str) -> Option<Self> {
+        match value {
+            FACET_VERSION => Some(Self::Legacy),
+            PREVIEW_VERSION => Some(Self::Preview),
+            _ => None,
+        }
+    }
+
+    pub fn version(self) -> &'static str {
+        match self {
+            Self::Legacy => FACET_VERSION,
+            Self::Preview => PREVIEW_VERSION,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Span {
@@ -17,6 +42,40 @@ pub struct Span {
 pub struct FacetDocument {
     pub blocks: Vec<FacetNode>,
     pub span: Span,
+}
+
+impl FacetDocument {
+    /// Read before merging singleton blocks so no selector can be overwritten.
+    pub fn declared_edition(&self) -> Result<Option<Edition>, &'static str> {
+        let mut selected = None;
+        for block in &self.blocks {
+            let FacetNode::Meta(meta) = block else {
+                continue;
+            };
+            for node in &meta.body {
+                let BodyNode::KeyValue(kv) = node else {
+                    continue;
+                };
+                if kv.key != "facet_version" {
+                    continue;
+                }
+                if selected.is_some() {
+                    return Err("Duplicate facet_version");
+                }
+                selected = Some(match &kv.value {
+                    ValueNode::String(v) => {
+                        Edition::from_version(v).ok_or("Unsupported facet_version")?
+                    }
+                    _ => return Err("Unsupported facet_version"),
+                });
+            }
+        }
+        Ok(selected)
+    }
+
+    pub fn edition(&self) -> Result<Edition, &'static str> {
+        Ok(self.declared_edition()?.unwrap_or_default())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -233,6 +292,11 @@ pub type InputExprNode = DirectiveNode;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TypeNode {
     Primitive(String),
+    Constrained {
+        primitive: String,
+        // Keep duplicate names visible until Phase 2.
+        constraints: Vec<(String, ValueNode)>,
+    },
     Struct(OrderedMap<String, TypeNode>),
     List(Box<TypeNode>),
     Map(Box<TypeNode>),
@@ -248,6 +312,25 @@ pub enum TypeNode {
     Embedding {
         size: usize,
     },
+}
+
+impl TypeNode {
+    pub fn has_constraints(&self) -> bool {
+        match self {
+            Self::Constrained { .. } => true,
+            Self::List(t) | Self::Map(t) => t.has_constraints(),
+            Self::Struct(fields) => fields.values().any(Self::has_constraints),
+            Self::Union(members) => members.iter().any(Self::has_constraints),
+            _ => false,
+        }
+    }
+}
+
+impl FunctionSignature {
+    pub fn has_constraints(&self) -> bool {
+        self.return_type.has_constraints()
+            || self.params.iter().any(|p| p.type_node.has_constraints())
+    }
 }
 
 // Export type system and lens signature system

@@ -7,7 +7,10 @@
 [![Rust](https://img.shields.io/badge/rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](./LICENSE-MIT)
 
-Deterministic compiler and execution layer for **FACET v2.1.3**.
+**Default language: FACET 2.1.3.** This review branch builds **fct 0.2.0-alpha.1**.
+The [FACET 2.2.0-alpha.1 specification](./FACET-v2.2.0-alpha.1-Language-Specification.md) adds
+[constrained tool signatures](./docs/04-type-system.md#preview-constrained-interfaces)
+by explicit opt-in. Installing the preview does not upgrade your files.
 
 `facet-fct` compiles `.facet` contracts into canonical, policy-aware AI request context with explicit failure semantics (`F*` codes), deterministic ordering, and bounded execution behavior.
 
@@ -19,7 +22,7 @@ Deterministic compiler and execution layer for **FACET v2.1.3**.
 - Canonical JSON output + stable document and policy hashes
 - Spec-oriented examples and conformance suites in CI
 
-## Install in One Command (Recommended)
+## Install from the default branch
 
 ```bash
 cargo install --git https://github.com/rokoss21/facet-compiler --bin facet-fct
@@ -38,7 +41,7 @@ alias fct=facet-fct
 
 ```bash
 facet-fct --version
-# fct 0.1.4
+# fct 0.1.4 on master; fct 0.2.0-alpha.1 on this review branch
 ```
 
 ### 2) Create a minimal contract
@@ -77,12 +80,17 @@ facet-fct run --input hello.facet --runtime-input hello.input.json --exec --form
 
 ## Installation
 
-### Option A: Fast install from Git (Cargo)
+### Option A: Try the preview alongside your existing binary
 
 ```bash
-cargo install --git https://github.com/rokoss21/facet-compiler --bin facet-fct
-facet-fct --version
+cargo install --locked --git https://github.com/rokoss21/facet-compiler \
+  --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
+"$HOME/.facet-preview/bin/facet-fct" --version
+# fct 0.2.0-alpha.1
 ```
+
+Set `facet_version: "2.2.0-alpha.1"` in the entry file's `@meta` only.
+See [compatibility and verification](./docs/conformance/offline-review.md#version-decision).
 
 ### Option B: Download release binary
 
@@ -154,7 +162,8 @@ facet-fct run --help
 - Production Failure Scenario: [docs/16-production-scenario.md](./docs/16-production-scenario.md)
 - Integration Guide: [docs/18-integration-guide.md](./docs/18-integration-guide.md)
 - Spec-conformance checklist: [docs/14-v2.1.3-migration-checklist.md](./docs/14-v2.1.3-migration-checklist.md)
-- Language specification: [FACET-v2.1.3-Production-Language-Specification.md](./FACET-v2.1.3-Production-Language-Specification.md)
+- [Preview requirements and named tests](./docs/conformance/coverage-report.md)
+- Production specification: [FACET-v2.1.3-Production-Language-Specification.md](./FACET-v2.1.3-Production-Language-Specification.md)
 
 ## Common Workflows
 

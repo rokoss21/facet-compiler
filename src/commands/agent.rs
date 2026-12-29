@@ -323,7 +323,10 @@ pub fn drive(
     let policy = compiled.effective_policy;
     let computed_vars = compiled.computed_vars;
 
-    let mut executor = ToolExecutor::new();
+    let mut executor = ToolExecutor::for_edition(
+        fct_ast::Edition::from_version(&payload.metadata.facet_version)
+            .context("unsupported FACET edition in compiled request")?,
+    );
 
     // A GuardDecision records permission, not whether a handler actually ran.
     let dispatch_count = Arc::new(AtomicUsize::new(0));

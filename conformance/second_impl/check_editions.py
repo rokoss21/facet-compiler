@@ -1,0 +1,81 @@
+"""Exercise §2.3 on the common subset, not the Hypervisor tool runtime."""
+
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from cross_check import compare
+from facet_core import FacetError, compile_file
+
+MESSAGE = '@user\n  content: "stock"\n'
+PREVIEW = '@meta\n  facet_version: "2.2.0-alpha.1"\n'
+IMPORT = '@import "module.facet"\n'
+
+
+def check(binary, path, source, module, expected):
+    path.write_text(source, encoding="utf-8")
+    path.with_name("module.facet").write_text(module, encoding="utf-8")
+    try:
+        second = compile_file(path)
+    except FacetError as error:
+        if error.code != expected:
+            raise
+        second = None
+    proc = subprocess.run(
+        [binary, "run", "--input", path, "--pure", "--format", "json"],
+        cwd=path.parent, capture_output=True, text=True, check=False,
+    )
+    if expected == "F452":
+        if not proc.returncode or expected not in proc.stderr or proc.stdout or second is not None:
+            raise ValueError(f"expected rejection: {source!r}: {proc}")
+        return
+    proc.check_returncode()
+    rust = json.loads(proc.stdout)
+    expanded = source.replace(IMPORT, module)
+    document_hash = "sha256:" + sha256(expanded.encode("utf-8")).hexdigest()
+    for request in [rust, second]:
+        meta = request["metadata"]
+        if (meta["facet_version"], meta["policy_version"], meta["document_hash"]) != (
+            expected, "1", document_hash
+        ):
+            raise ValueError(f"wrong edition or source identity for {source!r}: {meta}")
+    problems = compare(rust, second)
+    if problems:
+        raise ValueError(problems)
+
+
+def main(binary):
+    cases = [
+        (MESSAGE, "", "2.1.3"),
+        ('@meta\n  version: "2.2.0-alpha.1"\n' + MESSAGE, "", "2.1.3"),
+        ('@meta\n  facet_version: "2.1.3"\n' + MESSAGE, "", "2.1.3"),
+        (PREVIEW + MESSAGE, "", "2.2.0-alpha.1"),
+        (IMPORT + PREVIEW, MESSAGE, "2.2.0-alpha.1"),
+        (IMPORT, PREVIEW + MESSAGE, "F452"),
+        (PREVIEW + IMPORT, PREVIEW + MESSAGE, "F452"),
+        (PREVIEW + PREVIEW, "", "F452"),
+        (PREVIEW + '  "facet_version": "2.1.3"\n', "", "F452"),
+        ("@meta\n  facet_version: true\n", "", "F452"),
+        ('@meta\n  facet_version: "next"\n', "", "F452"),
+    ]
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "entry.facet"
+        for case in cases:
+            check(binary, path, *case)
+        vectors = Path(__file__).resolve().parents[2] / "tests/fixtures/interface_constraints.json"
+        path.write_text(json.loads(vectors.read_text(encoding="utf-8"))["source"], encoding="utf-8")
+        try:
+            compile_file(path)
+        except FacetError as error:
+            if error.code != "F801":
+                raise
+        else:
+            raise ValueError("Core accepted the Hypervisor-only RFC 0007 signature")
+    print(f"{len(cases)} edition cases agreed; RFC 0007 rejected by Core (F801)")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve())

@@ -1,5 +1,7 @@
 //! Closed interface values (Appendix D), distinct from open struct assignability.
 use crate::checker::scalar_type;
+use crate::refinement::{Refinement, Rules};
+use crate::ToolContract;
 use fct_ast::{FunctionSignature, ScalarValue, TypeNode, ValueNode};
 use std::collections::HashMap;
 
@@ -20,19 +22,46 @@ fn mismatch(path: &str, expected: &str, actual: &str) -> ToolViolation {
 }
 
 pub fn validate_json_domain(value: &ValueNode) -> Result<(), ToolViolation> {
-    check(value, &TypeNode::Primitive("any".into()), "")
+    check(value, &TypeNode::Primitive("any".into()), "", "", None)
 }
 
 pub fn validate_tool_arguments(
     signature: &FunctionSignature,
     arguments: &HashMap<String, ValueNode>,
 ) -> Result<(), ToolViolation> {
+    arguments_at(signature, arguments, None)
+}
+
+impl ToolContract {
+    pub fn validate_arguments(
+        &self,
+        args: &HashMap<String, ValueNode>,
+    ) -> Result<(), ToolViolation> {
+        arguments_at(self.signature(), args, Some(&self.rules))
+    }
+
+    pub fn validate_result(&self, value: &ValueNode) -> Result<(), ToolViolation> {
+        check(
+            value,
+            &self.signature().return_type,
+            "",
+            "return",
+            Some(&self.rules),
+        )
+    }
+}
+
+fn arguments_at(
+    signature: &FunctionSignature,
+    arguments: &HashMap<String, ValueNode>,
+    rules: Option<&Rules>,
+) -> Result<(), ToolViolation> {
     for param in &signature.params {
         let path = format!("/{}", param.name);
         let value = arguments
             .get(&param.name)
             .ok_or_else(|| mismatch(&path, "required parameter", "missing"))?;
-        check(value, &param.type_node, &path)?;
+        check(value, &param.type_node, &path, &path, rules)?;
     }
     if arguments.len() != signature.params.len() {
         return Err(mismatch("", "declared parameters", "extra field"));
@@ -44,7 +73,7 @@ pub fn validate_tool_result(
     signature: &FunctionSignature,
     value: &ValueNode,
 ) -> Result<(), ToolViolation> {
-    check(value, &signature.return_type, "")
+    check(value, &signature.return_type, "", "return", None)
 }
 
 // Recorded calls cross JSON number implementations. Reject integral values
@@ -66,19 +95,28 @@ fn kind(value: &ValueNode, path: &str) -> Result<String, ToolViolation> {
     }
 }
 
-fn check(value: &ValueNode, ty: &TypeNode, path: &str) -> Result<(), ToolViolation> {
+fn check(
+    value: &ValueNode,
+    ty: &TypeNode,
+    path: &str,
+    schema: &str,
+    rules: Option<&Rules>,
+) -> Result<(), ToolViolation> {
     let actual = kind(value, path)?;
     let actual = actual.as_str();
     match ty {
         TypeNode::Primitive(name) if name == "any" => match value {
             ValueNode::Map(map) => {
                 for item in map.values() {
-                    check(item, ty, path)?;
+                    check(item, ty, path, schema, rules).map_err(|err| ToolViolation {
+                        path: path.into(),
+                        ..err
+                    })?;
                 }
             }
             ValueNode::List(items) => {
                 for (index, item) in items.iter().enumerate() {
-                    check(item, ty, &format!("{path}/{index}"))?;
+                    check(item, ty, &format!("{path}/{index}"), schema, rules)?;
                 }
             }
             _ => {}
@@ -86,6 +124,30 @@ fn check(value: &ValueNode, ty: &TypeNode, path: &str) -> Result<(), ToolViolati
         TypeNode::Primitive(name) => {
             if scalar_type(value).is_none() || actual != name {
                 return Err(mismatch(path, name, actual));
+            }
+        }
+        TypeNode::Constrained {
+            primitive,
+            constraints,
+        } => {
+            if actual != primitive || scalar_type(value).is_none() {
+                return Err(mismatch(path, primitive, actual));
+            }
+            // Standalone signature checks have no compiled descriptor.
+            let standalone;
+            let rule = match rules {
+                Some(compiled) => compiled
+                    .get(schema)
+                    .ok_or_else(|| mismatch(path, "compiled constraint", actual))?,
+                None => {
+                    standalone =
+                        Refinement::compile(primitive, constraints, &mut serde_json::json!({}))
+                            .map_err(|_| mismatch(path, "valid constraint", actual))?;
+                    &standalone
+                }
+            };
+            if !rule.accepts(value) {
+                return Err(mismatch(path, &format!("constrained {primitive}"), actual));
             }
         }
         TypeNode::Struct(fields) => {
@@ -97,7 +159,7 @@ fn check(value: &ValueNode, ty: &TypeNode, path: &str) -> Result<(), ToolViolati
                 let item = map
                     .get(name)
                     .ok_or_else(|| mismatch(&child, "required field", "missing"))?;
-                check(item, field_type, &child)?;
+                check(item, field_type, &child, &format!("{schema}/{name}"), rules)?;
             }
             if fields.len() != map.len() {
                 return Err(mismatch(path, "declared fields", "extra field"));
@@ -108,27 +170,44 @@ fn check(value: &ValueNode, ty: &TypeNode, path: &str) -> Result<(), ToolViolati
                 return Err(mismatch(path, "map", actual));
             };
             // Map keys are user data. Only disclose the trusted container path.
+            let child_schema = format!("{schema}/*");
             for item in map.values() {
-                check(item, item_type, path)?;
+                check(item, item_type, path, &child_schema, rules).map_err(|err| {
+                    ToolViolation {
+                        path: path.into(),
+                        ..err
+                    }
+                })?;
             }
         }
         TypeNode::List(item_type) => {
             let ValueNode::List(items) = value else {
                 return Err(mismatch(path, "list", actual));
             };
+            let child_schema = format!("{schema}/*");
             for (index, item) in items.iter().enumerate() {
-                check(item, item_type, &format!("{path}/{index}"))?;
+                check(
+                    item,
+                    item_type,
+                    &format!("{path}/{index}"),
+                    &child_schema,
+                    rules,
+                )?;
             }
         }
         TypeNode::Union(members) => {
-            if members
-                .iter()
-                .filter(|member| check(value, member, path).is_ok())
-                .take(2)
-                .count()
-                != 1
-            {
-                return Err(mismatch(path, "one union member", actual));
+            let mut matched = false;
+            let mut nested = None;
+            for (i, member) in members.iter().enumerate() {
+                match check(value, member, path, &format!("{schema}/{i}"), rules) {
+                    Ok(()) if matched => return Err(mismatch(path, "one union member", actual)),
+                    Ok(()) => matched = true,
+                    Err(err) if err.path != path => nested = Some(err),
+                    Err(_) => {}
+                }
+            }
+            if !matched {
+                return Err(nested.unwrap_or_else(|| mismatch(path, "one union member", actual)));
             }
         }
         TypeNode::Embedding { size } => {

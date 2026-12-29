@@ -4,9 +4,11 @@
 
 use crate::call_guard::{evaluate_call, CallDecision};
 use crate::errors::{EngineError, EngineResult};
+#[cfg(test)]
+use fct_ast::FACET_VERSION;
 use fct_ast::{
-    BodyNode, FacetDocument, FacetNode, OrderedMap, PipelineNode, ScalarValue, ValueNode,
-    FACET_VERSION, POLICY_VERSION,
+    BodyNode, Edition, FacetDocument, FacetNode, OrderedMap, PipelineNode, ScalarValue, ValueNode,
+    POLICY_VERSION,
 };
 use fct_std::{LensContext, LensRegistry, TrustLevel};
 use sha2::{Digest, Sha256};
@@ -378,6 +380,7 @@ impl ExecutionContext {
 
 /// R-DAG Execution Engine
 pub struct RDagEngine {
+    edition: Edition,
     graph: DependencyGraph,
     effective_policy: Option<OrderedMap<String, ValueNode>>,
 }
@@ -385,6 +388,7 @@ pub struct RDagEngine {
 impl RDagEngine {
     pub fn new() -> Self {
         Self {
+            edition: Edition::Legacy,
             graph: DependencyGraph::new(),
             effective_policy: None,
         }
@@ -392,6 +396,7 @@ impl RDagEngine {
 
     /// Build graph from document
     pub fn build(&mut self, doc: &FacetDocument) -> EngineResult<()> {
+        self.edition = crate::errors::document_edition(doc)?;
         self.graph.build_from_document(doc)?;
         self.effective_policy = collect_effective_policy(doc);
         Ok(())
@@ -795,7 +800,7 @@ impl RDagEngine {
             "args": value_nodes_to_json(args)?,
             "named_args": ordered_map_to_json(named_args)?,
             "host_profile_id": host_profile_id,
-            "facet_version": FACET_VERSION,
+            "facet_version": self.edition.version(),
         });
         let canonical = canonicalize_json(&envelope)?;
         Ok(format!("{:x}", Sha256::digest(canonical.as_bytes())))

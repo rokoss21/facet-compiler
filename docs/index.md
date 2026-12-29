@@ -6,7 +6,9 @@ title: FACET v2.1.3 Documentation
 # FACET v2.1.3 Documentation
 
 FACET is a deterministic NADL compiler/runtime contract language.
-This documentation is **spec-first** and aligned to **FACET v2.1.3**.
+The guides use **FACET 2.1.3** by default. The review build **fct 0.2.0-alpha.1**
+also supports [preview interface constraints](04-type-system.html#preview-constrained-interfaces).
+That syntax requires an explicit [FACET 2.2.0-alpha.1](https://github.com/rokoss21/facet-standard/blob/1fdda2c90d71d2817f674c079a0491be3053ed74/SPECIFICATION.md) selector.
 
 ## Core Position
 

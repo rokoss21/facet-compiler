@@ -33,16 +33,20 @@ an OS sandbox. The following are required controls, not all implemented.
 
 ## Version decision
 
-1. Keep the current package version and FACET 2.1.3 / policy version `"1"`
-   while reviewing hardening for a possible 0.1.x patch. Keep the grammar,
-   request serialization and Appendix F chain format unchanged. Preserve
-   historical artifacts. Do not overwrite an existing tag.
-2. Keep new FTS mappings, trusted predicates, continuation and lifecycle
-   evidence behind an explicit future version/profile after RFC review.
-   FACET 2.2 and compiler 0.2 are proposals. Do not reinterpret legacy
-   policies, hashes or artifacts by silently switching profiles.
-3. A major change needs a demonstrated incompatibility that cannot be
-   isolated, an RFC, versioned test vectors and a migration path.
+The [current pin](edition.json) pairs **fct 0.2.0-alpha.1** with
+[FACET 2.2.0-alpha.1](https://github.com/rokoss21/facet-standard/blob/1fdda2c90d71d2817f674c079a0491be3053ed74/SPECIFICATION.md). This is a review build, not an RC or production release.
+The selector and constrained signatures add syntax; they cannot be a
+silent 2.1.3 patch. Dropping the selector does not translate a constrained
+signature to a legacy one. Remove the new syntax too or expect F452.
+
+Unversioned contracts still target 2.1.3. Keep historical artifacts and
+version-separated caches. Policy version stays `"1"`: trusted predicates,
+continuation and lifecycle receipts have not become normative by this change.
+The independent Python Core implements edition selection, not tool execution.
+Test both compilers with `python3 conformance/second_impl/check_editions.py ./target/release/facet-fct`.
+The [RFC 0007 vectors](../../tests/fixtures/interface_constraints.json) and
+[typed corpus](../../tests/constrained_interface_tests.rs) cover numeric bounds,
+portable patterns, closed objects and disjoint unions on both sides of a call.
 
 **Intentional changes in the review build.** A malformed, incomplete or
 contradictory recorded provider turn stops without dispatching any call
@@ -79,7 +83,8 @@ the v2.1.3 parameters projection. Root closure and the result schema stay
 on the host. Media return types with an effect now produce F452 (unmappable)
 rather than losing the function attribute and producing F456.
 
-**Rust migration.** Pass each `RenderOutput.tool_contracts` entry to
+**Rust migration.** Use `ToolExecutor::for_edition` with the resolved document
+edition. The preview refuses untyped registration. Pass each `RenderOutput.tool_contracts` entry to
 `register_contract` with the corresponding description. If supplying a
 `ToolDefinition` via `register_interface_tool`, give the exact closed
 input schema and the declared output schema. The caller of this lower-level
@@ -89,8 +94,10 @@ The executor validates the invocation, evaluates the guard and passes the
 decision to the host callback before the only handler dispatch. A callback
 error stops dispatch (F455). The CLI and test runner collect decisions in
 memory. `execute_with_guard` returns the decision on success but does not
-retain failed attempts for the caller. Legacy `register_tool` (including
-synthetic `@test` mocks) has no FTS signature. Neither a caller-provided
+retain failed attempts for the caller. The 2.1.3-only `register_tool` path has no FTS signature.
+Preview `@test` mocks check declared returns. For parameterized functions a
+mock supplies no invocation arguments, so it creates no call or guard event;
+zero-parameter mocks simulate guarded calls. Neither a caller-provided
 policy nor an in-memory recording proves trusted identity or durable state.
 
 ## RFC 0003: offline guard-context experiment
@@ -122,7 +129,7 @@ With dependencies available locally, from the compiler root:
 ```bash
 base=$(jq -er '.upstream_snapshot["facet-compiler"].sha' docs/conformance/baseline.json)
 git diff --exit-code "$base" HEAD -- examples/spec \
-  conformance/second_impl FACET-v2.1.3-Production-Language-Specification.md
+  conformance/second_impl/expected_divergences.json FACET-v2.1.3-Production-Language-Specification.md
 old=$(mktemp -d)
 git clone --no-local --no-checkout . "$old"
 git -C "$old" switch --detach "$base"

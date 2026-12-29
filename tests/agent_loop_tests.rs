@@ -355,6 +355,50 @@ fn scripted_turn_checks_every_call_before_dispatch() {
 }
 
 #[test]
+fn preview_preflights_the_whole_turn_and_checks_the_return_before_continuation() {
+    use serde_json::{json, Value};
+    let contract = format!(
+        "@meta\n  facet_version: \"2.2.0-alpha.1\"\n{}",
+        CONTRACT.replace(
+            "city: string) -> string",
+            r#"city: string<pattern="^[A-Z][a-z]+$">) -> int<min=0>"#
+        )
+    );
+    for (id, city, value, ok, count) in [
+        ("valid", "Riga", 1, true, 2),
+        ("bad_arg", "SENSITIVE", 1, false, 0),
+        ("bad_return", "Riga", -1, false, 1),
+    ] {
+        let mut script: Value = serde_json::from_str(SCRIPT).unwrap();
+        script["turns"][0]["tool_calls"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"c2","name":"WeatherAPI.get_current","arguments":{"city":city}}));
+        script["tool_results"]["WeatherAPI.get_current"] = json!(value);
+        let case = Case::new(&format!("alpha_{id}"), &contract, &script.to_string());
+        let (success, stdout, artifact) = case.run("execution.json");
+        assert_eq!(success, ok, "{id}: {stdout}");
+        let report: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(report["dispatch_count"], count, "{id}");
+        assert_eq!(artifact["metadata"]["facet_version"], "2.2.0-alpha.1");
+        assert_eq!(
+            events(&artifact)
+                .iter()
+                .filter(|ev| ev["op"] == "tool_call")
+                .count(),
+            count
+        );
+        if id == "bad_arg" {
+            assert_eq!(report["contract_error"]["path"], "/city");
+            assert_eq!(report["stop"], "invalid_arguments");
+            assert!(!stdout.contains("SENSITIVE"));
+        } else if id == "bad_return" {
+            assert_eq!(report["stop"], "invalid_result");
+        }
+    }
+}
+
+#[test]
 fn typed_turn_rejects_bad_second_arguments_before_the_first_handler() {
     use serde_json::json;
     let contract = CONTRACT.replace(

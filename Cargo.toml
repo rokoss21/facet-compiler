@@ -1,11 +1,11 @@
 [package]
 name = "facet-compiler"
-version = "0.1.4"
+version = "0.2.0-alpha.1"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 authors = ["Emil Rokossovskiy <ecsiar@gmail.com>"]
-description = "FACET v2.1.3 Rust compiler for deterministic AI architecture"
+description = "Rust compiler for FACET 2.1.3 and the opt-in FACET 2.2 preview"
 repository = "https://github.com/rokoss21/facet-compiler"
 homepage = "https://rokoss21.tech/"
 documentation = "https://docs.rs/facet-compiler"

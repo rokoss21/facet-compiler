@@ -5,7 +5,7 @@ title: Documentation Hub
 
 # FACET Documentation (Spec-First)
 
-This documentation targets **FACET language spec v2.1.3** and compiler **fct 0.1.2**.
+**fct 0.2.0-alpha.1** targets FACET 2.1.3 by default and [FACET 2.2.0-alpha.1](https://github.com/rokoss21/facet-standard/blob/1fdda2c90d71d2817f674c079a0491be3053ed74/SPECIFICATION.md) by opt-in.
 If any page conflicts with the spec, the spec is authoritative.
 
 ## Source of Truth
@@ -32,5 +32,5 @@ If any page conflicts with the spec, the spec is authoritative.
 
 ## Scope Guarantee
 
-All syntax and semantic examples in this docs set use only normative FACET v2.1.3 constructs.
+Examples use the default edition unless marked [preview](04-type-system.html#preview-constrained-interfaces).
 No legacy `@system.role/model/instructions/temperature` or `@context.documents` patterns are used as valid syntax.

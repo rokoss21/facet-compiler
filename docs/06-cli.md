@@ -5,10 +5,11 @@ title: CLI Reference
 
 # 06. CLI Reference (`facet-fct`)
 
-Compiler version on this branch: **fct 0.1.4** (unreleased review changes)
-Language target: **FACET v2.1.3**
+Review build: **fct 0.2.0-alpha.1**. The default language is **FACET 2.1.3**.
+The [2.2.0-alpha.1 preview](04-type-system.html#preview-constrained-interfaces)
+is selected in the entry document, not with a CLI flag.
 
-## Install
+## Install from the default branch
 
 ```bash
 cargo install --git https://github.com/rokoss21/facet-compiler --bin facet-fct
@@ -20,6 +21,19 @@ Optional alias:
 ```bash
 alias fct=facet-fct
 ```
+
+## Try the review build separately
+
+```bash
+cargo install --locked --git https://github.com/rokoss21/facet-compiler \
+  --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
+"$HOME/.facet-preview/bin/facet-fct" --version
+# fct 0.2.0-alpha.1
+```
+
+Use the full path above instead of `facet-fct` to test the preview without
+replacing a release binary. The preview rejects constrained SDK generation
+with `F452` rather than dropping rules the generator cannot preserve.
 
 ## Top-level help
 

@@ -17,7 +17,11 @@ impl Fixture {
     fn invoke(&self, cmd: &str, flags: &[&str], success: bool) -> Value {
         let result = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
             .current_dir(&self.0)
-            .args([cmd, "--input", "main.facet"])
+            .args(if cmd == "verify" {
+                [cmd, "--artifact", "execution.json"]
+            } else {
+                [cmd, "--input", "main.facet"]
+            })
             .args(flags)
             .output()
             .unwrap();
@@ -80,6 +84,189 @@ const TEST_DOC: &str = r#"@import "tools.facet"
     - "execution.provenance.hash_chain.algo == \"sha256\""
     - "execution.metadata.policy_version == \"1\""
 "#;
+
+#[test]
+fn imported_signature_inherits_the_entry_edition_without_lossy_codegen() {
+    let case = Fixture::new("edition-import");
+    let source = "@interface Stock\n  fn buy(items: list<int<min=1>>) -> int (effect=\"write\")\n";
+    fs::write(case.0.join("types.facet"), source).unwrap();
+    let version = "@meta\n  facet_version: \"2.2.0-alpha.1\"\n";
+    fs::write(
+        case.0.join("main.facet"),
+        format!("@import \"types.facet\"\n{version}"),
+    )
+    .unwrap();
+    let request = case.invoke("run", &["--format", "json", "--pure"], true);
+    assert_eq!(
+        request["tools"][0]["parameters"]["properties"]["items"]["items"]["minimum"],
+        1
+    );
+    assert_eq!(
+        case.invoke("test", &["--output", "json"], true)["metadata"]["facet_version"],
+        "2.2.0-alpha.1"
+    );
+    for declaration in [r#"@import "types.facet""#, source] {
+        fs::write(
+            case.0.join("main.facet"),
+            format!("{version}{declaration}\n"),
+        )
+        .unwrap();
+        let generated = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+            .current_dir(&case.0)
+            .args(["codegen", "--input", "main.facet", "--output", "sdk"])
+            .output()
+            .unwrap();
+        assert!(!generated.status.success());
+        assert!(
+            String::from_utf8_lossy(&generated.stderr).contains("F452"),
+            "{generated:?}"
+        );
+        assert!(!case.0.join("sdk").exists());
+    }
+}
+
+#[test]
+fn preview_mocks_validate_returns_without_fabricating_arguments() {
+    let case = Fixture::new("preview-mock");
+    for (target, value, ok, calls) in [
+        ("stock", "1", true, 1),
+        ("stock", "0", false, 1),
+        ("price", "1", true, 0),
+        ("price", "0", false, 0),
+        ("unknown", "1", false, 0),
+    ] {
+        let source = format!(
+            r#"@meta
+  facet_version: "2.2.0-alpha.1"
+@interface Catalog
+  fn stock() -> int<min=1> (effect="read")
+  fn price(id: int<min=1>) -> int<min=1> (effect="read")
+@policy
+  allow: [{{ op: "tool_call", name: "Catalog.*", effect: "read" }}]
+  deny: [{{ op: "tool_expose", name: "Catalog.*" }}]
+@system
+  content: "Test"
+@test "typed mock"
+  mock:
+    "Catalog.{target}": {value}
+  assert:
+    - "canonical.messages[0].role == \"system\""
+"#
+        );
+        fs::write(case.0.join("main.facet"), source).unwrap();
+        let report = case.invoke("test", &["--exec", "--output", "json"], ok);
+        let test = &report["tests"][0];
+        if !ok {
+            let message = if target == "unknown" {
+                "F452"
+            } else {
+                "Invalid result"
+            };
+            assert!(test["error"].as_str().unwrap().contains(message), "{test}");
+        }
+        let log: Value = serde_json::from_str(test["execution"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            log["provenance"]["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["op"] == "tool_call")
+                .count(),
+            calls,
+            "{test}"
+        );
+    }
+}
+
+#[test]
+fn edition_binds_request_report_hashes_and_verification() {
+    let case = Fixture::new("editions");
+    let source = r#"@interface Catalog
+  fn stock() -> string (effect="read")
+@system
+  tools: [$Catalog]
+  content: "stock"
+@test "edition"
+  assert:
+    - "canonical.messages[0].role == \"system\""
+"#;
+    for (selector, edition) in [
+        ("version: \"custom\"", "2.1.3"),
+        ("facet_version: \"2.1.3\"", "2.1.3"),
+        ("facet_version: \"2.2.0-alpha.1\"", "2.2.0-alpha.1"),
+    ] {
+        fs::write(
+            case.0.join("main.facet"),
+            format!("@meta\n  {selector}\n{source}"),
+        )
+        .unwrap();
+        let request = case.invoke("run", &["--format", "json", "--pure"], true);
+        let report = case.invoke("test", &["--output", "json", "--pure"], true);
+        let artifact: Value =
+            serde_json::from_slice(&fs::read(case.0.join("execution.json")).unwrap()).unwrap();
+        assert_eq!(request["metadata"]["facet_version"], edition);
+        assert_eq!(request["metadata"]["policy_version"], "1");
+        assert_eq!(report["metadata"]["facet_version"], edition);
+        assert_eq!(artifact["metadata"]["facet_version"], edition);
+        assert_eq!(
+            serde_json::from_str::<Value>(report["tests"][0]["execution"].as_str().unwrap())
+                .unwrap(),
+            artifact
+        );
+        let host = &request["metadata"]["host_profile_id"];
+        let events = &artifact["provenance"]["events"];
+        assert_eq!(
+            events[0]["input_hash"],
+            digest(
+                &json!({"message_id":"system#1","role":"system","host_profile_id":host,"facet_version":edition})
+            )
+        );
+        assert_eq!(
+            events[1]["input_hash"],
+            digest(&json!({"interface":"Catalog","host_profile_id":host,"facet_version":edition}))
+        );
+        assert_eq!(
+            artifact["provenance"]["hash_chain"]["head"],
+            replay(&artifact, "pure")
+        );
+        let verified = case.invoke(
+            "verify",
+            &["--profile", "hypervisor", "--mode", "pure"],
+            true,
+        );
+        assert_eq!(verified["format"], format!("appendix-f/{edition}"));
+    }
+}
+
+#[test]
+fn version_selectors_cannot_be_merged_or_set_by_imports() {
+    let case = Fixture::new("selector");
+    fs::write(
+        case.0.join("module.facet"),
+        "@meta\n  facet_version: \"2.2.0-alpha.1\"\n",
+    )
+    .unwrap();
+    for source in [
+        "@meta\n  facet_version: true\n",
+        "@meta\n  facet_version: \"next\"\n",
+        "@meta\n  facet_version: \"2.1.3\"\n@meta\n  facet_version: \"2.2.0-alpha.1\"\n",
+        "@meta\n  facet_version: \"2.1.3\"\n  facet_version: \"2.1.3\"\n",
+        "@import \"module.facet\"\n",
+        "@meta\n  facet_version: \"2.2.0-alpha.1\"\n@import \"module.facet\"\n",
+    ] {
+        fs::write(case.0.join("main.facet"), source).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+            .current_dir(&case.0)
+            .args(["build", "--input", "main.facet"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{source}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("F452"),
+            "{result:?}"
+        );
+    }
+}
 
 #[test]
 fn nested_lens_arguments_work_in_resolved_commands() {

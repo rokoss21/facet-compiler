@@ -92,12 +92,12 @@ fields in a struct or argument object are rejected. Maps have variable keys.
 The host checks list elements, map values and embedding lengths. It requires
 one matching FTS union member, does not coerce strings to numbers and rejects
 non-finite numbers and magnitudes above 9007199254740991. This numeric limit is
-a host restriction, not a change to FACET. The [host descriptor](conformance/offline-review.md)
-preserves the declared input and result types. `run` still renders the v2.1.3
-`oneOf` projection. The recorded agent rejects unions with overlapping JSON
-kinds (such as `int | float` or two list branches) with F452 before tool
-registration. This conservative dispatch restriction is not a new rule
-for ordinary variables.
+a host restriction for 2.1.3 and normative for the [2.2 preview](04-type-system.html#preview-constrained-interfaces).
+The [host descriptor](conformance/offline-review.md) preserves the declared input
+and result types. With 2.1.3, `run` can render a `oneOf` that the recorded agent
+rejects at registration. In the preview, overlapping JSON kinds (such as
+`int | float` or two list branches) fail with F452 during interface validation.
+This restriction does not apply to ordinary variable declarations.
 
 | Stop | What happened |
 | --- | --- |

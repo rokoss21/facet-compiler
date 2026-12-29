@@ -1,5 +1,12 @@
 use thiserror::Error;
 
+pub(crate) fn document_edition(doc: &fct_ast::FacetDocument) -> EngineResult<fct_ast::Edition> {
+    doc.edition()
+        .map_err(|message| EngineError::ConstraintViolation {
+            message: message.into(),
+        })
+}
+
 #[derive(Error, Debug)]
 pub enum EngineError {
     #[error(transparent)]

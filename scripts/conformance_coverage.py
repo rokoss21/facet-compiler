@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "conformance"
-BASELINE = 110
+BASELINE = 121
 CATEGORIES = ("safety", "interoperability", "other")
 # F.5 applies only to non-null attestations. Keep both visible in the backlog.
 ATTESTATION_ONLY = {"560efd3b725b6046", "2782554ab62437f5"}
@@ -119,10 +119,12 @@ def run_mapped(mapped):
     print(f"{len(mapped)} mapped tests passed in {len(suites)} suites.")
 
 
-def render(requirements, risk, critical, covered, waived):
+def render(requirements, risk, critical, covered, waived, edition):
     total = len(requirements)
     lines = [
         "# Specification coverage",
+        "",
+        f"FACET {edition} ([pinned edition](edition.json)).",
         "",
         f"{len(covered)} of {total} extracted statements map to named tests "
         f"({len(covered) * 100 // total}%); {len(waived)} waived.",
@@ -160,6 +162,7 @@ def main() -> int:
         return json.loads((DOCS / name).read_text(encoding="utf-8"))
 
     try:
+        edition = read("edition.json")["spec_version"]
         statements = read("requirements.json")["requirements"]
         requirements = {r["id"]: r for r in statements}
         if len(statements) != len(requirements):
@@ -172,7 +175,7 @@ def main() -> int:
         print(err)
         return 1
 
-    report = render(requirements, risk, critical, covered, waived)
+    report = render(requirements, risk, critical, covered, waived, edition)
     print(report)
     if args.list_uncovered:
         print("Statements not covered by a named test or waiver:")

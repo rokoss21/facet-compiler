@@ -12,7 +12,7 @@ use crate::{
 use crate::{resolve_message_value, resolve_variable_ref};
 use fct_ast::{
     Assertion, AssertionKind, BodyNode, FacetBlock, FacetDocument, FacetNode, KeyValueNode,
-    MockDefinition, OrderedMap, PipelineNode, ScalarValue, TestBlock, ValueNode, FACET_VERSION,
+    MockDefinition, OrderedMap, PipelineNode, ScalarValue, TestBlock, ValueNode,
 };
 use fct_std::LensRegistry;
 use serde_json::json;
@@ -366,7 +366,8 @@ impl TestRunner {
         }
 
         let policy = collect_effective_policy(doc);
-        let effect_by_tool = collect_interface_effects(doc);
+        let signatures = collect_interface_signatures(doc);
+        let edition = crate::errors::document_edition(doc)?;
         let mode = match ctx.execution_ctx.mode {
             crate::ExecutionMode::Pure => "pure",
             crate::ExecutionMode::Exec => "exec",
@@ -374,32 +375,61 @@ impl TestRunner {
         let host_profile_id = ctx.execution_ctx.host_profile_id.clone();
         let variables = ctx.execution_ctx.variables.clone();
 
+        let mut executor = ToolExecutor::for_edition(edition);
+        let mut calls = Vec::new();
         for (target, return_value) in &ctx.mock_registry.interface_mocks {
-            let mut executor = ToolExecutor::new();
-            executor.register_tool(ToolDefinition {
-                name: target.clone(),
-                description: "test mock tool".to_string(),
-                input_schema: json!({"type":"object"}),
-                output_schema: None,
-            })?;
+            if edition == fct_ast::Edition::Preview {
+                let (interface, signature) =
+                    signatures
+                        .get(target)
+                        .ok_or_else(|| EngineError::ConstraintViolation {
+                            message: "Mock target has no declared interface function".into(),
+                        })?;
+                let contract =
+                    fct_validator::ToolContract::for_edition(interface, signature, edition)
+                        .map_err(crate::tool_executor::contract_error)?;
+                if !signature.params.is_empty() {
+                    // A mock supplies a return, not arguments. Do not invent a call or a guard event.
+                    contract
+                        .validate_result(return_value)
+                        .map_err(|violation| EngineError::InvalidResult {
+                            name: target.clone(),
+                            violation,
+                        })?;
+                    continue;
+                }
+                executor.register_contract(contract, "test mock tool".into())?;
+            } else {
+                executor.register_tool(ToolDefinition {
+                    name: target.clone(),
+                    description: "test mock tool".to_string(),
+                    input_schema: json!({"type":"object"}),
+                    output_schema: None,
+                })?;
+            }
 
-            let tool_name = target.clone();
             let mocked = return_value.clone();
-            executor.register_handler(tool_name.clone(), move |_| Ok(mocked.clone()))?;
-
+            executor.register_handler(target.clone(), move |_| Ok(mocked.clone()))?;
             let invocation = ToolInvocation {
                 tool_name: target.clone(),
                 arguments: HashMap::new(),
                 invocation_id: None,
             };
+            executor.validate_invocation(&invocation)?;
+            calls.push(invocation);
+        }
 
+        for invocation in calls {
+            let effect = signatures
+                .get(&invocation.tool_name)
+                .and_then(|(_, f)| f.effect.as_deref());
             executor.execute_recorded(
                 invocation,
                 policy.as_ref(),
                 Some(&variables),
                 mode,
                 &host_profile_id,
-                effect_by_tool.get(target).map(String::as_str),
+                effect,
                 |decision| {
                     ctx.execution_ctx.record_guard_decision(decision.clone());
                     Ok(())
@@ -1133,7 +1163,7 @@ fn build_execution_test_view(
         events.push(serde_json::to_value(event)?);
     }
     let mut metadata = json!({
-        "facet_version": FACET_VERSION,
+        "facet_version": crate::errors::document_edition(doc)?.version(),
         "host_profile_id": ctx.host_profile_id
     });
     let Some(hash) = document_hash else {
@@ -1290,14 +1320,17 @@ fn json_value_to_display(value: &serde_json::Value) -> String {
     }
 }
 
-fn collect_interface_effects(document: &FacetDocument) -> HashMap<String, String> {
+fn collect_interface_signatures(
+    document: &FacetDocument,
+) -> HashMap<String, (&str, &fct_ast::FunctionSignature)> {
     let mut out = HashMap::new();
     for node in &document.blocks {
         if let FacetNode::Interface(interface) = node {
             for func in &interface.functions {
-                if let Some(effect) = &func.effect {
-                    out.insert(format!("{}.{}", interface.name, func.name), effect.clone());
-                }
+                out.insert(
+                    format!("{}.{}", interface.name, func.name),
+                    (interface.name.as_str(), func),
+                );
             }
         }
     }
