@@ -1108,6 +1108,232 @@ fn recorded_batch_replay_preserves_call_order_and_evidence() {
 }
 
 #[test]
+fn rfc_0002_vectors_reach_only_valid_recorded_handlers() {
+    use serde_json::{json, Value};
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/typed_operations.json")).unwrap();
+    let contract = format!(
+        "{}{}",
+        fixture["source"].as_str().unwrap(),
+        r#"@system
+  tools: [$Inventory]
+  content: "Recorded inventory check."
+@policy
+  allow:
+    - { op: "tool_expose", name: "Inventory.reserve", effect: "write" }
+    - { op: "tool_call", name: "Inventory.reserve", effect: "write" }
+"#
+    );
+    for (part, field) in [("args", "raw"), ("results", "value")] {
+        for row in fixture[part].as_array().unwrap() {
+            let label = row["id"].as_str().unwrap();
+            let raw = row.get("raw").unwrap_or(&fixture["args"][0]["raw"]);
+            let result = row.get("value").unwrap_or(&fixture["results"][0]["value"]);
+            let mut script: Value = serde_json::from_str(RECORDED_OPENAI).unwrap();
+            let function =
+                &mut script["responses"][0]["choices"][0]["message"]["tool_calls"][0]["function"];
+            function["name"] = json!("Inventory__reserve");
+            function["arguments"] = raw.clone();
+            script["tool_results"] = json!({"Inventory.reserve":result});
+            let case = Case::new(
+                &format!("contract_{field}_{label}"),
+                &contract,
+                &script.to_string(),
+            );
+            let (ok, summary, artifact) = run_provider(&case, "openai-compat", "execution.json");
+            let expected = row["expect"].as_str().unwrap();
+            let (stop, calls) = match expected {
+                "accept" => ("completed", 1),
+                "invalid_result" => ("invalid_result", 1),
+                "invalid_json" => ("provider_rejected", 0),
+                "invalid_arguments" if label == "not-an-object" => ("provider_rejected", 0),
+                "invalid_arguments" => ("invalid_arguments", 0),
+                _ => panic!("unknown expected outcome"),
+            };
+            assert_eq!(ok, expected == "accept", "{label}: {summary}");
+            assert_eq!(summary["stop"], stop, "{label}: {summary}");
+            assert_eq!(summary["dispatch_count"], calls, "{label}");
+            assert_eq!(
+                events(&artifact)
+                    .iter()
+                    .filter(|e| e["op"] == "tool_call")
+                    .count(),
+                calls,
+                "{label}"
+            );
+            if stop == "provider_rejected" {
+                assert_eq!(summary["provider_error"], "malformed_response", "{label}");
+            }
+            if !ok {
+                assert_eq!(summary["turns"], 1);
+                assert!(summary["final_text"].is_null());
+            }
+        }
+    }
+}
+
+#[test]
+fn malformed_continuation_preserves_the_first_call_only() {
+    use serde_json::{json, Value};
+    let mut script: Value = serde_json::from_str(RECORDED_OPENAI).unwrap();
+    let mut second = script["responses"][0].clone();
+    let call = &mut second["choices"][0]["message"]["tool_calls"][0];
+    call["id"] = json!("second");
+    call["function"]["arguments"] = json!(r#"{"city":"Minsk","city":"Brest"}"#);
+    script["responses"][1] = second;
+    let case = Case::new("duplicate_continuation", CONTRACT, &script.to_string());
+    let (ok, summary, artifact) = run_provider(&case, "openai-compat", "execution.json");
+    assert!(!ok);
+    assert_eq!(summary["turns"], 2);
+    assert_eq!(summary["dispatch_count"], 1);
+    assert_eq!(summary["stop"], "provider_rejected");
+    assert_eq!(
+        events(&artifact)
+            .iter()
+            .filter(|e| e["op"] == "tool_call")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn duplicate_decoded_argument_in_second_provider_call_never_dispatches() {
+    use serde_json::{json, Value};
+    let mut script: Value = serde_json::from_str(RECORDED_OPENAI).unwrap();
+    let calls = script["responses"][0]["choices"][0]["message"]["tool_calls"]
+        .as_array_mut()
+        .unwrap();
+    let mut bad = calls[0].clone();
+    bad["id"] = json!("second");
+    bad["function"]["arguments"] = json!(r#"{"city":"SENSITIVE_SENTINEL","\u0063ity":"Minsk"}"#);
+    calls.push(bad);
+    let case = Case::new("duplicate_nested", CONTRACT, &script.to_string());
+    let (ok, summary, artifact) = run_provider(&case, "openai-compat", "execution.json");
+    assert_eq!(summary["dispatch_count"], 0, "{summary}");
+    assert!(!ok);
+    assert_eq!(summary["provider_error"], "malformed_response");
+    assert!(!events(&artifact).iter().any(|e| e["op"] == "tool_call"));
+    assert!(!artifact.to_string().contains("SENSITIVE_SENTINEL"));
+}
+
+#[test]
+fn invalid_raw_recordings_fail_before_compilation_or_dispatch() {
+    for (label, raw, provider) in [
+        (
+            "script",
+            SCRIPT.replace(
+                r#""city": "Minsk""#,
+                r#""city":"SENSITIVE_SENTINEL","city":"Minsk""#,
+            ),
+            None,
+        ),
+        (
+            "anthropic",
+            RECORDED_ANTHROPIC.replace(
+                r#""city":"Minsk""#,
+                r#""city":"SENSITIVE_SENTINEL","\u0063ity":"Minsk""#,
+            ),
+            Some("anthropic-messages"),
+        ),
+        (
+            "result",
+            SCRIPT.replace(
+                r#""Rain, 11C""#,
+                r#""SENSITIVE_SENTINEL","WeatherAPI.get_current":"ok""#,
+            ),
+            None,
+        ),
+        ("outer", format!(r#"{{"turns":[],{}"#, &SCRIPT[1..]), None),
+        (
+            "oversized",
+            format!("{SCRIPT}{}", " ".repeat(fct_adapter::MAX_JSON_BYTES)),
+            None,
+        ),
+        (
+            "too_many",
+            format!(
+                r#"{{"meta":[{}],{}"#,
+                vec!["0"; 4097].join(","),
+                &SCRIPT[1..]
+            ),
+            None,
+        ),
+        (
+            "too_deep",
+            format!(
+                r#"{{"meta":{}0{},{}"#,
+                "[".repeat(32),
+                "]".repeat(32),
+                &SCRIPT[1..]
+            ),
+            None,
+        ),
+        (
+            "missing",
+            SCRIPT.replace(r#", "arguments": { "city": "Minsk" }"#, ""),
+            None,
+        ),
+        (
+            "array",
+            SCRIPT.replace(r#"{ "city": "Minsk" }"#, "[]"),
+            None,
+        ),
+    ] {
+        let case = Case::new(&format!("raw_{label}"), CONTRACT, &raw);
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_facet-fct"));
+        cmd.current_dir(&case.dir).args([
+            "agent",
+            "--input",
+            "contract.facet",
+            "--script",
+            "script.json",
+            "--exec",
+        ]);
+        if let Some(name) = provider {
+            cmd.args(["--provider", name, "--model", "test"]);
+        }
+        let result = cmd.output().unwrap();
+        assert!(!result.status.success(), "{label}");
+        assert!(result.stdout.is_empty(), "{label}");
+        assert!(!case.dir.join("execution.json").exists(), "{label}");
+        let err = String::from_utf8_lossy(&result.stderr);
+        assert!(err.contains("turn script"), "{label}: {err}");
+        assert!(!err.contains("SENSITIVE_SENTINEL"));
+    }
+}
+
+#[test]
+fn duplicate_policy_inputs_fail_before_render() {
+    let case = Case::new(
+        "duplicate_runtime",
+        r#"@vars
+  approved: @input(type="bool")
+@user(when=$approved)
+  content: "not authorized"
+"#,
+        r#"{"approved":false,"\u0061pproved":true}"#,
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+        .current_dir(&case.dir)
+        .args([
+            "run",
+            "--input",
+            "contract.facet",
+            "--runtime-input",
+            "script.json",
+            "--format",
+            "json",
+            "--exec",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("F453"));
+    assert!(out.stdout.is_empty());
+    assert!(!case.dir.join("execution.json").exists());
+}
+
+#[test]
 fn bad_second_call_rejects_the_entire_recorded_turn_before_dispatch() {
     for (name, provider, original, path) in [
         (

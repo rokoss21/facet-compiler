@@ -19,6 +19,10 @@ fn mismatch(path: &str, expected: &str, actual: &str) -> ToolViolation {
     }
 }
 
+pub fn validate_json_domain(value: &ValueNode) -> Result<(), ToolViolation> {
+    check(value, &TypeNode::Primitive("any".into()), "")
+}
+
 pub fn validate_tool_arguments(
     signature: &FunctionSignature,
     arguments: &HashMap<String, ValueNode>,

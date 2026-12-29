@@ -219,12 +219,11 @@ impl ProviderAdapter for OpenAiCompatAdapter {
                 .ok_or_else(|| {
                     AdapterError::MalformedResponse("missing JSON string function.arguments".into())
                 })?;
-            let arguments: serde_json::Map<String, Value> =
-                serde_json::from_str(raw).map_err(|e| {
-                    AdapterError::MalformedResponse(format!(
-                        "tool call arguments are not a JSON object: {e}"
-                    ))
-                })?;
+            let Value::Object(arguments) = crate::decode_json(raw.as_bytes())? else {
+                return Err(AdapterError::MalformedResponse(
+                    "tool call arguments must be a JSON object".into(),
+                ));
+            };
             tool_calls.push(CanonicalToolCall {
                 name: canonical_name.into(),
                 arguments,

@@ -55,8 +55,8 @@ visibility. For guarded execution, replace permissive contract defaults with sco
 `allow` rules. A separate `tool_expose` rule is not a call grant. Existing
 explicit deny rules still win.
 
-**Typed operation review (SPEC-04, TYPE-01).** The host-only
-[RFC 0002 descriptor](https://github.com/rokoss21/facet-standard/tree/469d287c0a351265c855d77738b4c144571ef6f0/rfcs/0002-typed-operations)
+**Typed operation review (SPEC-04, TYPE-01, TYPE-04).** The host-only
+[RFC 0002 descriptor](https://github.com/rokoss21/facet-standard/tree/8123f5725d94ca6a58a6f2504b0b392f994505e5/rfcs/0002-typed-operations)
 binds the canonical name, effect and ordered input and return schemas.
 The [golden fixture](../../tests/fixtures/typed_operations.json) is copied
 from that revision, not from a released standard. The renderer retains

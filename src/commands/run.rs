@@ -23,6 +23,7 @@ use fct_validator::TypeChecker;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use tracing::info;
 
 /// The compiled result of one contract: everything the host needs for a turn.
@@ -205,24 +206,32 @@ fn context_budget_from_doc(doc: &FacetDocument) -> Option<usize> {
     None
 }
 
+pub(super) fn read_bounded_json(path: &std::path::Path) -> Result<serde_json::Value> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(fct_adapter::MAX_JSON_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(fct_adapter::decode_json(&bytes)?)
+}
+
 fn load_runtime_inputs(path: &std::path::Path) -> Result<HashMap<String, ValueNode>> {
-    let raw = fs::read_to_string(path)
-        .with_context(|| format!("Failed to read runtime input file: {:?}", path))?;
-    let json: serde_json::Value = serde_json::from_str(&raw)
-        .with_context(|| format!("Runtime input file is not valid JSON: {:?}", path))?;
+    let json = read_bounded_json(path).context("F453: invalid runtime input JSON")?;
 
     let obj = json
         .as_object()
-        .ok_or_else(|| anyhow::anyhow!("Runtime input JSON root must be an object: {:?}", path))?;
+        .context("F453: runtime input JSON root must be an object")?;
 
     let mut out = HashMap::new();
     for (k, v) in obj {
-        out.insert(k.clone(), json_to_value_node(v)?);
+        let value = json_to_value_node(v).context("F453: invalid runtime input value")?;
+        fct_validator::validate_json_domain(&value)
+            .map_err(|_| anyhow::anyhow!("F453: runtime input number out of range"))?;
+        out.insert(k.clone(), value);
     }
     Ok(out)
 }
 
-fn json_to_value_node(value: &serde_json::Value) -> Result<ValueNode> {
+pub(super) fn json_to_value_node(value: &serde_json::Value) -> Result<ValueNode> {
     Ok(match value {
         serde_json::Value::Null => ValueNode::Scalar(ScalarValue::Null),
         serde_json::Value::Bool(b) => ValueNode::Scalar(ScalarValue::Bool(*b)),
@@ -232,7 +241,7 @@ fn json_to_value_node(value: &serde_json::Value) -> Result<ValueNode> {
             } else if let Some(f) = n.as_f64() {
                 ValueNode::Scalar(ScalarValue::Float(f))
             } else {
-                return Err(anyhow::anyhow!("Unsupported JSON number: {}", n));
+                return Err(anyhow::anyhow!("Unsupported JSON number"));
             }
         }
         serde_json::Value::String(s) => ValueNode::String(s.clone()),

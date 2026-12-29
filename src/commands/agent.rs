@@ -12,7 +12,7 @@
 
 use anyhow::{Context, Result};
 use fct_adapter::{AdapterError, AnthropicMessagesAdapter, OpenAiCompatAdapter, ProviderAdapter};
-use fct_ast::{OrderedMap, ScalarValue, ValueNode};
+use fct_ast::ValueNode;
 use fct_engine::{
     EngineError, ExecutionGuardDecision, ExecutionMode, ToolExecutor, ToolInvocation,
 };
@@ -30,14 +30,13 @@ use tracing::info;
 use crate::commands::artifact::build_execution_artifact;
 use crate::commands::canonical::canonicalize_json;
 use crate::commands::mode_profile::resolve_execution_mode;
-use crate::commands::run::compile_contract;
+use crate::commands::run::{compile_contract, json_to_value_node, read_bounded_json};
 
 /// One tool call the model asked for.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ToolCallRequest {
     /// Canonical `Interface.fn` name (§16.2.6).
     pub name: String,
-    #[serde(default)]
     pub arguments: serde_json::Map<String, serde_json::Value>,
     #[serde(default)]
     pub id: Option<String>,
@@ -229,8 +228,11 @@ fn preflight_turn(
             arguments: call
                 .arguments
                 .into_iter()
-                .map(|(key, value)| (key, json_to_value_node(&value)))
-                .collect(),
+                .map(|(key, value)| json_to_value_node(&value).map(|v| (key, v)))
+                .collect::<Result<_>>()
+                .map_err(|_| AgentStop::ProviderRejected {
+                    reason: "malformed_response".into(),
+                })?,
             invocation_id: call.id,
         };
         executor
@@ -244,31 +246,6 @@ fn preflight_turn(
         prepared.push(invocation);
     }
     Ok(prepared)
-}
-
-fn json_to_value_node(value: &serde_json::Value) -> ValueNode {
-    match value {
-        serde_json::Value::Null => ValueNode::Scalar(ScalarValue::Null),
-        serde_json::Value::Bool(b) => ValueNode::Scalar(ScalarValue::Bool(*b)),
-        serde_json::Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                ValueNode::Scalar(ScalarValue::Int(i))
-            } else {
-                ValueNode::Scalar(ScalarValue::Float(n.as_f64().unwrap_or_default()))
-            }
-        }
-        serde_json::Value::String(s) => ValueNode::String(s.clone()),
-        serde_json::Value::Array(items) => {
-            ValueNode::List(items.iter().map(json_to_value_node).collect())
-        }
-        serde_json::Value::Object(map) => {
-            let mut out = OrderedMap::new();
-            for (key, item) in map {
-                out.insert(key.clone(), json_to_value_node(item));
-            }
-            ValueNode::Map(out)
-        }
-    }
 }
 
 fn engine_decision_to_render(decision: ExecutionGuardDecision) -> GuardDecision {
@@ -336,7 +313,7 @@ pub fn drive(
         let Some(result) = tool_results.get(name) else {
             continue;
         };
-        let value = json_to_value_node(result);
+        let value = json_to_value_node(result)?;
         let counter = Arc::clone(&dispatch_count);
         executor
             .register_handler(name.clone(), move |_| {
@@ -477,10 +454,9 @@ pub fn execute_agent(
 ) -> Result<()> {
     let (execution_mode, _) = resolve_execution_mode(pure, exec)?;
 
-    let script_source = fs::read_to_string(&script)
-        .with_context(|| format!("Failed to read script: {:?}", script))?;
-    let script: Script =
-        serde_json::from_str(&script_source).context("Failed to parse turn script")?;
+    let raw = read_bounded_json(&script).context("Failed to decode turn script")?;
+    let script: Script = serde_json::from_value(raw)
+        .map_err(|_| anyhow::anyhow!("Invalid turn script structure"))?;
 
     // With a provider, recorded responses are replayed through its adapter, so
     // the translation is part of the run. Without one, the script speaks

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 ## [Unreleased]
 
 ### Added
+- **Bounded JSON decoding (review build).** Runtime inputs, recordings and
+  encoded tool arguments reject duplicate keys, excessive nesting and
+  numeric underflow to zero before dispatch. Recorded calls now require
+  an explicit argument object, including `{}` for a parameterless call.
 - **Typed operations (review build).** The renderer and recorded executor
   share a resolved descriptor, including a closed argument object, result
   schema, effect and a versioned digest. Typed registrations reject schema

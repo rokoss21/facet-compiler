@@ -16,9 +16,11 @@ use std::collections::HashMap;
 use thiserror::Error;
 
 pub mod anthropic;
+mod ingress;
 pub mod openai;
 
 pub use anthropic::AnthropicMessagesAdapter;
+pub use ingress::{decode_json, MAX_JSON_BYTES};
 pub use openai::OpenAiCompatAdapter;
 
 #[derive(Debug, Error)]
@@ -115,7 +117,8 @@ pub trait ProviderAdapter {
     /// Render a canonical payload into the provider's request body.
     fn render_request(&self, canonical: &CanonicalPayload) -> AdapterResult<serde_json::Value>;
 
-    /// Translate a provider response back into canonical terms.
+    /// Translate a provider response back into canonical terms. Decode raw
+    /// envelopes with `decode_json` first; a Value cannot preserve duplicates.
     fn parse_response(
         &self,
         canonical: &CanonicalPayload,

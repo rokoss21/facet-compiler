@@ -68,6 +68,19 @@ after the loop, not transactionally with each handler.
 
 ## Interface checks in the review build
 
+The recorded host reads at most 1 MiB of JSON per document, with at most
+32 nested containers, 4,096 items per container and 65,536 values including
+the root. It rejects duplicate keys after unescaping, trailing data, numeric
+overflow and nonzero numbers rounded to zero. These are host limits.
+Supply an explicit argument object, even `{}` for a parameterless call.
+Rust hosts should call `fct_adapter::decode_json` on the original bytes
+before passing a value to an adapter: an ordinary map loses duplicate keys.
+
+Invalid runtime input fails with F453. A malformed outer recording fails
+before compilation, without an execution artifact. Invalid JSON inside
+encoded provider arguments stops the turn with `provider_rejected`, without
+dispatching any call in that turn. Earlier turns' decisions are retained.
+
 The offline agent uses the resolved function signature for all three recording
 formats. All parameters and struct fields must be present, even for a nullable
 field. A `string | null` accepts an explicit null, not an absent key. Extra
