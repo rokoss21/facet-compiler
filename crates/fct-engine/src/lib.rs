@@ -24,63 +24,51 @@
 //! - **Performance Monitoring**: Built-in telemetry and performance metrics
 //! - **Testing Framework**: Comprehensive testing with mocking and assertion capabilities
 //!
-//! ## Basic Usage
+//! ## Compute variables from a parsed document
 //!
-//! ```ignore
-//! use fct_engine::{RDagEngine, ExecutionContext};
-//! use fct_ast::FacetDocument;
+//! ```rust
+//! use fct_ast::ValueNode;
+//! use fct_engine::{ExecutionContext, RDagEngine};
 //!
-//! // Parse and validate a FACET document first
-//! let document: FacetDocument = todo!("Parse from source");
-//!
-//! // Create execution context
+//! let doc = fct_parser::parse_document("@vars\n  city: \"Minsk\"\n").unwrap();
 //! let mut engine = RDagEngine::new();
-//! let context = ExecutionContext::new(1000000);
-//!
-//! // Execute the document
-//! match engine.execute(&mut context) {
-//!     Ok(results) => println!("Execution successful"),
-//!     Err(e) => println!("Execution failed: {}", e),
-//! }
+//! engine.build(&doc).unwrap();
+//! engine.validate().unwrap();
+//! let mut context = ExecutionContext::new(1_000);
+//! engine.execute(&mut context).unwrap();
+//! assert_eq!(context.get_variable("city"), Some(&ValueNode::String("Minsk".into())));
+//! assert!(context.is_variables_frozen());
 //! ```
 //!
-//! ## Advanced Usage with Token Allocation
+//! ## Allocate sections in FACET Units
 //!
-//! ```ignore
-//! use fct_engine::{RDagEngine, TokenBoxModel, Section};
+//! ```rust
+//! use fct_engine::{Section, TokenBoxModel};
 //! use fct_std::LensRegistry;
 //! use fct_ast::ValueNode;
 //!
-//! // Create token allocation model
-//! let mut box_model = TokenBoxModel::new(1000); // 1000 tokens budget
-//!
-//! // Define sections for different components
-//! let ui_content = ValueNode::String("UI prompt content here".to_string());
-//! let ui_section = Section::new("ui".to_string(), ui_content, 300);
-//!
-//! let data_content = ValueNode::String("Data processing content here".to_string());
-//! let data_section = Section::new("data".to_string(), data_content, 200);
-//!
-//! // Allocate tokens
-//! let lens_registry = LensRegistry::new();
-//! let allocation = box_model.allocate(vec![ui_section, data_section], &lens_registry)?;
-//!
-//! // Execute with token limits
-//! let mut engine = RDagEngine::new();
+//! let layout = TokenBoxModel::new(5);
+//! let content = ValueNode::String("Hello".into());
+//! let section = Section::from_content("user#1".into(), content, layout.tokenizer());
+//! let result = layout.allocate(vec![section], &LensRegistry::new()).unwrap();
+//! assert_eq!(result.total_size, 5);
+//! assert_eq!(result.overflow, 0);
 //! ```
 //!
-//! ## Testing Framework
+//! ## Run a contract test
 //!
-//! ```ignore
-//! use fct_engine::{TestRunner, TestContext};
-//! use fct_ast::{ValueNode, TestBlock};
+//! ```rust
+//! use fct_engine::TestRunner;
 //!
-//! let mut runner = TestRunner::new(1000000, 100000);
-//! let context = TestContext::new();
-//!
-//! // Run a single test
-//! let test_block: TestBlock = todo!("Create test from parsed document");
-//! let test_result = runner.run_test(&test_block, context)?;
+//! let doc = fct_parser::parse_document(
+//!     "@user\n  content: \"Hello\"\n@test \"greeting\"\n  assert:\n    - canonical contains \"Hello\"\n"
+//! ).unwrap();
+//! let runner = TestRunner::new(1_000, 100);
+//! let tests = runner.discover_tests(&doc);
+//! assert_eq!(tests.len(), 1);
+//! let result = runner.run_test(&doc, tests[0]).unwrap();
+//! assert_eq!(result.assertions.len(), 1);
+//! assert!(result.passed);
 //! ```
 
 // ============================================================================

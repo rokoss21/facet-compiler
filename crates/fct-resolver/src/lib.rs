@@ -20,42 +20,31 @@
 //! - **Cross-platform**: Works on Windows, macOS, and Linux with proper path handling
 //! - **Relative Import Resolution**: Proper resolution of relative import paths
 //!
-//! ## Basic Usage
+//! ## Basic usage
 //!
-//! ```ignore
+//! ```rust
 //! use fct_resolver::{Resolver, ResolverConfig};
-//! use std::path::PathBuf;
 //!
-//! let config = ResolverConfig {
-//!     allowed_roots: vec![PathBuf::from("./src")],
-//!     base_dir: PathBuf::from("./src"),
-//! };
-//!
-//! let resolver = Resolver::new(config);
-//! match resolver.resolve_imports(&document).await {
-//!     Ok(resolved_doc) => println!("All imports resolved"),
-//!     Err(e) => println!("Import resolution failed: {}", e),
-//! }
+//! let mut resolver = Resolver::new(ResolverConfig::default());
+//! let source = "@user\n  content: \"Hello\"\n";
+//! let output = resolver.resolve_phase1(source).unwrap();
+//! assert_eq!(output.resolved_source_form, source);
+//! assert_eq!(output.resolved_ast.blocks.len(), 1);
 //! ```
 //!
-//! ## Advanced Security Configuration
+//! ## Restrict imports to a project directory
 //!
-//! ```ignore
-//! use fct_resolver::{Resolver, ResolverConfig};
+//! ```rust
+//! use fct_resolver::{Resolver, ResolverConfig, ResolverError};
 //! use std::path::PathBuf;
 //!
-//! // Restrictive configuration for untrusted input
-//! let config = ResolverConfig {
-//!     allowed_roots: vec![
-//!         PathBuf::from("./trusted_libs"),
-//!         PathBuf::from("./user_code"),
-//!     ],
-//!     base_dir: PathBuf::from("./workspace"),
-//! };
-//!
-//! let resolver = Resolver::with_config(config)
-//!     .with_file_timeout(Duration::from_secs(5))
-//!     .with_sensitive_paths(&["/etc", "C:\\Windows", "~/.ssh"]);
+//! let root = PathBuf::from("./src");
+//! let mut resolver = Resolver::new(ResolverConfig {
+//!     allowed_roots: vec![root.clone()],
+//!     base_dir: root,
+//! });
+//! let result = resolver.resolve_source_form("@import \"../other.facet\"\n");
+//! assert!(matches!(result, Err(ResolverError::ParentTraversalNotAllowed { .. })));
 //! ```
 //!
 //! ## Error Codes
@@ -90,21 +79,13 @@ use tokio::time::timeout;
 ///
 /// # Examples
 ///
-/// ```ignore
-/// use fct_resolver::ResolverError;
+/// ```rust
+/// use fct_resolver::{Resolver, ResolverConfig, ResolverError};
 ///
-/// match resolution_result {
-///     Err(ResolverError::CircularImport { cycle }) => {
-///         println!("Import cycle detected: {}", cycle);
-///         // Break the cycle by refactoring imports
-///     }
-///     Err(ResolverError::SymlinkEscape { link_path, target_path }) => {
-///         println!("Security violation: symlink {} -> {}", link_path, target_path);
-///         // Remove or fix the malicious symlink
-///     }
-///     Err(e) => println!("Import resolution failed: {}", e),
-///     Ok(()) => println!("All imports resolved successfully"),
-/// }
+/// let mut resolver = Resolver::new(ResolverConfig::default());
+/// let err = resolver.resolve_source_form("@import \"https://example.org/lib.facet\"\n").unwrap_err();
+/// assert!(matches!(err, ResolverError::ImportNotFound { .. }));
+/// assert!(err.to_string().starts_with("F601"));
 /// ```
 #[derive(Error, Debug)]
 pub enum ResolverError {
@@ -514,20 +495,13 @@ impl ResolverContext {
 ///
 /// # Examples
 ///
-/// ```ignore
+/// ```rust
 /// use fct_resolver::{Resolver, ResolverConfig};
-/// use std::path::PathBuf;
 ///
-/// let config = ResolverConfig {
-///     allowed_roots: vec![PathBuf::from("./src")],
-///     base_dir: PathBuf::from("./src"),
-/// };
-///
-/// let mut resolver = Resolver::new(config);
-/// match resolver.resolve(document) {
-///     Ok(resolved_doc) => println!("All imports resolved successfully"),
-///     Err(e) => println!("Resolution failed: {}", e),
-/// }
+/// let mut resolver = Resolver::new(ResolverConfig::default());
+/// let doc = fct_parser::parse_document("@vars\n  x: 1\n@vars\n  y: 2\n").unwrap();
+/// let merged = resolver.resolve(doc).unwrap();
+/// assert_eq!(merged.blocks.len(), 1);
 /// ```
 pub struct Resolver {
     /// Internal resolver context containing configuration, cache, and state
@@ -548,15 +522,14 @@ impl Resolver {
     ///
     /// # Examples
     ///
-    /// ```ignore
+    /// ```rust
     /// use fct_resolver::{Resolver, ResolverConfig};
     /// use std::path::PathBuf;
     ///
     /// let config = ResolverConfig {
     ///     allowed_roots: vec![PathBuf::from("./lib"), PathBuf::from("./src")],
-    ///     base_dir: PathBuf::from("./project"),
+    ///     base_dir: PathBuf::from("./src"),
     /// };
-    ///
     /// let resolver = Resolver::new(config);
     /// ```
     pub fn new(config: ResolverConfig) -> Self {
@@ -580,17 +553,12 @@ impl Resolver {
     ///
     /// # Examples
     ///
-    /// ```ignore
-    /// use fct_resolver::Resolver;
+    /// ```rust
+    /// use fct_resolver::{Resolver, ResolverConfig};
     ///
-    /// let mut resolver = Resolver::new(config);
-    /// match resolver.resolve(document) {
-    ///     Ok(resolved_doc) => {
-    ///         println!("Resolved {} imports", resolved_doc.blocks.len());
-    ///         // Use the fully resolved document
-    ///     }
-    ///     Err(e) => println!("Import resolution failed: {}", e),
-    /// }
+    /// let mut resolver = Resolver::new(ResolverConfig::default());
+    /// let doc = fct_parser::parse_document("@user\n  content: \"Hello\"\n").unwrap();
+    /// assert_eq!(resolver.resolve(doc.clone()).unwrap(), doc);
     /// ```
     pub fn resolve(&mut self, doc: FacetDocument) -> ResolverResult<FacetDocument> {
         self.context.import_stack.clear();

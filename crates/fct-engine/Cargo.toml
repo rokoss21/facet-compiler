@@ -17,5 +17,8 @@ once_cell = "1.19"
 unicode-normalization = "0.1"
 getrandom = { version = "0.2", optional = true }
 
+[dev-dependencies]
+fct-parser = { workspace = true }
+
 [features]
 wasm = ["getrandom/js"]

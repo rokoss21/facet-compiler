@@ -12,36 +12,30 @@
 //! - **Error Recovery**: Detailed error reporting with specific error codes and locations
 //! - **Extensible Architecture**: Pluggable validation rules and custom constraint support
 //!
-//! ## Basic Usage
+//! ## Validate a resolved document
 //!
-//! ```rust,ignore
+//! ```rust
+//! use fct_resolver::{Resolver, ResolverConfig};
 //! use fct_validator::validate_document;
-//! use fct_ast::FacetDocument;
 //!
-//! // Parse document first (see fct_parser for parsing)
-//! let document: FacetDocument = /* parsed document */;
-//! match validate_document(&document) {
-//!     Ok(()) => println!("Document is valid"),
-//!     Err(e) => println!("Validation error: {}", e),
-//! }
+//! let mut resolver = Resolver::new(ResolverConfig::default());
+//! let phase1 = resolver.resolve_phase1("@user\n  content: \"Hello\"\n").unwrap();
+//! validate_document(&phase1.resolved_ast).unwrap();
 //! ```
 //!
-//! ## Advanced Usage with Custom Configuration
+//! ## Select a profile
 //!
-//! ```rust,ignore
-//! use fct_validator::{ValidatorConfig, validate_document_with_config};
-//! use fct_ast::FacetDocument;
+//! ```rust
+//! use fct_resolver::{Resolver, ResolverConfig};
+//! use fct_validator::{validate_document_with_profile, ValidationError, ValidationProfile};
 //!
-//! let config = ValidatorConfig::default()
-//!     .with_strict_type_checking(true)
-//!     .with_circular_import_detection(true);
-//!
-//! // Parse document first (see fct_parser for parsing)
-//! let document: FacetDocument = /* parsed document */;
-//! match validate_document_with_config(&document, &config) {
-//!     Ok(()) => println!("Document passed strict validation"),
-//!     Err(e) => println!("Strict validation failed: {}", e),
-//! }
+//! let mut resolver = Resolver::new(ResolverConfig::default());
+//! let doc = resolver.resolve_phase1("@vars\n  city: @input(type=\"string\")\n").unwrap().resolved_ast;
+//! validate_document_with_profile(&doc, ValidationProfile::Hypervisor).unwrap();
+//! assert!(matches!(
+//!     validate_document_with_profile(&doc, ValidationProfile::Core),
+//!     Err(ValidationError::ProfileViolation { .. })
+//! ));
 //! ```
 //!
 //! ## Error Codes
@@ -129,16 +123,13 @@ impl ValidatorConfig {
 ///
 /// # Examples
 ///
-/// ```rust,ignore
+/// ```rust
+/// use fct_resolver::{Resolver, ResolverConfig};
 /// use fct_validator::validate_document;
-/// use fct_ast::FacetDocument;
 ///
-/// // Parse document first (see fct_parser for parsing)
-/// let document: FacetDocument = /* parsed document */;
-/// match validate_document(&document) {
-///     Ok(()) => println!("Document is valid!"),
-///     Err(e) => println!("Validation failed: {}", e),
-/// }
+/// let mut resolver = Resolver::new(ResolverConfig::default());
+/// let doc = resolver.resolve_phase1("@context\n  budget: -1\n").unwrap().resolved_ast;
+/// assert!(validate_document(&doc).is_err());
 /// ```
 pub fn validate_document(doc: &FacetDocument) -> ValidationResult<()> {
     let mut checker = TypeChecker::new();
@@ -153,35 +144,16 @@ pub fn validate_document_with_profile(
     checker.validate(doc)
 }
 
-/// Validate document with custom configuration
+/// Compatibility entry point. The configuration flags are currently ignored;
+/// use [validate_document_with_profile] to choose Core or Hypervisor.
 ///
-/// This function allows fine-tuned control over validation behavior through
-/// the ValidatorConfig struct.
-///
-/// # Arguments
-/// * `doc` - The parsed FACET document to validate
-/// * `config` - Configuration controlling validation behavior
-///
-/// # Returns
-/// * `Ok(())` - Document is valid according to configuration
-/// * `Err(ValidationError)` - Specific validation error
-///
-/// # Examples
-///
-/// ```rust,ignore
+/// ```rust
+/// use fct_resolver::{Resolver, ResolverConfig};
 /// use fct_validator::{ValidatorConfig, validate_document_with_config};
-/// use fct_ast::FacetDocument;
 ///
-/// let config = ValidatorConfig::default()
-///     .with_strict_type_checking(true)
-///     .with_circular_import_detection(true);
-///
-/// // Parse document first (see fct_parser for parsing)
-/// let document: FacetDocument = /* parsed document */;
-/// match validate_document_with_config(&document, &config) {
-///     Ok(()) => println!("Document passed strict validation"),
-///     Err(e) => println!("Strict validation failed: {}", e),
-/// }
+/// let mut resolver = Resolver::new(ResolverConfig::default());
+/// let doc = resolver.resolve_phase1("@context\n  budget: 100\n").unwrap().resolved_ast;
+/// validate_document_with_config(&doc, &ValidatorConfig::default()).unwrap();
 /// ```
 pub fn validate_document_with_config(
     doc: &FacetDocument,
