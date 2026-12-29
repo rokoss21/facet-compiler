@@ -636,44 +636,38 @@ impl RDagEngine {
 
             let pre_lens_input = current_value.clone();
 
-            if ctx.mode == ExecutionMode::Pure {
-                match signature.trust_level {
-                    TrustLevel::Pure => {}
-                    TrustLevel::Bounded => {
-                        let cache_key = self.level1_cache_key(
-                            &lens_call.name,
-                            &lens_version,
-                            &pre_lens_input,
-                            &lens_call.args,
-                            &lens_call.kwargs,
-                            &ctx.host_profile_id,
-                        )?;
-                        if let Some(cached) = ctx.get_lens_cache_entry(&cache_key).cloned() {
-                            current_value = cached;
-                            continue;
-                        }
-                        return Err(EngineError::ExecutionError {
-                            message: format!(
-                                "Pure cache miss (Level-1 lens '{}' requires cache-only hit)",
-                                lens_call.name
-                            ),
-                        });
-                    }
-                    TrustLevel::Volatile => {
-                        return Err(EngineError::LensExecutionFailed {
-                            message: format!(
-                                "Lens '{}' is disallowed in pure mode",
-                                lens_call.name
-                            ),
-                        });
-                    }
+            if ctx.mode == ExecutionMode::Pure && signature.trust_level == TrustLevel::Bounded {
+                let cache_key = self.level1_cache_key(
+                    &lens_call.name,
+                    &lens_version,
+                    &pre_lens_input,
+                    &lens_call.args,
+                    &lens_call.kwargs,
+                    &ctx.host_profile_id,
+                )?;
+                if let Some(cached) = ctx.get_lens_cache_entry(&cache_key).cloned() {
+                    current_value = cached;
+                    continue;
                 }
+                return Err(EngineError::ExecutionError {
+                    message: format!(
+                        "Pure cache miss (Level-1 lens '{}' requires cache-only hit)",
+                        lens_call.name
+                    ),
+                });
             }
 
-            // Guard check for dangerous lens operations before invocation.
+            // A volatile attempt is still a guarded operation in Pure mode.
             if self.should_guard_lens_call(signature.trust_level, ctx.mode) {
-                let guard =
-                    self.evaluate_lens_call_policy(&lens_call.name, effect_class.as_deref(), ctx)?;
+                let guard = if ctx.mode == ExecutionMode::Pure {
+                    LensPolicyDecision {
+                        allowed: false,
+                        policy_rule_id: None,
+                        error_code: Some("F801".into()),
+                    }
+                } else {
+                    self.evaluate_lens_call_policy(&lens_call.name, effect_class.as_deref(), ctx)?
+                };
                 let input_hash = self.lens_call_input_hash(
                     &lens_call.name,
                     &lens_version,
@@ -701,6 +695,11 @@ impl RDagEngine {
                     error_code: guard.error_code.clone(),
                 });
 
+                if guard.error_code.as_deref() == Some("F801") {
+                    return Err(EngineError::LensExecutionFailed {
+                        message: format!("Lens '{}' is disallowed in pure mode", lens_call.name),
+                    });
+                }
                 if guard.error_code.as_deref() == Some("F455") {
                     return Err(EngineError::GuardUndecidable {
                         name: lens_call.name.clone(),

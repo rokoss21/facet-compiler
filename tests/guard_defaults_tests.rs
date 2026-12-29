@@ -262,6 +262,56 @@ impl Lens for CountingLens {
 }
 
 #[test]
+fn pure_lens_modes_never_dispatch_and_record_volatile_denials() {
+    use sha2::{Digest, Sha256};
+    let doc = fct_parser::parse_document(
+        r#"@vars
+  answer: "hello" |> counted()
+@policy
+  allow: [{ op: "lens_call", name: "counted", effect: "network" }]
+"#,
+    )
+    .unwrap();
+    let mut engine = RDagEngine::new();
+    engine.build(&doc).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    for (level, hit) in [
+        (TrustLevel::Bounded, false),
+        (TrustLevel::Bounded, true),
+        (TrustLevel::Volatile, true),
+    ] {
+        let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Pure);
+        ctx.lens_registry
+            .register(Box::new(CountingLens(level, Arc::clone(&calls))));
+        let input = serde_json::json!({
+            "lens":{"name":"counted","version":"1"}, "input":"hello","args":[],"named_args":{},
+            "facet_version":"2.1.3","host_profile_id":ctx.host_profile_id,
+        });
+        let key = format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap()));
+        if hit {
+            ctx.set_lens_cache_entry(key.clone(), ValueNode::String("cached".into()));
+        }
+        let result = engine.execute(&mut ctx);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        if level == TrustLevel::Volatile {
+            assert!(result.unwrap_err().to_string().contains("F801"));
+            assert_eq!(ctx.guard_decisions.len(), 1);
+            let event = &ctx.guard_decisions[0];
+            assert_eq!(event.decision, "denied");
+            assert_eq!(event.mode, "pure");
+            assert_eq!(event.seq, 1);
+            assert_eq!(event.input_hash, format!("sha256:{key}"));
+            assert_eq!(event.error_code.as_deref(), Some("F801"));
+        } else if hit {
+            result.unwrap();
+            assert_eq!(ctx.variables["answer"], ValueNode::String("cached".into()));
+        } else {
+            assert!(result.unwrap_err().to_string().contains("F803"));
+        }
+    }
+}
+
+#[test]
 fn guarded_lens_defaults_never_replace_an_explicit_allow() {
     for level in [TrustLevel::Bounded, TrustLevel::Volatile] {
         for (policy, permitted) in [

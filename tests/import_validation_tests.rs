@@ -13,6 +13,66 @@ fn unique_temp_subdir(prefix: &str) -> String {
 }
 
 #[test]
+fn compile_and_run_limit_imports_to_the_same_hermetic_root() {
+    use std::process::Command;
+    let dir = std::env::temp_dir().join(unique_temp_subdir("boundary"));
+    let allowed = dir.join("root");
+    fs::create_dir_all(allowed.join("modules")).unwrap();
+    fs::write(
+        allowed.join("modules/ok.facet"),
+        "@user\n  content: \"ok\"\n",
+    )
+    .unwrap();
+    let outside = dir.join("outside.facet");
+    fs::write(&outside, "@user\n  content: \"DENIED_SENTINEL\"\n").unwrap();
+    let mut cases = vec![
+        ("modules/ok.facet".to_string(), true),
+        ("../outside.facet".to_string(), false),
+        ("https://example.invalid/never.facet".to_string(), false),
+        (outside.to_string_lossy().replace('\\', "/"), false),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, allowed.join("linked.facet")).unwrap();
+        cases.push(("linked.facet".to_string(), false));
+    }
+    let mut canonical = None;
+    for (path, accepted) in cases.drain(..) {
+        fs::write(allowed.join("main.facet"), format!("@import \"{path}\"\n")).unwrap();
+        for cmd in ["build", "run"] {
+            for value in ["env_a", "env_b"] {
+                let mut cli = Command::new(env!("CARGO_BIN_EXE_facet-fct"));
+                cli.current_dir(&dir).env("FACET_UNTRUSTED", value).args([
+                    cmd,
+                    "--input",
+                    "root/main.facet",
+                ]);
+                if cmd == "run" {
+                    cli.args(["--format", "json", "--pure"]);
+                }
+                let output = cli.output().unwrap();
+                assert_eq!(output.status.success(), accepted, "{path}: {output:?}");
+                let stdout = String::from_utf8(output.stdout).unwrap();
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                for marker in [value, "DENIED_SENTINEL"] {
+                    assert!(!stdout.contains(marker) && !stderr.contains(marker));
+                }
+                if !accepted {
+                    assert!(stderr.contains("F601"), "{cmd}: {stderr}");
+                    assert!(!allowed.join("execution.json").exists());
+                } else if cmd == "run" {
+                    assert_eq!(canonical.get_or_insert(stdout.clone()), &stdout);
+                    let request: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+                    assert_eq!(request["messages"][0]["content"], "ok");
+                    fs::remove_file(allowed.join("execution.json")).unwrap();
+                }
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn import_cycle_is_detected_as_f602() {
     let dir_name = unique_temp_subdir("facet_cycle");
     let root = std::env::current_dir().unwrap().join(&dir_name);
