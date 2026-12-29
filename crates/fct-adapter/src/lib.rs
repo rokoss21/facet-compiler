@@ -49,6 +49,31 @@ pub enum AdapterError {
 
 pub type AdapterResult<T> = Result<T, AdapterError>;
 
+impl AdapterError {
+    /// Only export known status labels, never provider-supplied text or tool names.
+    pub fn public_reason(&self) -> &str {
+        match self {
+            Self::RejectedTurn { reason, .. } => match reason.as_str() {
+                "schema_enforcement_failed"
+                | "length"
+                | "max_tokens"
+                | "content_filter"
+                | "refusal"
+                | "pause_turn"
+                | "stop_sequence"
+                | "provider_error"
+                | "model_context_window_exceeded" => reason,
+                _ => "unsupported_terminal_status",
+            },
+            Self::UnrepresentableToolName { .. } => "unrepresentable_tool_name",
+            Self::AmbiguousToolName { .. } => "ambiguous_tool_name",
+            Self::UnknownToolCall(_) => "unknown_tool_call",
+            Self::MalformedResponse(_) => "malformed_response",
+            Self::UnsupportedRequest(_) => "unsupported_request",
+        }
+    }
+}
+
 /// A tool call as the provider reported it, translated back into canonical terms.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CanonicalToolCall {

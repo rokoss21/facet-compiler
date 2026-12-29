@@ -59,6 +59,7 @@ def fixtures():
         ("Anthropic complete", "anthropic-messages", anthropic, "completed", 1),
         ("OpenAI truncated", "openai-compat", truncated, "provider_rejected", 0),
         ("Anthropic schema failure", "anthropic-messages", failed, "provider_rejected", 0),
+        ("Missing second response", "openai-compat", openai[:1], "recording_exhausted", 1),
     ]
 
 
@@ -70,7 +71,7 @@ def main():
         folder = Path(temp)
         contract = folder / "contract.facet"
         contract.write_text(CONTRACT, encoding="utf-8")
-        print(f"{'Case':<27} {'Outcome':<20} Guarded calls")
+        print(f"{'Case':<27} {'Outcome':<21} Guard events / mock dispatches")
         for name, provider, responses, expected_stop, expected_count in fixtures():
             script, artifact = folder / "script.json", folder / "execution.json"
             if artifact.exists():
@@ -82,7 +83,9 @@ def main():
             summary = json.loads(result.stdout)
             events = json.loads(artifact.read_text(encoding="utf-8"))["provenance"]["events"]
             calls = [e for e in events if e["op"] == "tool_call"]
-            print(f"{name:<27} {summary['stop']:<20} {len(calls)}")
+            print(f"{name:<27} {summary['stop']:<21} {len(calls)} / {summary['dispatch_count']}")
+            if summary["dispatch_count"] != expected_count:
+                raise AssertionError(f"{name}: unexpected mock dispatch count")
             if (summary["stop"], len(calls), result.returncode == 0) != (expected_stop, expected_count, expected_stop == "completed"):
                 raise AssertionError(f"{name}: unexpected outcome {summary}")
             if any(e["decision"] != "allowed" for e in calls):

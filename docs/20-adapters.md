@@ -35,8 +35,9 @@ was rendered for.
 
 ## The OpenAI-compatible adapter
 
-`OpenAiCompatAdapter` covers OpenAI itself and everything speaking the same wire
-format — DeepSeek, Together, vLLM, llama.cpp's server, LM Studio.
+`OpenAiCompatAdapter` translates recorded Chat Completions responses.
+These offline tests do not establish live service compatibility or support
+for the separate Responses API.
 
 Name mangling replaces `.` with `__`:
 
@@ -93,15 +94,23 @@ call: OpenAI-compatible responses must have exactly one choice and a terminal
 status, or inconsistent call blocks is rejected in its entirety, even if a
 previous block looks valid. Older recordings without terminal status must be
 updated from actual recorded metadata rather than guessing it. Invalid,
-missing or non-object arguments and duplicate call IDs are rejected as well.
+missing or non-object arguments, blank or duplicate call IDs, and non-null
+provider errors are rejected as well.
 The CLI writes prior guard events and returns a nonzero exit with
 `stop: provider_rejected` and `provider_error` in its JSON summary; it records
-no tool_call event for a rejected turn. The summary is not a provenance event.
+no tool_call event for a rejected turn. The CLI reports a fixed reason label,
+not the raw provider error. The summary is not a provenance event.
+
+Run `python3 scripts/demo_provider_rejection.py target/debug/facet-fct` after
+`cargo build --bin facet-fct` to compare guard events with mock dispatches.
 
 ## What is not here yet
 
 - **No HTTP or streaming.** The adapter translates; carrying bytes and
   assembling complete responses are host responsibilities.
+- The Anthropic system list preserves text-block order, not the boundaries
+  between multiple system messages. This mapping is experimental, not a
+  claim of one-to-one message equivalence.
 - The Anthropic implementation is an offline **client-tool** adapter for
   text and text blocks. Canonical media, server tools and thinking-block
   replay require additional mappings and are rejected rather than silently

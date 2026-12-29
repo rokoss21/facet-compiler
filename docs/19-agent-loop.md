@@ -18,13 +18,13 @@ single compile-and-stop invocation, which is why the loop lives here.
 
 ```rust
 pub trait ModelClient {
-    fn complete(&mut self, turn: usize, request: &CanonicalPayload) -> Result<ModelTurn>;
+    fn complete(&mut self, turn: usize, request: &CanonicalPayload) -> Result<ModelTurn, ClientError>;
 }
 ```
 
 This keeps the compiler a runtime rather than a vendor wrapper. `ScriptedClient`
-replays recorded turns, so guard behaviour is testable without a network; a
-provider adapter is the same trait with a socket behind it.
+replays canonical turns. `RecordedProviderClient` renders the request and
+parses recorded responses through a provider adapter. Both clients run offline.
 
 ## Running a scripted conversation
 
@@ -76,6 +76,13 @@ seq=4 tool_call     WeatherAPI.get_current   denied
 The run stops with `F454` and the tool never executes — **and the artifact is
 still written**. A refused run is exactly the case where the provenance record
 matters, so the denial is recorded before the error is reported (§18.1.3).
+
+If the next recorded turn is missing, the CLI exits nonzero with
+`stop: recording_exhausted`. The attempted turn counts toward `turns`.
+Earlier decisions remain in the artifact. The CLI summary counts entries
+into mock handlers separately as `dispatch_count`. A guard decision is not
+a receipt: the same chain can accompany different terminal outcomes. Keep
+the summary and exit status alongside the artifact.
 
 ## Replay
 

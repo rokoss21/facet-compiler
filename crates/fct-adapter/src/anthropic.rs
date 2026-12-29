@@ -124,6 +124,9 @@ impl ProviderAdapter for AnthropicMessagesAdapter {
     ) -> AdapterResult<ProviderTurn> {
         // Read terminal status first. Even a perfectly formed earlier tool block
         // must never escape a failed or incomplete turn into the execution loop.
+        if response.get("error").is_some_and(|v| !v.is_null()) {
+            return Err(rejected_turn(self.provider_id(), "provider_error"));
+        }
         let stop = response
             .get("stop_reason")
             .and_then(Value::as_str)
@@ -167,7 +170,7 @@ impl ProviderAdapter for AnthropicMessagesAdapter {
                     let id = block
                         .get("id")
                         .and_then(Value::as_str)
-                        .filter(|id| !id.is_empty())
+                        .filter(|id| !id.trim().is_empty())
                         .ok_or_else(|| {
                             AdapterError::MalformedResponse("missing tool_use id".into())
                         })?;

@@ -122,6 +122,9 @@ impl ProviderAdapter for OpenAiCompatAdapter {
         canonical: &CanonicalPayload,
         response: &serde_json::Value,
     ) -> AdapterResult<ProviderTurn> {
+        if response.get("error").is_some_and(|v| !v.is_null()) {
+            return Err(rejected_turn(self.provider_id(), "provider_error"));
+        }
         let choices = response
             .get("choices")
             .and_then(Value::as_array)
@@ -132,6 +135,9 @@ impl ProviderAdapter for OpenAiCompatAdapter {
             ));
         }
         let choice = &choices[0];
+        if choice.get("error").is_some_and(|v| !v.is_null()) {
+            return Err(rejected_turn(self.provider_id(), "provider_error"));
+        }
         let finish = choice
             .get("finish_reason")
             .and_then(Value::as_str)
@@ -196,7 +202,7 @@ impl ProviderAdapter for OpenAiCompatAdapter {
             let id = call
                 .get("id")
                 .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
+                .filter(|id| !id.trim().is_empty())
                 .ok_or_else(|| AdapterError::MalformedResponse("missing tool call id".into()))?;
             if !ids.insert(id) {
                 return Err(AdapterError::MalformedResponse(

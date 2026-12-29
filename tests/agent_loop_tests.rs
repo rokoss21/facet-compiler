@@ -140,6 +140,10 @@ fn allowed_tool_call_is_executed_and_recorded() {
     let (ok, stdout, artifact) = case.run("execution.json");
 
     assert!(ok, "an allowed run must succeed: {stdout}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["dispatch_count"],
+        1
+    );
     assert!(stdout.contains("It is raining in Minsk."));
 
     let calls: Vec<_> = events(&artifact)
@@ -165,6 +169,10 @@ fn denied_tool_call_stops_the_run_and_is_still_recorded() {
     let (ok, stdout, artifact) = case.run("execution.json");
 
     assert!(!ok, "a denied run must fail");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["dispatch_count"],
+        0
+    );
     assert!(
         stdout.contains("policy_denied:WeatherAPI.get_current"),
         "the stop reason belongs in the report: {stdout}"
@@ -332,6 +340,7 @@ fn run_provider(
         .args(["--provider", provider, "--model", "fixture-model", "--exec"])
         .output()
         .expect("run provider replay");
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("SENSITIVE_SENTINEL"));
     let summary = serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
         panic!(
             "expected summary: {e}; stderr: {}",
@@ -351,6 +360,7 @@ fn anthropic_recording_is_guarded_using_canonical_identity() {
     let (ok, summary, artifact) = run_provider(&case, "anthropic-messages", "execution.json");
     assert!(ok, "{summary}");
     assert_eq!(summary["stop"], "completed");
+    assert_eq!(summary["dispatch_count"], 1);
     assert_eq!(summary["target_provider_id"], "anthropic-messages.v1");
     let calls: Vec<_> = events(&artifact)
         .into_iter()
@@ -363,6 +373,7 @@ fn anthropic_recording_is_guarded_using_canonical_identity() {
     let (ok, summary, artifact) = run_provider(&denied, "anthropic-messages", "execution.json");
     assert!(!ok);
     assert_eq!(summary["stop"], "policy_denied:WeatherAPI.get_current");
+    assert_eq!(summary["dispatch_count"], 0);
     let calls: Vec<_> = events(&artifact)
         .into_iter()
         .filter(|e| e["op"] == "tool_call")
@@ -396,6 +407,7 @@ fn failed_provider_turns_do_not_reach_guard_or_handler() {
         let (ok, summary, artifact) = run_provider(&case, provider, "execution.json");
         assert!(!ok);
         assert_eq!(summary["stop"], "provider_rejected");
+        assert_eq!(summary["dispatch_count"], 0);
         assert!(summary["provider_error"].as_str().unwrap().contains(reason));
         assert_eq!(summary["turns"], 1);
         assert!(summary["final_text"].is_null());
@@ -406,6 +418,210 @@ fn failed_provider_turns_do_not_reach_guard_or_handler() {
                 .count(),
             0
         );
+    }
+}
+
+#[test]
+fn invalid_provider_turn_matrix_has_zero_dispatches() {
+    use serde_json::{json, Value};
+
+    for (provider, original, call_path) in [
+        (
+            "openai-compat",
+            RECORDED_OPENAI,
+            "/choices/0/message/tool_calls",
+        ),
+        ("anthropic-messages", RECORDED_ANTHROPIC, "/content"),
+    ] {
+        let base: Value = serde_json::from_str(original).unwrap();
+        let raw = &base["responses"][0];
+        let openai = provider == "openai-compat";
+        let mut cases = Vec::new();
+        let mut duplicate = raw.clone();
+        let calls = duplicate
+            .pointer_mut(call_path)
+            .unwrap()
+            .as_array_mut()
+            .unwrap();
+        calls.push(calls[0].clone());
+        cases.push(duplicate);
+        for id in [None, Some(json!("")), Some(json!("  "))] {
+            let mut invalid = raw.clone();
+            let call = invalid.pointer_mut(call_path).unwrap()[0]
+                .as_object_mut()
+                .unwrap();
+            call.remove("id");
+            if let Some(id) = id {
+                call.insert("id".into(), id);
+            }
+            cases.push(invalid);
+        }
+        let mut unknown = raw.clone();
+        let call = &mut unknown.pointer_mut(call_path).unwrap()[0];
+        let function = if openai { &mut call["function"] } else { call };
+        function["name"] = json!("SENSITIVE_SENTINEL");
+        cases.push(unknown);
+
+        let (status_path, role_path) = if openai {
+            let choice = &raw["choices"][0];
+            cases.push(json!({"choices": [choice, choice]}));
+            let mut refused = raw.clone();
+            refused["choices"][0]["message"]["refusal"] = json!("SENSITIVE_SENTINEL");
+            cases.push(refused);
+            let mut errored = raw.clone();
+            errored["choices"][0]["error"] = json!({"message": "SENSITIVE_SENTINEL"});
+            cases.push(errored);
+            cases.push(json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":null}}]}));
+            ("/choices/0/finish_reason", "/choices/0/message/role")
+        } else {
+            cases.push(json!({"type":"message","role":"assistant","stop_reason":"end_turn","content":null}));
+            ("/stop_reason", "/role")
+        };
+        let mut wrong_role = raw.clone();
+        *wrong_role.pointer_mut(role_path).unwrap() = json!("user");
+        cases.push(wrong_role);
+        for reason in [
+            "max_tokens",
+            "length",
+            "model_context_window_exceeded",
+            "content_filter",
+            "refusal",
+            "schema_enforcement_failed",
+            "SENSITIVE_SENTINEL",
+            "stop",
+            "end_turn",
+        ] {
+            let mut rejected = raw.clone();
+            *rejected.pointer_mut(status_path).unwrap() = json!(reason);
+            cases.push(rejected);
+        }
+        let mut missing = raw.clone();
+        if openai {
+            missing["choices"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("finish_reason");
+        } else {
+            missing.as_object_mut().unwrap().remove("stop_reason");
+        }
+        cases.push(missing);
+        for (i, response) in cases.into_iter().enumerate() {
+            let mut recording = base.clone();
+            recording["responses"][0] = response;
+            let name = format!("invalid_{provider}_{i}");
+            let case = Case::new(&name, CONTRACT, &recording.to_string());
+            let (ok, summary, artifact) = run_provider(&case, provider, "execution.json");
+            assert!(!ok, "{name}");
+            assert_eq!(summary["stop"], "provider_rejected", "{name}");
+            assert_eq!(summary["turns"], 1, "{name}");
+            assert_eq!(summary["dispatch_count"], 0, "{name}");
+            assert!(!summary.to_string().contains("SENSITIVE_SENTINEL"));
+            assert!(!artifact.to_string().contains("SENSITIVE_SENTINEL"));
+            assert!(!events(&artifact).iter().any(|e| e["op"] == "tool_call"));
+        }
+    }
+}
+
+#[test]
+fn exhausted_recording_preserves_the_exact_guard_history() {
+    for (name, provider, original, field) in [
+        (
+            "exhausted_openai",
+            Some("openai-compat"),
+            RECORDED_OPENAI,
+            "responses",
+        ),
+        (
+            "exhausted_anthropic",
+            Some("anthropic-messages"),
+            RECORDED_ANTHROPIC,
+            "responses",
+        ),
+        ("exhausted_script", None, SCRIPT, "turns"),
+    ] {
+        let case = Case::new(name, CONTRACT, original);
+        let run = |file: &str| match provider {
+            Some(id) => run_provider(&case, id, file),
+            None => {
+                let (ok, stdout, artifact) = case.run(file);
+                (ok, serde_json::from_str(&stdout).unwrap(), artifact)
+            }
+        };
+        let (completed, _, expected) = run("complete.json");
+        assert!(completed);
+        let mut script: serde_json::Value = serde_json::from_str(original).unwrap();
+        script[field].as_array_mut().unwrap().truncate(1);
+        std::fs::write(case.dir.join("script.json"), script.to_string()).unwrap();
+        let (ok, summary, artifact) = run("incomplete.json");
+        assert!(!ok);
+        assert_eq!(summary["stop"], "recording_exhausted");
+        assert_eq!(summary["dispatch_count"], 1);
+        assert_eq!(summary["turns"], 2);
+        assert!(summary["final_text"].is_null());
+        assert_eq!(summary["hash_chain_head"], head(&expected));
+        assert_eq!(artifact, expected);
+        assert_eq!(
+            events(&artifact)
+                .iter()
+                .filter(|e| e["op"] == "tool_call")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn provider_error_envelope_never_authorizes_embedded_calls() {
+    for (name, provider, original) in [
+        ("openai_error", "openai-compat", RECORDED_OPENAI),
+        ("anthropic_error", "anthropic-messages", RECORDED_ANTHROPIC),
+    ] {
+        let mut script: serde_json::Value = serde_json::from_str(original).unwrap();
+        script["responses"][0]["error"] = serde_json::json!({"message":"SENSITIVE_SENTINEL"});
+        let case = Case::new(name, CONTRACT, &script.to_string());
+        let (ok, summary, artifact) = run_provider(&case, provider, "execution.json");
+        assert!(!ok);
+        assert_eq!(summary["stop"], "provider_rejected");
+        assert_eq!(summary["turns"], 1);
+        assert_eq!(summary["dispatch_count"], 0);
+        assert!(!summary.to_string().contains("SENSITIVE_SENTINEL"));
+        assert!(!artifact.to_string().contains("SENSITIVE_SENTINEL"));
+        assert!(!events(&artifact).iter().any(|e| e["op"] == "tool_call"));
+    }
+}
+
+#[test]
+fn bad_second_call_rejects_the_entire_recorded_turn_before_dispatch() {
+    for (name, provider, original, path) in [
+        (
+            "bad_second_openai",
+            "openai-compat",
+            RECORDED_OPENAI,
+            "/responses/0/choices/0/message/tool_calls",
+        ),
+        (
+            "bad_second_anthropic",
+            "anthropic-messages",
+            RECORDED_ANTHROPIC,
+            "/responses/0/content",
+        ),
+    ] {
+        let mut script: serde_json::Value = serde_json::from_str(original).unwrap();
+        let calls = script.pointer_mut(path).unwrap().as_array_mut().unwrap();
+        let mut invalid = calls[0].clone();
+        invalid["id"] = serde_json::json!("second");
+        if provider == "openai-compat" {
+            invalid["function"]["arguments"] = serde_json::json!("{");
+        } else {
+            invalid["input"] = serde_json::Value::Null;
+        }
+        calls.push(invalid);
+        let case = Case::new(name, CONTRACT, &script.to_string());
+        let (ok, summary, artifact) = run_provider(&case, provider, "execution.json");
+        assert!(!ok);
+        assert_eq!(summary["stop"], "provider_rejected");
+        assert_eq!(summary["dispatch_count"], 0);
+        assert!(!events(&artifact).iter().any(|e| e["op"] == "tool_call"));
     }
 }
 
@@ -422,6 +638,7 @@ fn provider_failure_preserves_prior_guard_history() {
     assert!(!ok);
     assert_eq!(summary["stop"], "provider_rejected");
     assert_eq!(summary["turns"], 2);
+    assert_eq!(summary["dispatch_count"], 1);
     assert_eq!(
         events(&artifact)
             .into_iter()
@@ -438,6 +655,8 @@ fn recorded_vendors_produce_equivalent_guarded_operation() {
     let (a_ok, a_summary, a) = run_provider(&openai, "openai-compat", "execution.json");
     let (b_ok, b_summary, b) = run_provider(&anthropic, "anthropic-messages", "execution.json");
     assert!(a_ok && b_ok);
+    assert_eq!(a_summary["dispatch_count"], 1);
+    assert_eq!(b_summary["dispatch_count"], 1);
     assert_eq!(a_summary["final_text"], b_summary["final_text"]);
     let a_calls: Vec<_> = events(&a)
         .into_iter()

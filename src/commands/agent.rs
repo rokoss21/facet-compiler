@@ -21,6 +21,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 use tracing::info;
 
 use crate::commands::artifact::build_execution_artifact;
@@ -48,9 +52,21 @@ pub struct ModelTurn {
     pub tool_calls: Vec<ToolCallRequest>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    #[error("recording exhausted")]
+    RecordingExhausted,
+    #[error(transparent)]
+    Adapter(#[from] AdapterError),
+}
+
 /// A model, from the runtime's point of view.
 pub trait ModelClient {
-    fn complete(&mut self, turn: usize, request: &CanonicalPayload) -> Result<ModelTurn>;
+    fn complete(
+        &mut self,
+        turn: usize,
+        request: &CanonicalPayload,
+    ) -> Result<ModelTurn, ClientError>;
 }
 
 /// A recorded conversation.
@@ -83,14 +99,19 @@ impl RecordedProviderClient {
 }
 
 impl ModelClient for RecordedProviderClient {
-    fn complete(&mut self, turn: usize, request: &CanonicalPayload) -> Result<ModelTurn> {
+    fn complete(
+        &mut self,
+        turn: usize,
+        request: &CanonicalPayload,
+    ) -> Result<ModelTurn, ClientError> {
         // Rendering is exercised even though the response is recorded: a request
         // the adapter cannot render is a failure worth surfacing here.
         self.adapter.render_request(request)?;
 
-        let raw = self.responses.get(turn).ok_or_else(|| {
-            anyhow::anyhow!("recording ran out of responses at turn {}", turn + 1)
-        })?;
+        let raw = self
+            .responses
+            .get(turn)
+            .ok_or(ClientError::RecordingExhausted)?;
 
         let parsed = self.adapter.parse_response(request, raw)?;
 
@@ -120,11 +141,15 @@ impl ScriptedClient {
 }
 
 impl ModelClient for ScriptedClient {
-    fn complete(&mut self, turn: usize, _request: &CanonicalPayload) -> Result<ModelTurn> {
+    fn complete(
+        &mut self,
+        turn: usize,
+        _request: &CanonicalPayload,
+    ) -> Result<ModelTurn, ClientError> {
         self.turns
             .get(turn)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("script ran out of turns at turn {}", turn + 1))
+            .ok_or(ClientError::RecordingExhausted)
     }
 }
 
@@ -139,6 +164,8 @@ pub enum AgentStop {
     GuardUndecidable { name: String },
     /// An adapter rejected the whole provider turn before any call could execute.
     ProviderRejected { reason: String },
+    /// Neither a successful text completion nor a provider refusal.
+    RecordingExhausted,
     /// The turn limit was reached first.
     MaxTurns,
 }
@@ -151,6 +178,7 @@ pub enum AgentStop {
 /// error.
 pub struct AgentOutcome {
     pub turns: usize,
+    pub dispatch_count: usize,
     pub final_text: Option<String>,
     pub guard_decisions: Vec<GuardDecision>,
     pub payload: CanonicalPayload,
@@ -271,10 +299,16 @@ pub fn drive(
         }
     }
 
+    // A GuardDecision records permission, not whether a handler actually ran.
+    let dispatch_count = Arc::new(AtomicUsize::new(0));
     for (name, result) in tool_results {
         let value = json_to_value_node(result);
+        let counter = Arc::clone(&dispatch_count);
         executor
-            .register_handler(name.clone(), move |_| Ok(value.clone()))
+            .register_handler(name.clone(), move |_| {
+                counter.fetch_add(1, Ordering::Relaxed);
+                Ok(value.clone())
+            })
             .map_err(|e| anyhow::anyhow!("failed to register tool result for {}: {}", name, e))?;
     }
 
@@ -283,18 +317,21 @@ pub fn drive(
     let mut stop = AgentStop::MaxTurns;
 
     while turn < max_turns {
-        let answer = match client.complete(turn, &payload) {
+        let next = client.complete(turn, &payload);
+        turn += 1;
+        let answer = match next {
             Ok(answer) => answer,
-            Err(error) if error.downcast_ref::<AdapterError>().is_some() => {
-                turn += 1;
+            Err(ClientError::Adapter(error)) => {
                 stop = AgentStop::ProviderRejected {
-                    reason: error.to_string(),
+                    reason: error.public_reason().to_owned(),
                 };
                 break;
             }
-            Err(error) => return Err(error),
+            Err(ClientError::RecordingExhausted) => {
+                stop = AgentStop::RecordingExhausted;
+                break;
+            }
         };
-        turn += 1;
 
         if answer.tool_calls.is_empty() {
             final_text = answer.text;
@@ -371,6 +408,7 @@ pub fn drive(
 
     Ok(AgentOutcome {
         turns: turn,
+        dispatch_count: dispatch_count.load(Ordering::Relaxed),
         final_text,
         guard_decisions: decisions,
         payload,
@@ -485,6 +523,7 @@ pub fn execute_agent(
         AgentStop::Completed => "completed".to_string(),
         AgentStop::MaxTurns => "max_turns".to_string(),
         AgentStop::ProviderRejected { .. } => "provider_rejected".to_string(),
+        AgentStop::RecordingExhausted => "recording_exhausted".to_string(),
         AgentStop::PolicyDenied { name } => format!("policy_denied:{name}"),
         AgentStop::GuardUndecidable { name } => format!("guard_undecidable:{name}"),
     };
@@ -493,6 +532,7 @@ pub fn execute_agent(
         "{}",
         serde_json::to_string(&serde_json::json!({
             "turns": outcome.turns,
+            "dispatch_count": outcome.dispatch_count,
             "stop": stop,
             "provider_error": match &outcome.stop {
                 AgentStop::ProviderRejected { reason } => Some(reason),
@@ -508,6 +548,10 @@ pub fn execute_agent(
     // The artifact is written first: a denied run is exactly the case where the
     // provenance record matters most.
     match outcome.stop {
+        AgentStop::RecordingExhausted => Err(anyhow::anyhow!(
+            "recording exhausted at turn {}",
+            outcome.turns
+        )),
         AgentStop::ProviderRejected { reason } => {
             Err(anyhow::anyhow!("provider turn rejected: {}", reason))
         }
