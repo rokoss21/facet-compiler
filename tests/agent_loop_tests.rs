@@ -1044,6 +1044,70 @@ fn provider_error_envelope_never_authorizes_embedded_calls() {
 }
 
 #[test]
+fn recorded_batch_replay_preserves_call_order_and_evidence() {
+    use serde_json::{json, Value};
+    for (provider, recording, path) in [
+        (
+            "openai-compat",
+            RECORDED_OPENAI,
+            "/responses/0/choices/0/message/tool_calls",
+        ),
+        (
+            "anthropic-messages",
+            RECORDED_ANTHROPIC,
+            "/responses/0/content",
+        ),
+    ] {
+        let mut script: Value = serde_json::from_str(recording).unwrap();
+        let calls = script.pointer_mut(path).unwrap().as_array_mut().unwrap();
+        let mut second = calls[0].clone();
+        second["id"] = "second".into();
+        let args = json!({"city":"Vilnius"});
+        if provider == "openai-compat" {
+            second["function"]["arguments"] = args.to_string().into();
+        } else {
+            second["input"] = args;
+        }
+        calls.push(second);
+        let case = Case::new(
+            &format!("replay_batch_{provider}"),
+            CONTRACT,
+            &script.to_string(),
+        );
+        let run = |file| {
+            let (ok, report, artifact) = run_provider(&case, provider, file);
+            assert!(ok, "{provider}: {report}");
+            assert_eq!(report["dispatch_count"], 2);
+            let hashes: Vec<_> = events(&artifact)
+                .into_iter()
+                .filter(|e| e["op"] == "tool_call")
+                .map(|e| {
+                    assert_eq!(e["decision"], "allowed");
+                    e["input_hash"].as_str().unwrap().to_owned()
+                })
+                .collect();
+            assert_eq!(hashes.len(), 2);
+            assert_ne!(hashes[0], hashes[1]);
+            (artifact, hashes)
+        };
+        let (original, mut hashes) = run("first.json");
+        let (replayed, _) = run("replay.json");
+        assert_eq!(original, replayed);
+        script
+            .pointer_mut(path)
+            .unwrap()
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        std::fs::write(case.dir.join("script.json"), script.to_string()).unwrap();
+        let (reversed, reversed_hashes) = run("reverse.json");
+        hashes.reverse();
+        assert_eq!(hashes, reversed_hashes);
+        assert_ne!(head(&original), head(&reversed));
+    }
+}
+
+#[test]
 fn bad_second_call_rejects_the_entire_recorded_turn_before_dispatch() {
     for (name, provider, original, path) in [
         (
