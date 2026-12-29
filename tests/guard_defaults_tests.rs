@@ -9,6 +9,66 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 #[test]
+fn unguarded_public_routes_cannot_dispatch_even_registered_handlers() {
+    let mut executor = ToolExecutor::new();
+    let name = "Payments.submit";
+    executor
+        .register_tool(fct_engine::ToolDefinition {
+            name: name.into(),
+            description: String::new(),
+            input_schema: serde_json::json!({}),
+            output_schema: None,
+        })
+        .unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    executor
+        .register_handler(name.into(), move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+            Ok(ValueNode::String("mock".into()))
+        })
+        .unwrap();
+    let invocation = ToolInvocation {
+        tool_name: name.into(),
+        arguments: HashMap::new(),
+        invocation_id: Some("direct".into()),
+    };
+    let single = executor.execute(invocation.clone());
+    let batch = executor.execute_batch(vec![invocation.clone(), invocation.clone()]);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert!(matches!(single, Err(EngineError::GuardUndecidable { .. })));
+    assert_eq!(batch.len(), 2);
+    assert!(batch
+        .iter()
+        .all(|r| r.error.as_ref().is_some_and(|e| e.contains("F455"))));
+
+    for (target, effect) in [
+        (None, Some("payment")),
+        (Some(name), None),
+        (Some(name), Some("bogus")),
+    ] {
+        let mut rule = OrderedMap::from([("op".into(), ValueNode::String("tool_call".into()))]);
+        if let Some(target) = target {
+            rule.insert("name".into(), ValueNode::String(target.into()));
+        }
+        let grant =
+            OrderedMap::from([("allow".into(), ValueNode::List(vec![ValueNode::Map(rule)]))]);
+        let error = executor
+            .execute_with_guard(
+                invocation.clone(),
+                Some(&grant),
+                None,
+                "exec",
+                "test",
+                effect,
+            )
+            .unwrap_err();
+        assert!(matches!(error, EngineError::GuardUndecidable { .. }));
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+    }
+}
+
+#[test]
 fn typed_executor_does_not_accept_a_substituted_effect() {
     use fct_ast::FacetNode;
     use fct_engine::ToolDefinition;
@@ -87,6 +147,41 @@ fn typed_executor_does_not_accept_a_substituted_effect() {
         ));
         assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
+    for mode in ["pure", "invalid"] {
+        let result = executor.execute_with_guard(
+            invocation.clone(),
+            Some(&policy("payment")),
+            None,
+            mode,
+            "test",
+            Some("payment"),
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert!(result.unwrap_err().to_string().contains(if mode == "pure" {
+            "F801"
+        } else {
+            "F455"
+        }));
+    }
+    let err = executor
+        .execute_recorded(
+            invocation.clone(),
+            Some(&policy("payment")),
+            None,
+            "exec",
+            "test",
+            Some("payment"),
+            |decision| {
+                assert_eq!(calls.load(Ordering::Relaxed), 0);
+                assert_eq!(decision.decision, "allowed");
+                Err(EngineError::ExecutionError {
+                    message: "recorder failed".into(),
+                })
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err, EngineError::GuardUndecidable { .. }));
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
     let (_, decision) = executor
         .execute_with_guard(
             invocation,

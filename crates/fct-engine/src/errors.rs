@@ -43,6 +43,9 @@ pub enum EngineError {
     #[error("F455: Guard undecidable for operation: {name}")]
     GuardUndecidable { name: String },
 
+    #[error("F801: Runtime I/O prohibited in pure mode: tool_call {name}")]
+    ToolIoProhibited { name: String },
+
     #[error("F902: Compute gas exhausted (limit: {limit})")]
     GasExhausted { limit: usize },
 

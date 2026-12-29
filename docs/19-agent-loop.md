@@ -50,14 +50,21 @@ Each turn:
 2. no tool calls → the run completes with that text
 3. check the entire call list for nonblank, unique IDs, exposed tools,
    FTS argument types and available mock handlers before invoking the first one
-4. in recorded order, evaluate policy using each declared effect immediately
-   before the corresponding call; check the return type before using the result
+4. in recorded order, evaluate policy using each declared effect and append
+   the decision to the in-memory log before dispatch. Check the return type
+   before using the result.
 
 Only tools in the rendered request are registered. Supplying a result for
 a hidden name cannot expose it. A missing handler stops the run with
 `missing_handler`. An unknown or hidden call stops it with `provider_rejected`.
 Neither reaches a handler for that turn. A later policy denial, in contrast,
 does not undo calls already authorized and executed.
+
+In `--pure`, even a tool with effect `read` and a matching allow rule stops
+the run with `io_prohibited` (F801), a denied event and zero handler entries.
+Use `--exec` for offline tool replays. This does not enable a live provider.
+An in-memory decision is not a durable receipt: the CLI writes the artifact
+after the loop, not transactionally with each handler.
 
 ## Interface checks in the review build
 
@@ -119,8 +126,8 @@ over `hash_chain.head` is only meaningful if the head is reproducible.
 
 ## Current limits
 
-- `F455` (undecidable guard state) is not yet reachable from the loop; it needs
-  a condition that fails at evaluation time rather than a policy that says no.
+- `F455` means the guard could not decide or record the decision. A known
+  policy denial is `F454`. Neither grants permission to call the handler.
 - Tool results are appended to the rendered payload as messages. A turn is
   therefore a patched payload rather than a recompiled contract — acceptable for
   provenance, but the next step is to feed results back through the document so

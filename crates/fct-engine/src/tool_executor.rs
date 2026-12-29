@@ -190,12 +190,13 @@ impl ToolExecutor {
         let effect_class = registered_effect.or(effect_class);
         let mut decision =
             evaluate_tool_call(policy, &invocation.tool_name, effect_class, computed_vars);
-        // A known deny remains F454. Conflicting evidence cannot produce ALLOW.
-        if conflicting_effect && decision.allowed {
+        // Preserve a known policy deny in exec; missing evidence cannot grant a call.
+        let invalid_effect = !effect_class.is_some_and(crate::r_dag::is_valid_effect_class);
+        if mode != "exec" || (decision.allowed && (conflicting_effect || invalid_effect)) {
             decision = ToolPolicyDecision {
                 allowed: false,
                 policy_rule_id: None,
-                error_code: Some("F455".into()),
+                error_code: Some(if mode == "pure" { "F801" } else { "F455" }.into()),
             };
         }
         let input_hash = tool_call_input_hash(
@@ -221,7 +222,7 @@ impl ToolExecutor {
         })
     }
 
-    /// Execute a tool invocation with fail-closed guard semantics.
+    /// Return the decision on success. Use execute_recorded to retain denials too.
     pub fn execute_with_guard(
         &self,
         invocation: ToolInvocation,
@@ -230,6 +231,29 @@ impl ToolExecutor {
         mode: &str,
         host_profile_id: &str,
         effect_class: Option<&str>,
+    ) -> EngineResult<(ToolResult, ExecutionGuardDecision)> {
+        self.execute_recorded(
+            invocation,
+            policy,
+            computed_vars,
+            mode,
+            host_profile_id,
+            effect_class,
+            |_| Ok(()),
+        )
+    }
+
+    /// Pass the exact decision to the host before dispatch, including on denial.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_recorded(
+        &self,
+        invocation: ToolInvocation,
+        policy: Option<&OrderedMap<String, ValueNode>>,
+        computed_vars: Option<&HashMap<String, ValueNode>>,
+        mode: &str,
+        host_profile_id: &str,
+        effect_class: Option<&str>,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<(ToolResult, ExecutionGuardDecision)> {
         self.validate_invocation(&invocation)?;
         let decision = self.evaluate_tool_call_guard(
@@ -241,27 +265,37 @@ impl ToolExecutor {
             effect_class,
         )?;
 
+        record(&decision).map_err(|_| EngineError::GuardUndecidable {
+            name: invocation.tool_name.clone(),
+        })?;
+        if decision.error_code.as_deref() == Some("F801") {
+            return Err(EngineError::ToolIoProhibited {
+                name: invocation.tool_name,
+            });
+        }
         if decision.error_code.as_deref() == Some("F455") {
             return Err(EngineError::GuardUndecidable {
                 name: invocation.tool_name.clone(),
             });
         }
-        if decision.decision == "denied" {
+        if decision.decision != "allowed" {
             return Err(EngineError::PolicyDenied {
                 name: invocation.tool_name.clone(),
             });
         }
 
-        let result = self.execute(invocation)?;
+        let result = self.dispatch_authorized(invocation)?;
         Ok((result, decision))
     }
 
-    /// Execute a tool invocation
+    /// Legacy callers lack a guard context. Fail closed instead of dispatching.
     pub fn execute(&self, invocation: ToolInvocation) -> EngineResult<ToolResult> {
-        // Validate invocation
-        self.validate_invocation(&invocation)?;
+        Err(EngineError::GuardUndecidable {
+            name: invocation.tool_name,
+        })
+    }
 
-        // Get handler
+    fn dispatch_authorized(&self, invocation: ToolInvocation) -> EngineResult<ToolResult> {
         let handler = self.handlers.get(&invocation.tool_name).ok_or_else(|| {
             EngineError::ExecutionError {
                 message: format!("No handler for tool '{}'", invocation.tool_name),
@@ -295,7 +329,7 @@ impl ToolExecutor {
         }
     }
 
-    /// Execute multiple tool invocations in sequence
+    /// Like execute, return F455 for each legacy invocation without a guard.
     pub fn execute_batch(&self, invocations: Vec<ToolInvocation>) -> Vec<ToolResult> {
         invocations
             .into_iter()
@@ -421,8 +455,7 @@ fn rule_matches_tool_call(
 
     let name_match = match map.get("name") {
         Some(ValueNode::String(pattern)) => matcher_matches(pattern, tool_name),
-        Some(_) => return RuleMatch::Undecidable(rule_id),
-        None => true,
+        _ => return RuleMatch::Undecidable(rule_id),
     };
     if !name_match {
         return RuleMatch::NoMatch;
@@ -655,6 +688,17 @@ mod tests {
         assert_eq!(executor.list_tools().len(), 1);
     }
 
+    fn read_grant(name: &str) -> OrderedMap<String, ValueNode> {
+        OrderedMap::from([(
+            "allow".into(),
+            ValueNode::List(vec![ValueNode::Map(OrderedMap::from([
+                ("op".into(), ValueNode::String("tool_call".into())),
+                ("name".into(), ValueNode::String(name.into())),
+                ("effect".into(), ValueNode::String("read".into())),
+            ]))]),
+        )])
+    }
+
     #[test]
     fn test_tool_handler_registration() {
         let mut executor = ToolExecutor::new();
@@ -682,7 +726,16 @@ mod tests {
             invocation_id: Some("test-1".to_string()),
         };
 
-        let result = executor.execute(invocation).unwrap();
+        let (result, _) = executor
+            .execute_with_guard(
+                invocation,
+                Some(&read_grant("echo")),
+                None,
+                "exec",
+                "test",
+                Some("read"),
+            )
+            .unwrap();
         assert_eq!(result.tool_name, "echo");
         assert!(result.error.is_none());
     }
@@ -723,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn test_execute_batch() {
+    fn test_guarded_invocations_preserve_order() {
         let mut executor = ToolExecutor::new();
 
         // Register tools
@@ -755,8 +808,26 @@ mod tests {
             },
         ];
 
-        let results = executor.execute_batch(invocations);
+        let policy = read_grant("add");
+        let results: Vec<_> = invocations
+            .into_iter()
+            .map(|invocation| {
+                executor
+                    .execute_with_guard(
+                        invocation,
+                        Some(&policy),
+                        None,
+                        "exec",
+                        "test",
+                        Some("read"),
+                    )
+                    .unwrap()
+                    .0
+            })
+            .collect();
         assert_eq!(results.len(), 2);
+        assert_eq!(results[0].invocation_id.as_deref(), Some("1"));
+        assert_eq!(results[1].invocation_id.as_deref(), Some("2"));
         assert!(results[0].error.is_none());
         assert!(results[1].error.is_none());
     }

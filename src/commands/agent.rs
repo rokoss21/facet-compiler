@@ -167,6 +167,7 @@ pub enum AgentStop {
     GuardUndecidable {
         name: String,
     },
+    IoProhibited,
     /// An adapter rejected the whole provider turn before any call could execute.
     ProviderRejected {
         reason: String,
@@ -296,12 +297,15 @@ pub fn drive(
     budget: usize,
     context_budget: usize,
     execution_mode: ExecutionMode,
-    mode: &str,
     client: &mut dyn ModelClient,
     tool_results: &HashMap<String, serde_json::Value>,
     max_turns: usize,
     target_provider_id: &str,
 ) -> Result<AgentOutcome> {
+    let mode = match execution_mode {
+        ExecutionMode::Pure => "pure",
+        ExecutionMode::Exec => "exec",
+    };
     let compiled = compile_contract(
         input,
         runtime_input,
@@ -398,30 +402,31 @@ pub fn drive(
             let name = invocation.tool_name.clone();
             let effect = signatures[&name].effect.as_deref();
 
-            // The guard decides before anything external happens (§16.6.1a).
-            let decision = executor.evaluate_tool_call_guard(
-                &invocation,
+            let result = match executor.execute_recorded(
+                invocation,
                 policy.as_ref(),
                 Some(&computed_vars),
                 mode,
                 &payload.metadata.host_profile_id,
                 effect,
-            )?;
-            let denied = decision.decision == "denied";
-            let undecidable = decision.error_code.as_deref() == Some("F455");
-            decisions.push(engine_decision_to_render(decision));
-
-            if undecidable {
-                stop = AgentStop::GuardUndecidable { name };
-                break;
-            }
-            if denied {
-                stop = AgentStop::PolicyDenied { name };
-                break;
-            }
-
-            let result = match executor.execute(invocation) {
-                Ok(result) if result.error.is_none() => result,
+                |decision| {
+                    decisions.push(engine_decision_to_render(decision.clone()));
+                    Ok(())
+                },
+            ) {
+                Ok((result, _)) if result.error.is_none() => result,
+                Err(EngineError::PolicyDenied { name }) => {
+                    stop = AgentStop::PolicyDenied { name };
+                    break;
+                }
+                Err(EngineError::GuardUndecidable { name }) => {
+                    stop = AgentStop::GuardUndecidable { name };
+                    break;
+                }
+                Err(EngineError::ToolIoProhibited { .. }) => {
+                    stop = AgentStop::IoProhibited;
+                    break;
+                }
                 Err(EngineError::InvalidResult { name, violation }) => {
                     stop = AgentStop::InvalidResult { name, violation };
                     break;
@@ -488,7 +493,7 @@ pub fn execute_agent(
     pure: bool,
     exec: bool,
 ) -> Result<()> {
-    let (execution_mode, mode) = resolve_execution_mode(pure, exec)?;
+    let (execution_mode, _) = resolve_execution_mode(pure, exec)?;
 
     let script_source = fs::read_to_string(&script)
         .with_context(|| format!("Failed to read script: {:?}", script))?;
@@ -547,7 +552,6 @@ pub fn execute_agent(
         budget,
         context_budget,
         execution_mode,
-        mode,
         client.as_mut(),
         &script.tool_results,
         max_turns,
@@ -578,6 +582,7 @@ pub fn execute_agent(
         AgentStop::InvalidArguments { .. } => "invalid_arguments".to_string(),
         AgentStop::InvalidResult { .. } => "invalid_result".to_string(),
         AgentStop::HandlerFailed => "handler_failed".to_string(),
+        AgentStop::IoProhibited => "io_prohibited".to_string(),
         AgentStop::PolicyDenied { name } => format!("policy_denied:{name}"),
         AgentStop::GuardUndecidable { name } => format!("guard_undecidable:{name}"),
     };
@@ -614,6 +619,7 @@ pub fn execute_agent(
             Err(anyhow::anyhow!("{stop} for {name}: {violation}"))
         }
         AgentStop::HandlerFailed => Err(anyhow::anyhow!("recorded tool handler failed")),
+        AgentStop::IoProhibited => Err(anyhow::anyhow!("F801: tool_call prohibited in pure mode")),
         AgentStop::MissingHandler => Err(anyhow::anyhow!("missing recorded tool handler")),
         AgentStop::RecordingExhausted => Err(anyhow::anyhow!(
             "recording exhausted at turn {}",

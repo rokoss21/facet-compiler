@@ -497,6 +497,73 @@ fn typed_turn_stops_on_bad_result_without_erasing_the_dispatch() {
 }
 
 #[test]
+fn pure_agent_does_not_invoke_a_handler_even_for_a_matching_rule() {
+    let case = Case::new("pure_guard", CONTRACT, SCRIPT);
+    let artifact_path = case.dir.join("execution.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+        .args(["agent", "--pure", "--input"])
+        .arg(case.dir.join("contract.facet"))
+        .arg("--script")
+        .arg(case.dir.join("script.json"))
+        .arg("--artifact")
+        .arg(&artifact_path)
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["dispatch_count"], 0);
+    assert_eq!(report["stop"], "io_prohibited");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("F801"));
+    let artifact = read_artifact(&artifact_path);
+    let log = events(&artifact);
+    let decision = log.last().unwrap();
+    assert_eq!(decision["op"], "tool_call");
+    assert_eq!(decision["mode"], "pure");
+    assert_eq!(decision["decision"], "denied");
+}
+
+#[test]
+fn second_denial_does_not_undo_the_first_dispatch_in_the_same_turn() {
+    let contract = CONTRACT.replace(
+        "\n\n@policy\n  allow:",
+        r#"
+  fn second(city: string) -> string (effect="read")
+
+@policy
+  deny:
+    - { id: "blocked", op: "tool_call", name: "WeatherAPI.second" }
+  allow:
+    - { op: "tool_expose", name: "WeatherAPI.second" }
+    - { op: "tool_call", name: "WeatherAPI.second" }"#,
+    );
+    let mut script: serde_json::Value = serde_json::from_str(SCRIPT_TWO_CALLS).unwrap();
+    let mut second = script["turns"][1]["tool_calls"][0].clone();
+    second["name"] = "WeatherAPI.second".into();
+    script["turns"][0]["tool_calls"]
+        .as_array_mut()
+        .unwrap()
+        .push(second);
+    script["tool_results"]["WeatherAPI.second"] = "never called".into();
+    let case = Case::new("denied_second_in_turn", &contract, &script.to_string());
+    let (ok, stdout, artifact) = case.run("execution.json");
+    assert!(!ok);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["turns"], 1);
+    assert_eq!(report["dispatch_count"], 1);
+    assert_eq!(report["stop"], "policy_denied:WeatherAPI.second");
+    let calls: Vec<_> = events(&artifact)
+        .into_iter()
+        .filter(|e| e["op"] == "tool_call")
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["name"], "WeatherAPI.get_current");
+    assert_eq!(calls[0]["decision"], "allowed");
+    assert_eq!(calls[1]["name"], "WeatherAPI.second");
+    assert_eq!(calls[1]["decision"], "denied");
+    assert_eq!(calls[1]["policy_rule_id"], "blocked");
+}
+
+#[test]
 fn every_turn_shares_one_hash_chain() {
     let case = Case::new("multiturn", CONTRACT, SCRIPT_TWO_CALLS);
     let (ok, _stdout, artifact) = case.run("execution.json");

@@ -22,7 +22,7 @@ an OS sandbox. The following are required controls, not all implemented.
 
 | Threat | Required check | Evidence or remaining blocker |
 | --- | --- | --- |
-| Direct call or hidden tool | Only an exposed, typed proposal can enter a guarded handler. | CLI tests reject hidden and unhandled calls before dispatch. Public Rust `execute` / `execute_batch` are not enforcement boundaries (GUARD-01). |
+| Direct call or hidden tool | Only an exposed, typed proposal can enter a guarded handler. | CLI rejects hidden and unhandled calls. Rust `execute` / `execute_batch` fail closed (F455). Trusted host state and SDK/MCP paths remain open (GUARD-01). |
 | Schema or registry replacement | Bind identity, schema and effect from the selected contract, not provider text. Reject unsupported mappings. | Adapter fixtures reject unknown names. TYPE and GUARD-04: validate arguments and results against the same descriptor, pin the registry across dispatch. |
 | Prompt or result injection | A claimed approval never changes host authority. Deny unmatched calls even with permissive document defaults. | `tests/agent_loop_tests.rs` and `tests/guard_defaults_tests.rs` count actual entries. Trusted actor, state and predicates still require SPEC-05. |
 | Incomplete or failed answer | Decode the entire recorded turn before considering dispatch. | ADP-01/02: both recorded profiles reject a broken second call or failing terminal status, including a plausible payment request. Not a live or streaming test. |
@@ -54,6 +54,15 @@ tools you call. References in omitted system blocks no longer grant
 visibility. For guarded execution, replace permissive contract defaults with scoped
 `allow` rules. A separate `tool_expose` rule is not a call grant. Existing
 explicit deny rules still win.
+
+**Rust migration.** Use `register_interface_tool` and `execute_recorded`.
+The executor validates the invocation, evaluates the guard and passes the
+decision to the host callback before the only handler dispatch. A callback
+error stops dispatch (F455). The CLI and test runner collect decisions in
+memory. `execute_with_guard` returns the decision on success but does not
+retain failed attempts for the caller. Legacy `register_tool` (including
+synthetic `@test` mocks) has no FTS signature. Neither a caller-provided
+policy nor an in-memory recording proves trusted identity or durable state.
 
 ## Reproduce the comparison
 

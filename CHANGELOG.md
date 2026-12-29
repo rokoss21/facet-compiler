@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
   target instead of `unknown-provider`. See `docs/20-adapters.md`.
 
 ### Changed
+- **Breaking safety change (review branch):** raw `ToolExecutor::execute`
+  and `execute_batch` can no longer dispatch. They return F455 per call.
+  Use `execute_recorded` with host-supplied policy, mode and evidence sink.
+  The offline agent and test runner share this path. A pure-mode tool call
+  fails with F801, even when a policy rule would grant it in exec mode.
 - **Recorded agent calls** require nonblank, unique IDs and visible tools.
   Validate the whole turn's arguments against the declared interfaces before
   the first handler, then check each result before continuing. See the

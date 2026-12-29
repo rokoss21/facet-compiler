@@ -401,6 +401,7 @@ impl TestRunner {
             crate::ExecutionMode::Exec => "exec",
         };
         let host_profile_id = ctx.execution_ctx.host_profile_id.clone();
+        let variables = ctx.execution_ctx.variables.clone();
 
         for (target, return_value) in &ctx.mock_registry.interface_mocks {
             let mut executor = ToolExecutor::new();
@@ -421,39 +422,18 @@ impl TestRunner {
                 invocation_id: None,
             };
 
-            let mut decision = executor.evaluate_tool_call_guard(
-                &invocation,
+            executor.execute_recorded(
+                invocation,
                 policy.as_ref(),
-                Some(&ctx.execution_ctx.variables),
+                Some(&variables),
                 mode,
                 &host_profile_id,
                 effect_by_tool.get(target).map(String::as_str),
+                |decision| {
+                    ctx.execution_ctx.record_guard_decision(decision.clone());
+                    Ok(())
+                },
             )?;
-
-            if ctx.execution_ctx.mode == crate::ExecutionMode::Pure {
-                decision.decision = "denied".to_string();
-                decision.policy_rule_id = None;
-                decision.error_code = Some("F801".to_string());
-                ctx.execution_ctx.record_guard_decision(decision);
-                return Err(EngineError::LensExecutionFailed {
-                    message: format!("Runtime I/O prohibited in pure mode: tool_call {}", target),
-                });
-            }
-
-            ctx.execution_ctx.record_guard_decision(decision.clone());
-
-            if decision.error_code.as_deref() == Some("F455") {
-                return Err(EngineError::GuardUndecidable {
-                    name: target.clone(),
-                });
-            }
-            if decision.decision == "denied" {
-                return Err(EngineError::PolicyDenied {
-                    name: target.clone(),
-                });
-            }
-
-            let _ = executor.execute(invocation)?;
         }
 
         Ok(())

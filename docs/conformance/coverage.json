@@ -1,4 +1,8 @@
 {
+  "316cae5a787dd2dc": {
+    "tests": ["guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers", "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect"],
+    "note": "Section 17.3: Rust direct and batch tool paths fail closed with F455 without guard evidence. A failed decision sink also prevents dispatch."
+  },
   "89a96a4d14ca3149": {
     "tests": ["interface_tools_tests::validator_rejects_missing_function_effect", "interface_tools_tests::validator_rejects_invalid_function_effect", "interface_tools_tests::validator_accepts_namespaced_effect_class", "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect"],
     "note": "Section 16.5.2: invalid or missing effect rejected at declaration and typed registration."
