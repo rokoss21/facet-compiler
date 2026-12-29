@@ -422,6 +422,73 @@ fn failed_provider_turns_do_not_reach_guard_or_handler() {
 }
 
 #[test]
+fn incomplete_response_with_a_valid_payment_proposal_never_dispatches() {
+    use serde_json::json;
+
+    let contract = r#"@interface Payments
+  fn submit(amount_minor: int) -> string (effect="payment")
+@policy
+  allow:
+    - { op: "tool_expose", name: "Payments.submit", effect: "payment" }
+    - { op: "tool_call", name: "Payments.submit", effect: "payment" }
+@system
+  tools: [$Payments]
+  content: "Synthetic recording only."
+@user
+  content: "Process the test order."
+"#;
+    for (provider, original) in [
+        ("openai-compat", RECORDED_OPENAI),
+        ("anthropic-messages", RECORDED_ANTHROPIC),
+    ] {
+        let mut script: serde_json::Value = serde_json::from_str(original).unwrap();
+        script["tool_results"] = json!({"Payments.submit": "mock receipt"});
+        let raw = &mut script["responses"][0];
+        let args = json!({"amount_minor":12000});
+        let status = if provider == "openai-compat" {
+            raw["choices"][0]["message"]["tool_calls"][0]["function"] =
+                json!({"name":"Payments__submit", "arguments":args.to_string()});
+            "/choices/0/finish_reason"
+        } else {
+            raw["content"][0]["name"] = json!("Payments__submit");
+            raw["content"][0]["input"] = args;
+            "/stop_reason"
+        };
+        let case = Case::new(
+            &format!("payment_{provider}"),
+            contract,
+            &script.to_string(),
+        );
+        let (ok, summary, _) = run_provider(&case, provider, "success.json");
+        assert!(ok, "{summary}");
+        assert_eq!(summary["dispatch_count"], 1);
+
+        for reason in [
+            "length",
+            "max_tokens",
+            "schema_enforcement_failed",
+            "incomplete",
+        ] {
+            let mut failed = script.clone();
+            if reason == "incomplete" {
+                // An otherwise plausible terminal choice must not override a failed envelope.
+                failed["responses"][0]["status"] = json!("incomplete");
+            } else {
+                *failed["responses"][0].pointer_mut(status).unwrap() = json!(reason);
+            }
+            std::fs::write(case.dir.join("script.json"), failed.to_string()).unwrap();
+            let (ok, summary, artifact) = run_provider(&case, provider, &format!("{reason}.json"));
+            assert!(!ok, "{provider}: {reason}");
+            assert_eq!(summary["stop"], "provider_rejected");
+            assert_eq!(summary["dispatch_count"], 0);
+            assert!(!events(&artifact)
+                .iter()
+                .any(|event| event["op"] == "tool_call"));
+        }
+    }
+}
+
+#[test]
 fn invalid_provider_turn_matrix_has_zero_dispatches() {
     use serde_json::{json, Value};
 
@@ -437,6 +504,20 @@ fn invalid_provider_turn_matrix_has_zero_dispatches() {
         let raw = &base["responses"][0];
         let openai = provider == "openai-compat";
         let mut cases = Vec::new();
+        for status in [
+            Value::Null,
+            json!("failed"),
+            json!("cancelled"),
+            json!("SENSITIVE_SENTINEL"),
+        ] {
+            let mut invalid = raw.clone();
+            invalid["status"] = status;
+            cases.push(invalid);
+        }
+        let mut partial = raw.clone();
+        partial["status"] = json!("completed");
+        partial["incomplete_details"] = json!({"reason":"SENSITIVE_SENTINEL"});
+        cases.push(partial);
         let mut duplicate = raw.clone();
         let calls = duplicate
             .pointer_mut(call_path)

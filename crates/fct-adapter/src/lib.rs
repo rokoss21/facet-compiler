@@ -54,6 +54,7 @@ impl AdapterError {
     pub fn public_reason(&self) -> &str {
         match self {
             Self::RejectedTurn { reason, .. } => match reason.as_str() {
+                "incomplete" | "failed" | "cancelled" => reason,
                 "schema_enforcement_failed"
                 | "length"
                 | "max_tokens"
@@ -204,6 +205,28 @@ pub(crate) fn mangle_tool_name(canonical: &str) -> AdapterResult<String> {
         });
     }
     Ok(mangled)
+}
+
+/// An explicit failure takes precedence over a nested, successful-looking stop.
+pub(crate) fn check_envelope(provider: &str, value: &serde_json::Value) -> AdapterResult<()> {
+    if value.get("error").is_some_and(|error| !error.is_null()) {
+        return Err(rejected_turn(provider, "provider_error"));
+    }
+    if value
+        .get("incomplete_details")
+        .is_some_and(|details| !details.is_null())
+    {
+        return Err(rejected_turn(provider, "incomplete"));
+    }
+    if let Some(status) = value.get("status") {
+        if status.as_str() != Some("completed") {
+            return Err(rejected_turn(
+                provider,
+                status.as_str().unwrap_or("unknown"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn rejected_turn(provider: &str, reason: &str) -> AdapterError {

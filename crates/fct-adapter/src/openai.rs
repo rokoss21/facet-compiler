@@ -1,7 +1,6 @@
 //! OpenAI-compatible chat completions.
 //!
-//! One adapter covers OpenAI itself and every service that speaks the same
-//! wire format — DeepSeek, Together, vLLM, llama.cpp's server, LM Studio.
+//! Offline Chat Completions profile, not the separate Responses protocol.
 
 use crate::{
     mangle_tool_name, rejected_turn, AdapterError, AdapterResult, CanonicalToolCall,
@@ -122,9 +121,7 @@ impl ProviderAdapter for OpenAiCompatAdapter {
         canonical: &CanonicalPayload,
         response: &serde_json::Value,
     ) -> AdapterResult<ProviderTurn> {
-        if response.get("error").is_some_and(|v| !v.is_null()) {
-            return Err(rejected_turn(self.provider_id(), "provider_error"));
-        }
+        crate::check_envelope(self.provider_id(), response)?;
         let choices = response
             .get("choices")
             .and_then(Value::as_array)
@@ -135,9 +132,7 @@ impl ProviderAdapter for OpenAiCompatAdapter {
             ));
         }
         let choice = &choices[0];
-        if choice.get("error").is_some_and(|v| !v.is_null()) {
-            return Err(rejected_turn(self.provider_id(), "provider_error"));
-        }
+        crate::check_envelope(self.provider_id(), choice)?;
         let finish = choice
             .get("finish_reason")
             .and_then(Value::as_str)

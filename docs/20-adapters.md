@@ -95,7 +95,10 @@ status, or inconsistent call blocks is rejected in its entirety, even if a
 previous block looks valid. Older recordings without terminal status must be
 updated from actual recorded metadata rather than guessing it. Invalid,
 missing or non-object arguments, blank or duplicate call IDs, and non-null
-provider errors are rejected as well.
+provider errors are rejected as well. In the recorded profiles, an explicit
+`status` must be `completed`, and non-null `incomplete_details` rejects the
+turn even when the native stop reason looks successful. This extra check
+does not replace the required native stop reason.
 The CLI writes prior guard events and returns a nonzero exit with
 `stop: provider_rejected` and `provider_error` in its JSON summary; it records
 no tool_call event for a rejected turn. The CLI reports a fixed reason label,

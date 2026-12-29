@@ -124,9 +124,7 @@ impl ProviderAdapter for AnthropicMessagesAdapter {
     ) -> AdapterResult<ProviderTurn> {
         // Read terminal status first. Even a perfectly formed earlier tool block
         // must never escape a failed or incomplete turn into the execution loop.
-        if response.get("error").is_some_and(|v| !v.is_null()) {
-            return Err(rejected_turn(self.provider_id(), "provider_error"));
-        }
+        crate::check_envelope(self.provider_id(), response)?;
         let stop = response
             .get("stop_reason")
             .and_then(Value::as_str)
