@@ -107,15 +107,21 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: Requirement inventory is current
+      - name: Read pinned standard revision
+        id: standard
         run: |
-          python3 scripts/extract_requirements.py \
-            FACET-v2.1.3-Production-Language-Specification.md \
-            --out /tmp/requirements.json
-          diff -q /tmp/requirements.json docs/conformance/requirements.json \
-            || (echo "Inventory is stale: re-run scripts/extract_requirements.py" && exit 1)
-      - name: Coverage map is valid and has not regressed
-        run: python3 scripts/conformance_coverage.py --baseline 62 --markdown docs/conformance/coverage-report.md
+          sha=$(jq -er '.spec_sha | select(test("^[0-9a-f]{40}$"))' docs/conformance/baseline.json)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: rokoss21/facet-standard
+          ref: ${{ steps.standard.outputs.sha }}
+          path: .pinned-standard
+          persist-credentials: false
+      - name: Check spec bytes, inventory and coverage report
+        run: python3 scripts/check_spec_sync.py --standard .pinned-standard
+      - name: Check failure cases for the spec gate
+        run: python3 scripts/test_spec_sync.py
 
   cross-implementation:
     name: Cross-Implementation Check

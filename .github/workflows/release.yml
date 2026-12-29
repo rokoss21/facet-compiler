@@ -38,6 +38,9 @@ jobs:
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
+      - name: Check pinned spec digest and conformance reports
+        run: python3 scripts/check_spec_sync.py
+
       - name: Workspace tests
         run: cargo test --locked -q --workspace --all-features
 

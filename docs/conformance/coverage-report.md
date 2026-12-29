@@ -1,6 +1,6 @@
 # Specification coverage
 
-60 of 206 normative statements are exercised by a named test (29%); 0 are recorded as not testable here.
+62 of 211 normative statements are exercised by a named test (29%); 0 are recorded as not testable here.
 
 | Chapter | Requirements | Covered | Waived |
 |---------|-------------:|--------:|-------:|
@@ -9,7 +9,7 @@
 | §4 | 4 | 0 | 0 |
 | §5 | 9 | 2 | 0 |
 | §6 | 4 | 0 | 0 |
-| §7 | 10 | 3 | 0 |
+| §7 | 15 | 5 | 0 |
 | §8 | 1 | 1 | 0 |
 | §9 | 11 | 1 | 0 |
 | §10 | 7 | 0 | 0 |

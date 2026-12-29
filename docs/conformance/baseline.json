@@ -1,0 +1,32 @@
+{
+  "compiler_sha": "2ed86a4ef46e6ea6f032021b74eee3d388bbea8d",
+  "compiler_version": "0.1.4",
+  "adapter_version": "0.1.0",
+  "recorded_profiles": ["openai-compat.v1", "anthropic-messages.v1"],
+  "lock_sha256": "1a34abe19bfe077b2d28d7c5bf460e74c4bcc5e49670f8eb75cb3b2ff89065b8",
+  "spec_version": "2.1.3",
+  "spec_sha": "375bdd1e0da62b2499f9773589e3a1c7de9ce179",
+  "spec_sha256": "af9bcc1214c5686bf17028582578523fd8b64005a1fdcdde5fb072888232938f",
+  "policy_version": "1",
+  "toolchain": {
+    "rustc": "1.97.1",
+    "cargo": "1.97.1",
+    "msrv": "1.89.0",
+    "python": "3.14.7",
+    "os": "macOS 27.2.1",
+    "target": "aarch64-apple-darwin"
+  },
+  "upstream_snapshot": {
+    "facet-compiler": {
+      "branch": "master",
+      "sha": "9b61d0659e18cc2b9df3fb8e08d069a81a7cb6c3",
+      "latest_tag": "v0.1.4",
+      "tag_commit": "c2005a1bc39085ea5c4bac81acb7391069139fa8"
+    },
+    "facet-standard": {
+      "branch": "main",
+      "sha": "375bdd1e0da62b2499f9773589e3a1c7de9ce179",
+      "latest_tag": null
+    }
+  }
+}

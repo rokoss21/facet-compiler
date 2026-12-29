@@ -2,15 +2,14 @@
 
 ## What this measures
 
-`requirements.json` is every normative statement in the specification — each
-paragraph or list carrying `MUST`, `MUST NOT`, `SHOULD` or `SHOULD NOT` —
-extracted automatically and keyed by a hash of its text. `coverage.json` points
-each covered statement at the tests that exercise it.
+`requirements.json` is an automated inventory of paragraphs and list entries
+containing normative keywords. The extractor skips code examples, change
+history and Appendix E. An extracted statement may contain several obligations
+or only introduce a list. `coverage.json` maps statement IDs to test functions.
 
-**"Covered" means "attributed to a named test", not "implemented".** The
-compiler has ~200 tests, most of which exercise requirements nobody has yet
-written down as a mapping. A low percentage here is a statement about the map,
-not about the compiler.
+**"Covered" means "attributed to a named test", not "implemented".** See the
+[generated report](coverage-report.md) for current counts. This is not line
+coverage, a completeness proof, or the historical migration checklist.
 
 The number exists because the alternative was worse: CI was fully green while
 `@input` rejected every composite type and while the `@context` schema printed
@@ -18,6 +17,23 @@ in §12.2 did not parse. A suite that green-lights that is not measuring
 conformance, and without a per-requirement map there is no way to see it.
 
 ## Workflow
+
+The [baseline manifest](baseline.json) records the first locked review build,
+not a released version or a moving HEAD. Its compiler SHA refers to the
+source commit before the manifest was added. The spec SHA identifies
+`rokoss21/facet-standard:SPECIFICATION.md`, not a compiler commit.
+
+```bash
+# From the compiler root, without a network connection:
+python3 scripts/check_spec_sync.py
+python3 scripts/test_spec_sync.py
+# Also compare the bytes at the pinned revision, if the clone is available:
+python3 scripts/check_spec_sync.py --standard ../facet-standard
+```
+
+CI fetches the exact standard revision, not the tip of its default branch.
+The local gate checks the digest and compares newly generated files in a
+temporary directory. It never updates the tracked files.
 
 Re-extract after editing the specification:
 
@@ -30,7 +46,8 @@ python3 scripts/extract_requirements.py \
 Report coverage, and list what is still unattributed:
 
 ```bash
-python3 scripts/conformance_coverage.py --list-uncovered
+python3 scripts/conformance_coverage.py --baseline 62 --list-uncovered \
+  --markdown docs/conformance/coverage-report.md
 ```
 
 Add a mapping when a test pins a requirement:
@@ -59,15 +76,11 @@ The report fails when:
   references is worse than no map
 - coverage falls below the baseline recorded in CI
 
-Both failure modes are verified by deliberately breaking the map and checking
-that the tool reports it.
+The sync tests use temporary copies to check drift and invalid mappings.
 
 ## Priority
 
-Fill gaps by risk, in this order:
-
-1. **§5 syntax** — every parse rule; this is where two of the five 0.1.3 defects lived
-2. **§8 / §14 types** — FTS assignability and runtime input validation
-3. **§11 layout** — the Token Box Model is the guarantee people buy
-4. **§16 policy** — 65 statements, the largest chapter, currently exercised only
-   through mocks (see ROADMAP item 2)
+Start with guard timing and decisions (§16.6), I/O and import boundaries
+(§17), and event integrity (Appendix F). Include negative cases and actual
+handler counts. No safety-critical waiver is acceptable. Continue with syntax,
+types, layout and cross-implementation interoperability.
