@@ -8,15 +8,18 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.97.1"
+  PYTHON_VERSION: "3.14.7"
 
 jobs:
   fmt:
     name: Format Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -25,65 +28,85 @@ jobs:
     name: Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: ${{ env.RUST_VERSION }}
           components: clippy
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
   test:
-    name: Test Suite
+    name: Test Suite (${{ matrix.os }}, ${{ matrix.rust }})
     runs-on: ${{ matrix.os }}
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        rust: [stable]
+        rust: ["1.97.1"]
+        include:
+          - os: ubuntu-latest
+            rust: "1.89.0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ matrix.rust }}
-      - name: Run tests
-        run: cargo test --all --verbose
+      - name: Fetch locked test dependencies
+        run: cargo fetch --locked
+      - name: Run tests offline
+        run: cargo test --locked --workspace --all-features --offline --verbose
 
   conformance:
     name: Conformance Suites (v2.1.3)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
       - name: Parser/Validator Core Conformance
         run: |
-          cargo test -q -p fct-parser
-          cargo test -q -p fct-validator
+          cargo test --locked -q -p fct-parser
+          cargo test --locked -q -p fct-validator
       - name: Fixture and Semantics Conformance
         run: |
-          cargo test -q --test conformance_layout_tests
-          cargo test -q --test fts_conformance_matrix_tests
-          cargo test -q --test facet_semantics_tests
+          cargo test --locked -q --test conformance_layout_tests
+          cargo test --locked -q --test fts_conformance_matrix_tests
+          cargo test --locked -q --test facet_semantics_tests
       - name: Determinism Conformance
         run: |
-          cargo test -q --test replay_determinism_tests
+          cargo test --locked -q --test replay_determinism_tests
 
   spec-examples-matrix:
     name: Spec Examples Matrix
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
       - name: Build CLI binary
-        run: cargo build --release --bin facet-fct
+        run: cargo build --locked --release --bin facet-fct
       - name: Run ordered spec smoke suite
         run: ./scripts/smoke_examples_spec.sh ./target/release/facet-fct
       - name: Run spec scenario matrix
         run: ./scripts/spec_matrix_examples.sh ./target/release/facet-fct
+      - name: Recorded provider rejection and replay
+        run: python3 scripts/demo_provider_rejection.py ./target/release/facet-fct
 
   spec-coverage:
     name: Spec Coverage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Requirement inventory is current
         run: |
           python3 scripts/extract_requirements.py \
@@ -98,10 +121,15 @@ jobs:
     name: Cross-Implementation Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
       - name: Build CLI binary
-        run: cargo build --release --bin facet-fct
+        run: cargo build --locked --release --bin facet-fct
       - name: Compare the reference with the second implementation
         run: |
           python3 conformance/second_impl/cross_check.py \
@@ -111,10 +139,15 @@ jobs:
     name: Doc Examples Compile
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
       - name: Build CLI binary
-        run: cargo build --release --bin facet-fct
+        run: cargo build --locked --release --bin facet-fct
       - name: Compile every facet block in the docs
         run: python3 scripts/check_doc_examples.py ./target/release/facet-fct .
 
@@ -123,14 +156,17 @@ jobs:
     runs-on: ubuntu-latest
     needs: [conformance, spec-examples-matrix]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Generate report from checklist
         run: |
           python3 scripts/generate_compliance_report.py \
             --checklist docs/14-v2.1.3-migration-checklist.md \
             --output compliance-report.md
       - name: Upload compliance artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: compliance-report
           path: compliance-report.md
@@ -139,10 +175,12 @@ jobs:
     name: Security Audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
       - name: Install cargo-audit
-        run: cargo install cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Run cargo audit
         run: cargo audit
 
@@ -153,7 +191,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
       - name: Build
-        run: cargo build --release --verbose
+        run: cargo build --locked --release --verbose

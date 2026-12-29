@@ -1,4 +1,4 @@
-# Contributing to FACET v2.0 Compiler
+# Contributing to the FACET Compiler
 
 Thank you for your interest in contributing to FACET! This document provides guidelines and instructions for contributing to the project.
 
@@ -12,7 +12,10 @@ Thank you for your interest in contributing to FACET! This document provides gui
 
 ### Prerequisites
 
-- Rust 1.70+ ([install rustup](https://rustup.rs/))
+- [rustup](https://rustup.rs/) with the toolchain in `rust-toolchain.toml`.
+  The CLI minimum supported Rust version is 1.89.0, tested separately.
+- CI uses Python 3.14.7 for conformance, demos and docs (standard library only).
+- Bash and jq for the example matrix.
 - Git
 - Familiarity with Rust and compiler design concepts
 
@@ -21,20 +24,27 @@ Thank you for your interest in contributing to FACET! This document provides gui
 ```bash
 # Clone the repository
 git clone https://github.com/rokoss21/facet-compiler.git
-cd facet-fct
+cd facet-compiler
 
 # Build the project
-cargo build
+cargo fetch --locked
+cargo build --locked --offline
 
 # Run tests
-cargo test --all
+cargo test --locked --offline --workspace --all-features
 
 # Format code
 cargo fmt --all
 
 # Run linter
-cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --locked --offline --all-targets --all-features -- -D warnings
 ```
+
+The root `Cargo.lock` fixes one dependency graph for CLI builds, CI and
+workspace tests. Review lockfile changes with the corresponding dependency
+update. Library crates use their manifest version ranges when consumed
+elsewhere; do not commit a separate lockfile per library. Fetch dependencies
+before the offline suite. The separate advisory audit uses the network.
 
 ## Development Workflow
 

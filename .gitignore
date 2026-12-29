@@ -2,7 +2,8 @@
 /target/
 **/*.rs.bk
 *.pdb
-Cargo.lock
+**/Cargo.lock
+!/Cargo.lock
 
 # Archive directory (internal development files)
 /archive/
