@@ -177,6 +177,82 @@ fn validator_rejects_unmappable_interface_image_type() {
 }
 
 #[test]
+fn visibility_decisions_bind_operation_and_render_context() {
+    let doc = validate(
+        r#"@interface Orders
+  fn reserve() -> string (effect="write")
+@system
+  tools: [$Orders]
+  content: "x"
+@policy
+  deny: [{id: "hidden", op: "tool_expose", name: "Orders.reserve", effect: "write"}]
+"#,
+    )
+    .unwrap();
+    let section = Section::new("system#1".into(), ValueNode::String("x".into()), 1);
+    let allocation = TokenBoxModel::new(100)
+        .allocate(vec![section], &LensRegistry::new())
+        .unwrap();
+    for mode in ["pure", "exec"] {
+        let context = RenderContext {
+            profile: Some("hypervisor".into()),
+            mode: Some(mode.into()),
+            host_profile_id: Some("test.host.v1".into()),
+            ..Default::default()
+        };
+        let out = Renderer::new()
+            .render_with_trace(&doc, &allocation, context)
+            .unwrap();
+        assert_eq!(out.payload.metadata.profile, "hypervisor");
+        assert_eq!(out.payload.metadata.mode, mode);
+        assert_eq!(out.payload.messages.len(), 1);
+        assert!(out.payload.tools.is_empty());
+        let [message, tool] = out.guard_decisions.as_slice() else {
+            panic!("expected one message and one tool decision")
+        };
+        assert_eq!(message.op, "message_emit");
+        assert_eq!(message.name, "system#1");
+        assert_eq!(message.effect_class, None);
+        assert_eq!(message.mode, mode);
+        assert_eq!(message.decision, "allowed");
+        assert_eq!(tool.op, "tool_expose");
+        assert_eq!(tool.name, "Orders.reserve");
+        assert_eq!(tool.effect_class.as_deref(), Some("write"));
+        assert_eq!(tool.mode, mode);
+        assert_eq!(tool.decision, "denied");
+        assert_eq!(tool.policy_rule_id.as_deref(), Some("hidden"));
+    }
+}
+
+#[test]
+fn invalid_visibility_context_fails_closed_before_emission() {
+    let message = validate("@user\n  content: \"x\"\n").unwrap();
+    let tool = validate("@interface Orders\n  fn get() -> string (effect=\"read\")\n").unwrap();
+    let section = Section::new("user#1".into(), ValueNode::String("x".into()), 1);
+    for (doc, sections, expected) in [
+        (message, vec![section], "user#1"),
+        (tool, vec![], "Orders.get"),
+    ] {
+        let allocation = TokenBoxModel::new(100)
+            .allocate(sections, &LensRegistry::new())
+            .unwrap();
+        for (profile, mode) in [("test.host.v1", "exec"), ("hypervisor", "EXEC")] {
+            let context = RenderContext {
+                profile: Some(profile.into()),
+                mode: Some(mode.into()),
+                ..Default::default()
+            };
+            let error = Renderer::new()
+                .render_with_trace(&doc, &allocation, context)
+                .unwrap_err();
+            assert!(
+                matches!(error, fct_render::RenderError::GuardUndecidable { name } if name == expected)
+            );
+        }
+    }
+}
+
+#[test]
 fn renderer_emits_only_system_referenced_tools() {
     let source = r#"
 @interface WeatherAPI

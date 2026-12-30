@@ -16,7 +16,7 @@ pub use guarded::{
     GuardedReservation, GuardedTool, HumanApproval,
 };
 
-use crate::call_guard::{evaluate_call, CallDecision};
+use crate::call_guard::{evaluate_call, CallDecision, OpDesc};
 use crate::errors::{EngineError, EngineResult};
 use crate::operation::{OperationClaims, OperationContext, OperationProposal};
 use crate::r_dag::ExecutionGuardDecision;
@@ -401,17 +401,18 @@ impl ToolExecutor {
             .map(ToolContract::effect);
         let conflicting_effect = registered_effect.is_some() && registered_effect != effect_class;
         let effect_class = registered_effect.or(effect_class);
-        let mut decision = evaluate_call(
-            policy,
-            "tool_call",
-            &invocation.tool_name,
+        let desc = OpDesc {
+            op: "tool_call",
+            name: &invocation.tool_name,
             effect_class,
-            computed_vars,
-        );
+            mode,
+            profile: "hypervisor",
+        };
+        let mut decision = evaluate_call(policy, desc, computed_vars);
         // Preserve a known policy deny in exec; missing evidence cannot grant a call.
         let invalid_effect = !effect_class.is_some_and(crate::r_dag::is_valid_effect_class);
-        if mode != "exec" || (decision.allowed && (conflicting_effect || invalid_effect)) {
-            decision = CallDecision::denied(if mode == "pure" { "F801" } else { "F455" }, None);
+        if decision.allowed && (conflicting_effect || invalid_effect) {
+            decision = CallDecision::denied("F455", None);
         }
         let input_hash = tool_call_input_hash(
             &invocation.tool_name,
@@ -420,21 +421,7 @@ impl ToolExecutor {
             self.edition.version(),
         )?;
 
-        Ok(ExecutionGuardDecision {
-            seq: 0,
-            op: "tool_call".to_string(),
-            name: invocation.tool_name.clone(),
-            effect_class: effect_class.map(|s| s.to_string()),
-            mode: mode.to_string(),
-            decision: if decision.allowed {
-                "allowed".to_string()
-            } else {
-                "denied".to_string()
-            },
-            policy_rule_id: decision.policy_rule_id,
-            input_hash,
-            error_code: decision.error_code,
-        })
+        Ok(desc.event(&decision, input_hash))
     }
 
     /// Return the decision on success. Use execute_recorded to retain denials too.

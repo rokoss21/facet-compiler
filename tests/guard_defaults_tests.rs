@@ -112,6 +112,9 @@ fn explicit_effect_grants_enter_one_handler_after_recording() {
                 "local.default.v1",
                 Some(effect),
                 |event| {
+                    assert_eq!(event.op, "tool_call");
+                    assert_eq!(event.name, "Orders.reserve");
+                    assert_eq!(event.mode, "exec");
                     assert_eq!(event.decision, "allowed");
                     assert_eq!(event.policy_rule_id.as_deref(), Some("approved"));
                     assert_eq!(event.effect_class.as_deref(), Some(effect));
@@ -649,6 +652,8 @@ fn pure_lens_modes_never_dispatch_and_record_volatile_denials() {
             assert!(result.unwrap_err().to_string().contains("F801"));
             assert_eq!(ctx.guard_decisions.len(), 1);
             let event = &ctx.guard_decisions[0];
+            assert_eq!(event.op, "lens_call");
+            assert_eq!(event.name, "counted");
             assert_eq!(event.decision, "denied");
             assert_eq!(event.mode, "pure");
             assert_eq!(event.effect_class.as_deref(), Some("network"));

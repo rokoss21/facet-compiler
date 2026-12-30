@@ -1,6 +1,33 @@
 //! Shared v2.1.3 decision order for calls and canonical visibility.
+use crate::r_dag::ExecutionGuardDecision;
 use fct_ast::{OrderedMap, ScalarValue, ValueNode};
 use std::collections::HashMap;
+
+/// §16.4.2: profile belongs to the operation context, not the Appendix F event.
+#[derive(Clone, Copy)]
+pub(crate) struct OpDesc<'a> {
+    pub op: &'static str,
+    pub name: &'a str,
+    pub effect_class: Option<&'a str>,
+    pub mode: &'a str,
+    pub profile: &'a str,
+}
+
+impl OpDesc<'_> {
+    pub fn event(self, guard: &CallDecision, input_hash: String) -> ExecutionGuardDecision {
+        ExecutionGuardDecision {
+            seq: 0,
+            op: self.op.into(),
+            name: self.name.into(),
+            effect_class: self.effect_class.map(str::to_owned),
+            mode: self.mode.into(),
+            decision: if guard.allowed { "allowed" } else { "denied" }.into(),
+            policy_rule_id: guard.policy_rule_id.clone(),
+            input_hash,
+            error_code: guard.error_code.clone(),
+        }
+    }
+}
 
 pub(crate) struct CallDecision {
     pub allowed: bool,
@@ -20,11 +47,20 @@ impl CallDecision {
 
 pub(crate) fn evaluate_call(
     policy: Option<&OrderedMap<String, ValueNode>>,
-    op: &str,
-    name: &str,
-    effect: Option<&str>,
+    desc: OpDesc<'_>,
     variables: Option<&HashMap<String, ValueNode>>,
 ) -> CallDecision {
+    let op = desc.op;
+    if !valid_op(op)
+        || !matches!(desc.mode, "pure" | "exec")
+        || !matches!(desc.profile, "core" | "hypervisor")
+    {
+        return CallDecision::denied("F455", None);
+    }
+    // Level-1 pure cache lookups are not guarded dispatches.
+    if matches!(op, "tool_call" | "lens_call") && (desc.mode == "pure" || desc.profile == "core") {
+        return CallDecision::denied("F801", None);
+    }
     let Some(policy) = policy else {
         return default_decision(op, None);
     };
@@ -51,7 +87,7 @@ pub(crate) fn evaluate_call(
                 None => None,
                 _ => return CallDecision::denied("F455", None),
             };
-            match rule_matches(fields, op, name, effect, variables) {
+            match rule_matches(fields, op, desc.name, desc.effect_class, variables) {
                 Err(()) => return CallDecision::denied("F455", id),
                 Ok(false) => continue,
                 Ok(true) if list == "deny" => return CallDecision::denied("F454", id),

@@ -2,7 +2,7 @@
 // REACTIVE DEPENDENCY GRAPH (R-DAG)
 // ============================================================================
 
-use crate::call_guard::{evaluate_call, CallDecision};
+use crate::call_guard::{evaluate_call, OpDesc};
 use crate::errors::{EngineError, EngineResult};
 #[cfg(test)]
 use fct_ast::FACET_VERSION;
@@ -642,21 +642,19 @@ impl RDagEngine {
 
             // Policy v1 uses the operation and computed variables, not future argument values.
             // A denied parent must not enter a child operation to prepare its evidence.
+            let desc = OpDesc {
+                op: "lens_call",
+                name: &lens_call.name,
+                effect_class: effect_class.as_deref(),
+                mode: match ctx.mode {
+                    ExecutionMode::Pure => "pure",
+                    ExecutionMode::Exec => "exec",
+                },
+                profile: "hypervisor",
+            };
             let guard = self
                 .should_guard_lens_call(signature.trust_level, ctx.mode)
-                .then(|| {
-                    if ctx.mode == ExecutionMode::Pure {
-                        CallDecision::denied("F801", None)
-                    } else {
-                        evaluate_call(
-                            self.effective_policy.as_ref(),
-                            "lens_call",
-                            &lens_call.name,
-                            effect_class.as_deref(),
-                            Some(&ctx.variables),
-                        )
-                    }
-                });
+                .then(|| evaluate_call(self.effective_policy.as_ref(), desc, Some(&ctx.variables)));
             let denied = guard.as_ref().is_some_and(|g| !g.allowed);
             let deferred = denied
                 && !lens_call
@@ -702,24 +700,7 @@ impl RDagEngine {
                 )?;
                 if let Some(guard) = guard {
                     let input_hash = format!("sha256:{digest}");
-                    ctx.record_guard_decision(ExecutionGuardDecision {
-                        seq: 0,
-                        op: "lens_call".to_string(),
-                        name: lens_call.name.clone(),
-                        effect_class: effect_class.clone(),
-                        mode: match ctx.mode {
-                            ExecutionMode::Pure => "pure".to_string(),
-                            ExecutionMode::Exec => "exec".to_string(),
-                        },
-                        decision: if guard.allowed {
-                            "allowed".to_string()
-                        } else {
-                            "denied".to_string()
-                        },
-                        policy_rule_id: guard.policy_rule_id.clone(),
-                        input_hash,
-                        error_code: guard.error_code.clone(),
-                    });
+                    ctx.record_guard_decision(desc.event(&guard, input_hash));
 
                     if guard.error_code.as_deref() == Some("F801") {
                         return Err(EngineError::LensExecutionFailed {

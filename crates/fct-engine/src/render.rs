@@ -3,7 +3,7 @@
 //! Converts Token Box Model allocation results into canonical JSON format
 //! suitable for LLM providers.
 
-use crate::call_guard::{eval_policy_cond, evaluate_call, CallDecision};
+use crate::call_guard::{eval_policy_cond, evaluate_call, CallDecision, OpDesc};
 use crate::r_dag::collect_effective_policy;
 use crate::AllocationResult;
 #[cfg(test)]
@@ -180,24 +180,17 @@ impl Renderer {
             if item.was_dropped || role == "tools" {
                 continue;
             }
-            let guard = evaluate_call(
-                effective_policy.as_ref(),
-                "message_emit",
-                &section.id,
-                None,
-                computed_vars.as_ref(),
-            );
+            let desc = OpDesc {
+                op: "message_emit",
+                name: &section.id,
+                effect_class: None,
+                mode: &mode,
+                profile: &payload.metadata.profile,
+            };
+            let guard = evaluate_call(effective_policy.as_ref(), desc, computed_vars.as_ref());
             let input_hash =
                 message_emit_input_hash(&section.id, role, &host_profile_id, edition.version())?;
-            if !record_visibility(
-                guard_decisions,
-                guard,
-                "message_emit",
-                &section.id,
-                None,
-                &mode,
-                input_hash,
-            )? {
+            if !record_visibility(guard_decisions, guard, desc, input_hash)? {
                 continue;
             }
             let message = CanonicalMessage {
@@ -221,6 +214,7 @@ impl Renderer {
         let tool_contracts = extract_included_tools(
             document,
             &mode,
+            &payload.metadata.profile,
             &host_profile_id,
             computed_vars.as_ref(),
             Some(&system_included),
@@ -237,26 +231,25 @@ impl Renderer {
 fn record_visibility(
     events: &mut Vec<GuardDecision>,
     guard: CallDecision,
-    op: &str,
-    name: &str,
-    effect: Option<&str>,
-    mode: &str,
+    desc: OpDesc<'_>,
     input_hash: String,
 ) -> Result<bool, RenderError> {
     let undecidable = guard.error_code.as_deref() == Some("F455");
     events.push(GuardDecision {
         seq: events.len() + 1,
-        op: op.into(),
-        name: name.into(),
-        effect_class: effect.map(str::to_owned),
-        mode: mode.into(),
+        op: desc.op.into(),
+        name: desc.name.into(),
+        effect_class: desc.effect_class.map(str::to_owned),
+        mode: desc.mode.into(),
         decision: if guard.allowed { "allowed" } else { "denied" }.into(),
         policy_rule_id: guard.policy_rule_id,
         input_hash,
         error_code: guard.error_code,
     });
     if undecidable {
-        return Err(RenderError::GuardUndecidable { name: name.into() });
+        return Err(RenderError::GuardUndecidable {
+            name: desc.name.into(),
+        });
     }
     Ok(guard.allowed)
 }
@@ -640,6 +633,7 @@ fn extract_tools_with_guard(
     let tools = extract_included_tools(
         document,
         mode,
+        "hypervisor",
         host_profile_id,
         computed_vars,
         None,
@@ -651,6 +645,7 @@ fn extract_tools_with_guard(
 fn extract_included_tools(
     document: &FacetDocument,
     mode: &str,
+    profile: &str,
     host_profile_id: &str,
     computed_vars: Option<&HashMap<String, ValueNode>>,
     system_included: Option<&[bool]>,
@@ -728,28 +723,20 @@ fn extract_included_tools(
             }
             for function in &interface_block.functions {
                 let contract = ToolContract::for_edition(&interface_block.name, function, edition)?;
-                let canonical_name = contract.name().to_owned();
-                let guard = evaluate_call(
-                    effective_policy.as_ref(),
-                    "tool_expose",
-                    &canonical_name,
-                    Some(contract.effect()),
-                    computed_vars,
-                );
+                let desc = OpDesc {
+                    op: "tool_expose",
+                    name: contract.name(),
+                    effect_class: Some(contract.effect()),
+                    mode,
+                    profile,
+                };
+                let guard = evaluate_call(effective_policy.as_ref(), desc, computed_vars);
                 let input_hash = tool_expose_input_hash(
                     &interface_block.name,
                     host_profile_id,
                     edition.version(),
                 )?;
-                if !record_visibility(
-                    guard_decisions,
-                    guard,
-                    "tool_expose",
-                    &canonical_name,
-                    Some(contract.effect()),
-                    mode,
-                    input_hash,
-                )? {
+                if !record_visibility(guard_decisions, guard, desc, input_hash)? {
                     continue;
                 }
                 tools.push(contract);

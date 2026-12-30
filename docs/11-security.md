@@ -48,6 +48,17 @@ Hypervisor must enforce fail-closed runtime guard for guarded operations:
 
 Guard decision must happen **before** prohibited external initiation.
 
+**Decision context (§16.4.2).** Each decision uses the operation, its canonical
+name, effect class, execution mode (`pure` or `exec`) and FACET profile
+(`core` or `hypervisor`). For example, exposing `Orders.reserve` and calling
+it have the same name and declared effect but different operations. A message
+uses its section ID and a null effect, not an implicit `read`.
+
+The Rust renderer rejects an unknown mode or profile with `F455` when deciding
+visibility. A host identifier such as `local.default.v1` belongs in
+`host_profile_id`, not `profile`. The profile is bound in the Appendix F.4
+chain seed, not repeated on each event. Core does not dispatch calls.
+
 **Compiler behavior (§16.6.3).** The reference host has no implicit read
 allowlist. Without a matching active `allow` rule, guarded tool and lens calls
 are denied, even if the document sets the operation default to `true` or

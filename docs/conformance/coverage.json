@@ -1,4 +1,14 @@
 {
+  "d3a0d7a6e84e3cbf": {
+    "tests": [
+      "interface_tools_tests::visibility_decisions_bind_operation_and_render_context",
+      "interface_tools_tests::invalid_visibility_context_fails_closed_before_emission",
+      "guard_defaults_tests::explicit_effect_grants_enter_one_handler_after_recording",
+      "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials",
+      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions"
+    ],
+    "note": "§16.4.2: the four reference guard routes share OpDesc. Check event projections, profile and mode rejection, and no dispatch on a Pure denial. Profile is context, not an event key."
+  },
   "8c28ab39c8abd2d0": {
     "tests": [
       "policy_source_tests::policy_keys_are_identifiers_even_in_nested_and_skipped_conditions",
