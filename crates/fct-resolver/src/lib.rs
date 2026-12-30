@@ -277,8 +277,8 @@ impl ResolverContext {
 
         let path = Path::new(import_path);
 
-        // Check for absolute path
-        if path.is_absolute() {
+        // On Windows a root without a drive still discards the importer's directory.
+        if path.has_root() {
             return Err(ResolverError::AbsolutePathNotAllowed {
                 path: import_path.to_string(),
             });
@@ -1063,6 +1063,24 @@ mod tests {
         assert!(matches!(
             result,
             Err(ResolverError::AbsolutePathNotAllowed { .. })
+        ));
+    }
+
+    #[test]
+    fn rooted_imports_precede_host_encoding_checks() {
+        let ctx = ResolverContext::new(ResolverConfig::default());
+        let assert_rooted = |path: &str| {
+            assert!(matches!(
+                ctx.resolve_path(path),
+                Err(ResolverError::AbsolutePathNotAllowed { .. })
+            ));
+        };
+        assert_rooted("/encoded%name");
+        #[cfg(windows)]
+        assert_rooted(r"\encoded%name");
+        assert!(matches!(
+            ctx.resolve_path("encoded%name"),
+            Err(ResolverError::SuspiciousEncoding { .. })
         ));
     }
 
