@@ -16,6 +16,7 @@ fn setup(client: &Value) -> (Box<dyn ProviderAdapter>, CanonicalPayload) {
     let model = client["model"].as_str().unwrap();
     let adapter: Box<dyn ProviderAdapter> = match client["provider_id"].as_str().unwrap() {
         "openai-compat.v1" => Box::new(OpenAiCompatAdapter::new(model)),
+        "openai-responses.v1" => Box::new(fct_adapter::OpenAiResponsesAdapter::new(model)),
         "anthropic-messages.v1" => Box::new(AnthropicMessagesAdapter::new(model, 512)),
         _ => panic!("unknown mapping"),
     };
@@ -41,6 +42,166 @@ fn setup(client: &Value) -> (Box<dyn ProviderAdapter>, CanonicalPayload) {
 fn session(client: &Value) -> ToolSession {
     let (adapter, base) = setup(client);
     ToolSession::new(adapter, &base).unwrap()
+}
+
+fn responses() -> Value {
+    serde_json::from_str(include_str!("fixtures/responses.json")).unwrap()
+}
+
+#[test]
+fn responses_preserve_flat_strict_request_and_all_ordered_items_at_exact_budget() {
+    let client = responses();
+    let v = vectors();
+    let replies: Vec<ToolReply> = serde_json::from_value(v["results"].clone()).unwrap();
+    let (adapter, base) = setup(&client);
+    assert_eq!(adapter.render_request(&base).unwrap(), client["request"]);
+    let mut expected = client["request"].clone();
+    let tail = client["tail"].as_array().unwrap();
+    expected["input"]
+        .as_array_mut()
+        .unwrap()
+        .extend(tail.iter().cloned());
+    let units = |items: &[Value]| {
+        items
+            .iter()
+            .map(|i| serde_json::to_vec(i).unwrap().len())
+            .sum::<usize>()
+    };
+    let base_units =
+        "Only report available stock.Keep product codes unchanged.Check A and B.".len();
+    let bounded = |size| {
+        let (adapter, mut base) = setup(&client);
+        base.metadata.budget_units = base_units + size;
+        ToolSession::new(adapter, &base).unwrap()
+    };
+    let mut exact = bounded(units(tail));
+    let public = exact.accept(&client["response"]).unwrap();
+    assert_eq!(json!(public.tool_calls), v["calls"]);
+    assert_eq!(public.text.as_deref(), Some("Checking."));
+    assert!(!json!(public).to_string().contains("opaque"));
+    exact.finish(&replies).unwrap();
+    assert_eq!(exact.request().unwrap(), &expected);
+    assert_eq!(adapter.render_request(&base).unwrap(), client["request"]);
+
+    let mut early = bounded(units(client["response"]["output"].as_array().unwrap()) - 1);
+    assert!(matches!(
+        early.accept(&client["response"]),
+        Err(fct_adapter::AdapterError::ContextBudget)
+    ));
+    let mut late = bounded(units(tail) - 1);
+    late.accept(&client["response"]).unwrap();
+    assert!(matches!(
+        late.finish(&replies),
+        Err(fct_adapter::AdapterError::ContextBudget)
+    ));
+    assert!(late.request().is_err());
+}
+
+#[test]
+fn responses_never_downgrade_strict_or_discard_unsupported_nested_schemas() {
+    let client = responses();
+    let (adapter, mut base) = setup(&client);
+    for unsupported in [
+        json!({}),
+        json!({"type":"null"}),
+        json!({"oneOf":[{"type":"string"},{"type":"integer"}]}),
+        json!({"type":"object","additionalProperties":{"type":"string"}}),
+    ] {
+        base.tools[0].parameters.properties["sku"] = json!({"type":"array","items":unsupported});
+        assert!(adapter.render_request(&base).is_err());
+        assert!(adapter.parse_response(&base, &client["response"]).is_err());
+    }
+    let nested = json!({"type":"object","properties":{"n":{"type":"integer","minimum":1}},
+        "required":["n"],"additionalProperties":false});
+    base.tools[0].parameters.properties["sku"] = nested.clone();
+    assert_eq!(
+        adapter.render_request(&base).unwrap()["tools"][0]["parameters"]["properties"]["sku"],
+        nested
+    );
+    base.tools[0].parameters.required.clear();
+    assert!(adapter.render_request(&base).is_err());
+}
+
+#[test]
+fn responses_preserve_typed_text_and_reject_chat_or_unknown_content() {
+    use fct_render::{Content, ContentItem};
+    let client = responses();
+    let (adapter, mut base) = setup(&client);
+    base.tools.clear();
+    base.messages[2].content = Content::Items(vec![ContentItem::Text {
+        text: "hello".into(),
+    }]);
+    let request = adapter.render_request(&base).unwrap();
+    assert_eq!(
+        request["input"][2]["content"],
+        json!([{"type":"input_text","text":"hello"}])
+    );
+    assert!(request.get("tools").is_none());
+    assert!(adapter
+        .parse_response(&base, &vectors()["clients"][0]["response"])
+        .is_err());
+    let mut raw = client["response"].clone();
+    let message = raw["output"][2].clone();
+    raw["output"] = json!([message]);
+    assert_eq!(
+        adapter.parse_response(&base, &raw).unwrap().text.as_deref(),
+        Some("Checking.")
+    );
+    raw["output"][0]["content"][0]["annotations"] = json!([{"type":"file_citation"}]);
+    assert!(adapter.parse_response(&base, &raw).is_err());
+}
+
+#[test]
+fn responses_item_ids_and_call_ids_have_independent_session_uniqueness() {
+    let client = responses();
+    let v = vectors();
+    let replies: Vec<ToolReply> = serde_json::from_value(v["results"].clone()).unwrap();
+    for reused in ["item", "call", "neither"] {
+        let mut s = session(&client);
+        s.accept(&client["response"]).unwrap();
+        s.finish(&replies).unwrap();
+        let mut next = client["response"].clone();
+        next["id"] = json!("resp_2");
+        let mut call = next["output"][1].clone();
+        if reused != "item" {
+            call["id"] = json!("c1");
+        }
+        if reused != "call" {
+            call["call_id"] = json!("fc_1");
+        }
+        next["output"] = json!([call]);
+        if reused == "neither" {
+            let t = s.accept(&next).unwrap();
+            assert_eq!(t.tool_calls[0].id.as_deref(), Some("fc_1"));
+            let mut answer = replies[0].clone();
+            answer.id = "fc_1".into();
+            s.finish(&[answer]).unwrap();
+            let history = s.request().unwrap()["input"].as_array().unwrap();
+            assert_eq!(
+                &history[3..history.len() - 2],
+                client["tail"].as_array().unwrap()
+            );
+            assert_eq!(history.last().unwrap()["call_id"], "fc_1");
+        } else {
+            assert!(s.accept(&next).is_err());
+            assert!(s.request().is_err());
+        }
+    }
+    for case in v["reject"].as_array().unwrap() {
+        let mut s = session(&client);
+        s.accept(&client["response"]).unwrap();
+        let wrong: Vec<_> = case["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| ToolReply {
+                id: id.as_str().unwrap().into(),
+                outcome: ToolOutcome::ToolResult { value: Value::Null },
+            })
+            .collect();
+        assert!(s.finish(&wrong).is_err());
+        assert!(s.request().is_err());
+    }
 }
 
 #[test]

@@ -319,6 +319,19 @@ well as the result. Supplying different anchors does not enable raw output.
 - See the [native recording API](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/docs/conformance/offline-review.md#attempt-evidence).
   This command does not accept a conversation, a database or legacy guard-only artifacts.
 
+## Recorded Responses
+
+```bash
+facet-fct agent --input examples/spec/06_interfaces_policy.facet \
+  --script examples/agent/responses.json --provider openai-responses \
+  --model fixture-model --exec
+```
+
+This [offline Responses profile](20-adapters.html#recorded-openai-responses)
+uses a synthetic weather tool. It requires an explicit model, not an API
+key. Expect two turns, one dispatch and a completed stop. Do not use
+`openai-compat` for this recording: that profile expects Chat Completions.
+
 ## Run journals
 
 In an **alpha.7 through alpha.11 Hypervisor exec** document, `agent --journal` saves the

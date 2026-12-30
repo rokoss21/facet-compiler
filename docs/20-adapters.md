@@ -27,7 +27,8 @@ the provider has to resolve to exactly one canonical tool. If two canonical
 names would share a provider name, that is an error, never a guess.
 
 **Preserve schemas.** Parameter schemas come from the FTS → JSON Schema mapping
-in Appendix D and cross the boundary unchanged.
+in Appendix D. Preserve each property and constraint. A strict profile may
+make the operation's closed parameter list explicit at the root.
 
 **Attribute the target.** `provider_id` is what lands in
 `metadata.target_provider_id`, so a canonical payload records which boundary it
@@ -78,6 +79,37 @@ The provider calls `WeatherAPI__get_current`; the artifact records
 Rendering runs even though the response is recorded — a request the adapter
 cannot render is a failure worth surfacing, not something to skip because the
 answer is already known.
+
+## Recorded OpenAI Responses
+
+The review build includes a separate, offline `OpenAiResponsesAdapter`.
+Run this [synthetic exchange](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/examples/agent/responses.json)
+from the repository root after `cargo build --locked --bin facet-fct`:
+
+```bash
+./target/debug/facet-fct agent --input examples/spec/06_interfaces_policy.facet \
+  --script examples/agent/responses.json \
+  --provider openai-responses --model fixture-model --exec
+```
+
+Expect `target_provider_id: openai-responses.v1`, two turns, one synthetic
+handler entry and `stop: completed`. No API key, model request, network or
+streaming feature is needed. The model must match the recording.
+
+| Boundary | Offline capability |
+| --- | --- |
+| Request | Ordered text messages in `input`, flat function tools, `store: false`, encrypted reasoning requested. No Chat fallback or server history. |
+| Strict schema | Always `strict: true`. Require every property. Make root closure explicit with `additionalProperties: false`. Accept strings, booleans, integers, numbers, lists and closed structs in the supported Appendix D projection. Reject maps, unions, unrestricted values and standalone null, including nested occurrences. |
+| Response | One completed response. Preserve original ordered reasoning, assistant messages and function calls. Plain output text only, with empty annotations and no log probabilities. No hosted tools or media. |
+| Continuation | Append all output items unchanged, then ordered `function_call_output` items. Their `output` is tagged JSON text. Correlate by `call_id`, never the item's `id`. Each namespace is session-unique. |
+
+The [stateless reasoning](https://developers.openai.com/api/docs/guides/reasoning)
+profile keeps encrypted content and summaries out of the public turn.
+Do not log the native request. An incomplete response, refusal, unsupported
+item, missing encrypted content or malformed call invalidates the entire
+turn, including any valid prefix. Provider [strict mode](https://developers.openai.com/api/docs/guides/function-calling)
+does not replace host validation or authorization. These fixtures do not
+establish live compatibility with any particular model.
 
 ## Recorded Chat streaming
 
@@ -138,8 +170,8 @@ messages, and `tools[].input_schema` preserving each canonical schema.
 It uses the same reversible tool-name mapping. The CLI's recorded replay
 uses `--provider anthropic-messages --model claude-test` (4096 output tokens).
 
-Both adapters are **fail closed on terminal status**, before processing any
-call: OpenAI-compatible responses must have exactly one choice and a terminal
+All recorded adapters **fail closed on terminal status** before processing any
+call. Chat Completions responses must have exactly one choice and a terminal
 `finish_reason` of `stop` or `tool_calls`. Anthropic requires `end_turn` or
 `tool_use`. A response with `length`, `schema_enforcement_failed`, an unknown
 status, or inconsistent call blocks is rejected in its entirety, even if a
@@ -161,7 +193,7 @@ Run `python3 scripts/demo_provider_rejection.py target/debug/facet-fct` after
 
 ## Recorded tool continuations
 
-The review build implements [RFC 0004, facet.turn/1](https://github.com/rokoss21/facet-standard/tree/b441efc658baa7be19d9c215bf088476a51e19de/rfcs/0004-turn-envelope).
+The review build implements [RFC 0004, facet.turn/1](https://github.com/rokoss21/facet-standard/tree/ce5c1f2bc7ffea4a12cf0726f60179620c6df439/rfcs/0004-turn-envelope).
 This is a host proposal, not a change to FACET v2.1.3. A `ToolSession`
 owns one adapter, model and immutable canonical base. Changing targets
 requires a new session. Never log the native request: it may contain
@@ -178,6 +210,7 @@ protected provider data.
 | Profile | Assistant | Following results |
 | --- | --- | --- |
 | Chat Completions | Optional text and ordered `tool_calls` | One `role: tool` message per `tool_call_id` |
+| Responses | Ordered native output items, including protected reasoning and text | One `function_call_output` per `call_id` |
 | Messages | Ordered text, `tool_use`, signed `thinking` and `redacted_thinking` blocks | One user container with only `tool_result` blocks, each with `tool_use_id` and `is_error` |
 
 For the weather recording, the reply content is the JSON text
@@ -188,7 +221,7 @@ field. A host may explicitly mark an error recoverable, for example
 turn denials, invalid returns or handler failures into recoverable errors.
 Protected blocks are retained unchanged, not authenticated by FACET.
 
-Run `cargo test --test turn_envelope_tests` to compare both next requests
+Run `cargo test --test turn_envelope_tests` to compare all three next requests
 against the same two-call recording and check invalid reply batches.
 
 ## Continuation budget
@@ -203,7 +236,7 @@ The host uses `metadata.budget_units` as its ceiling. It charges the
 already packed base message content using phase 4 units. A text item in a
 list includes the `type` and `text` keys and their values. For the native
 history it charges the sum of FACET Units of each additional compact JSON
-message, including role, IDs, arguments, protected blocks and tagged
+message or Responses item, including role, IDs, arguments, protected blocks and tagged
 results. Normalization is only for measurement. The actual blocks are not
 edited. Tool definitions and top-level request options are not message
 content. This conservative host rule is not a change to §11, a transport
@@ -217,7 +250,7 @@ handler ran. The CLI records the earlier guard decision and, with a journal,
 the observed return status. It never retries or truncates the exchange.
 
 Run `cargo test --locked --offline --test turn_envelope_tests --test run_checkpoint_tests`
-to check both wire formats and the journal boundary.
+to check all three wire formats and the journal boundary.
 
 ## What is not here yet
 
@@ -226,7 +259,7 @@ to check both wire formats and the journal boundary.
 - The Anthropic system list preserves text-block order, not the boundaries
   between multiple system messages. This mapping is experimental, not a
   claim of one-to-one message equivalence.
-- Both profiles cover offline client tools only. Canonical media, server
+- These profiles cover offline client tools only. Canonical media, server
   tools and unsupported assistant blocks are rejected. There is no lossy
   history compression or cross-model conversion.
 - JSON-object parsing is not full Appendix D argument or result validation.

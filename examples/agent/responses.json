@@ -1,0 +1,52 @@
+{
+  "responses": [
+    {
+      "object": "response",
+      "id": "resp_weather",
+      "model": "fixture-model",
+      "status": "completed",
+      "error": null,
+      "incomplete_details": null,
+      "output": [
+        {
+          "type": "reasoning",
+          "id": "rs_weather",
+          "summary": [],
+          "encrypted_content": "opaque-fixture"
+        },
+        {
+          "type": "function_call",
+          "id": "fc_weather",
+          "call_id": "call_minsk",
+          "name": "WeatherAPI__get_current",
+          "arguments": "{\"city\":\"Minsk\"}",
+          "status": "completed"
+        }
+      ]
+    },
+    {
+      "object": "response",
+      "id": "resp_forecast",
+      "model": "fixture-model",
+      "status": "completed",
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_forecast",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Rain in Minsk.",
+              "annotations": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "tool_results": {
+    "WeatherAPI.get_current": "Rain"
+  }
+}

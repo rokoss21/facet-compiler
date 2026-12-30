@@ -11,6 +11,16 @@ pub const TURN_VERSION: &str = "facet.turn/1";
 pub enum TurnProfile {
     Chat,
     Messages,
+    Responses,
+}
+
+impl TurnProfile {
+    fn history_key(self) -> &'static str {
+        match self {
+            Self::Chat | Self::Messages => "messages",
+            Self::Responses => "input",
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -50,6 +60,9 @@ impl ToolReply {
         let content = serde_json::to_string(&self.outcome)
             .map_err(|_| unsupported("unrepresentable tool reply"))?;
         Ok(match profile {
+            TurnProfile::Responses => {
+                json!({"type":"function_call_output","call_id":self.id,"output":content})
+            }
             TurnProfile::Chat => json!({"role":"tool","tool_call_id":self.id,"content":content}),
             TurnProfile::Messages => json!({
                 "type":"tool_result","tool_use_id":self.id,"content":content,"is_error":is_error,
@@ -71,6 +84,7 @@ pub struct TurnEnvelope {
 
 pub(crate) enum AssistantBlock {
     Text(String),
+    ResponseMessage(String, Value),
     Call(CanonicalToolCall, Value),
     Protected(Value),
 }
@@ -80,7 +94,7 @@ impl TurnEnvelope {
         let mut turn = ProviderTurn::default();
         for block in &self.blocks {
             match block {
-                AssistantBlock::Text(part) => {
+                AssistantBlock::Text(part) | AssistantBlock::ResponseMessage(part, _) => {
                     turn.text.get_or_insert_with(String::new).push_str(part)
                 }
                 AssistantBlock::Call(call, _) => turn.tool_calls.push(call.clone()),
@@ -90,13 +104,19 @@ impl TurnEnvelope {
         turn
     }
 
-    fn into_native(self, profile: TurnProfile) -> AdapterResult<Value> {
+    fn into_native(self, profile: TurnProfile) -> AdapterResult<Vec<Value>> {
         let mut chat_text = None;
         let mut blocks = Vec::with_capacity(self.blocks.len());
         for block in self.blocks {
             match (profile, block) {
                 (_, AssistantBlock::Call(_, native)) => blocks.push(native),
-                (TurnProfile::Messages, AssistantBlock::Protected(native)) => blocks.push(native),
+                (
+                    TurnProfile::Messages | TurnProfile::Responses,
+                    AssistantBlock::Protected(native),
+                )
+                | (TurnProfile::Responses, AssistantBlock::ResponseMessage(_, native)) => {
+                    blocks.push(native)
+                }
                 (TurnProfile::Messages, AssistantBlock::Text(text)) => {
                     blocks.push(json!({"type":"text","text":text}))
                 }
@@ -105,14 +125,15 @@ impl TurnEnvelope {
                 {
                     chat_text = Some(text)
                 }
-                _ => return Err(unsupported("assistant block not representable in Chat")),
+                _ => return Err(unsupported("assistant block not representable in profile")),
             }
         }
         Ok(match profile {
             TurnProfile::Chat => {
-                json!({"role":"assistant","content":chat_text,"tool_calls":blocks})
+                vec![json!({"role":"assistant","content":chat_text,"tool_calls":blocks})]
             }
-            TurnProfile::Messages => json!({"role":"assistant","content":blocks}),
+            TurnProfile::Messages => vec![json!({"role":"assistant","content":blocks})],
+            TurnProfile::Responses => blocks,
         })
     }
 }
@@ -155,7 +176,10 @@ fn charge_message(left: usize, message: &Value) -> AdapterResult<usize> {
 
 enum State {
     Ready,
-    Pending { assistant: Value, ids: Vec<String> },
+    Pending {
+        assistant: Vec<Value>,
+        ids: Vec<String>,
+    },
     Closed,
 }
 
@@ -170,6 +194,7 @@ pub struct ToolSession {
     remaining: usize,
     request: Value,
     seen: HashSet<String>,
+    seen_items: HashSet<String>,
     state: State,
 }
 
@@ -182,7 +207,7 @@ impl ToolSession {
             return Err(unsupported("canonical target does not match adapter"));
         }
         let request = adapter.render_request(base)?;
-        if !request["messages"].is_array()
+        if !request[profile.history_key()].is_array()
             || request["model"]
                 .as_str()
                 .is_none_or(|m| m.trim().is_empty())
@@ -198,6 +223,7 @@ impl ToolSession {
             remaining: remaining_budget(base)?,
             request,
             seen: HashSet::new(),
+            seen_items: HashSet::new(),
             state: State::Ready,
         })
     }
@@ -237,6 +263,19 @@ impl ToolSession {
         self.render_base()?;
         let envelope = self.adapter.parse_turn(&self.canonical, raw)?;
         let turn = envelope.projection();
+        let assistant = envelope.into_native(self.profile)?;
+        if self.profile == TurnProfile::Responses {
+            for item in &assistant {
+                if item["id"]
+                    .as_str()
+                    .is_none_or(|id| !self.seen_items.insert(id.to_owned()))
+                {
+                    return Err(AdapterError::MalformedResponse(
+                        "missing or reused output item ID".into(),
+                    ));
+                }
+            }
+        }
         if turn.tool_calls.is_empty() {
             return Ok(turn);
         }
@@ -250,8 +289,7 @@ impl ToolSession {
             }
             ids.push(id.to_owned());
         }
-        let assistant = envelope.into_native(self.profile)?;
-        self.remaining = charge_message(self.remaining, &assistant)?;
+        self.remaining = assistant.iter().try_fold(self.remaining, charge_message)?;
         self.state = State::Pending { assistant, ids };
         Ok(turn)
     }
@@ -269,16 +307,15 @@ impl ToolSession {
             .iter()
             .map(|r| r.native(self.profile))
             .collect::<AdapterResult<Vec<_>>>()?;
-        let mut exchange = vec![assistant];
-        match self.profile {
-            TurnProfile::Chat => exchange.extend(results),
-            TurnProfile::Messages => exchange.push(json!({"role":"user","content":results})),
-        }
-        let remaining = exchange[1..]
-            .iter()
-            .try_fold(self.remaining, charge_message)?;
+        let results = match self.profile {
+            TurnProfile::Chat | TurnProfile::Responses => results,
+            TurnProfile::Messages => vec![json!({"role":"user","content":results})],
+        };
+        let remaining = results.iter().try_fold(self.remaining, charge_message)?;
         let mut next = self.render_base()?;
-        let messages = next["messages"]
+        let mut exchange = assistant;
+        exchange.extend(results);
+        let messages = next[self.profile.history_key()]
             .as_array_mut()
             .ok_or_else(|| unsupported("missing message array"))?;
         messages.extend(self.history.iter().chain(&exchange).cloned());

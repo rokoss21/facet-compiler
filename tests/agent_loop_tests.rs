@@ -1084,6 +1084,148 @@ fn run_provider(
     )
 }
 
+mod responses {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn sample() -> Value {
+        serde_json::from_str(include_str!("../examples/agent/responses.json")).unwrap()
+    }
+
+    fn run(label: &str, contract: &str, script: &Value) -> (bool, Value, usize) {
+        let case = Case::new(&format!("responses_{label}"), contract, &script.to_string());
+        let (ok, summary, artifact) = run_provider(&case, "openai-responses", "execution.json");
+        for value in [&summary, &artifact] {
+            assert!(!value.to_string().contains("SENSITIVE_SENTINEL"));
+        }
+        let guards = events(&artifact)
+            .iter()
+            .filter(|e| e["op"] == "tool_call")
+            .count();
+        (ok, summary, guards)
+    }
+
+    #[test]
+    fn native_responses_replay_uses_guard_and_never_exports_reasoning() {
+        let mut script = sample();
+        script["responses"][0]["output"][0]["encrypted_content"] = json!("SENSITIVE_SENTINEL");
+        script["responses"][0]["output"][0]["summary"] =
+            json!([{"type":"summary_text","text":"SENSITIVE_SENTINEL"}]);
+        let (ok, summary, guards) = run("allowed", CONTRACT, &script);
+        assert!(ok, "{summary}");
+        assert_eq!(summary["target_provider_id"], "openai-responses.v1");
+        assert_eq!(summary["turns"], 2);
+        assert_eq!(summary["dispatch_count"], 1);
+        assert_eq!(guards, 1);
+        assert_eq!(summary["stop"], "completed");
+        let (ok, summary, guards) = run("denied", CONTRACT_NO_CALL_RULE, &script);
+        assert!(!ok);
+        assert_eq!(guards, 1);
+        assert_eq!(summary["dispatch_count"], 0);
+        assert_eq!(summary["stop"], "policy_denied:WeatherAPI.get_current");
+    }
+
+    #[test]
+    fn later_failure_keeps_prior_decisions_without_replaying_a_handler() {
+        for (status, kind) in [
+            ("incomplete", "incomplete"),
+            ("cancelled", "cancelled"),
+            ("failed", "provider_failed"),
+            ("schema_enforcement_failed", "schema_failed"),
+        ] {
+            let mut script = sample();
+            script["responses"][1]["status"] = json!(status);
+            let (ok, summary, guards) = run(&format!("later_{status}"), CONTRACT, &script);
+            assert!(!ok);
+            assert_eq!(summary["provider_failure"]["kind"], kind);
+            assert_eq!(summary["dispatch_count"], 1);
+            assert_eq!(summary["turns"], 2);
+            assert_eq!(guards, 1);
+        }
+    }
+
+    #[test]
+    fn nonterminal_or_invalid_responses_never_authorize_a_plausible_call() {
+        for (key, value) in [
+            ("status", json!("incomplete")),
+            ("status", json!("failed")),
+            ("status", json!("queued")),
+            ("status", json!("cancelled")),
+            ("status", Value::Null),
+            ("incomplete_details", json!({"reason":"max_output_tokens"})),
+            ("error", json!({"message":"SENSITIVE_SENTINEL"})),
+            ("object", json!("chat.completion")),
+            ("model", json!("another")),
+            ("choices", json!([])),
+            ("previous_response_id", json!("resp_other")),
+            ("output", json!([])),
+            (
+                "output",
+                json!([{"type":"reasoning","id":"r","summary":[],"encrypted_content":"opaque"}]),
+            ),
+        ] {
+            let mut script = sample();
+            script["responses"][0][key] = value;
+            reject(&format!("envelope_{key}"), &script, "provider_rejected");
+        }
+        let mut script = sample();
+        script["responses"][0]["output"][0]["encrypted_content"] = Value::Null;
+        reject("missing_protection", &script, "provider_rejected");
+    }
+
+    fn reject(label: &str, script: &Value, stop: &str) {
+        let (ok, summary, guards) = run(label, CONTRACT, script);
+        assert!(!ok, "{label}");
+        assert_eq!(summary["stop"], stop, "{label}: {summary}");
+        assert_eq!(guards, 0, "{label}");
+        assert_eq!(summary["dispatch_count"], 0, "{label}");
+        assert_eq!(summary["handler_entries"], json!([]), "{label}");
+    }
+
+    #[test]
+    fn invalid_last_output_even_after_a_valid_call_rejects_the_entire_turn() {
+        for (key, value) in [
+            ("type", json!("web_search_call")),
+            ("call_id", json!("call_minsk")),
+            ("call_id", json!(" ")),
+            ("id", json!("rs_weather")),
+            ("status", json!("in_progress")),
+            ("name", json!("Other__get")),
+            ("arguments", json!("[]")),
+            ("arguments", json!("{")),
+            ("arguments", json!({"city":"Oslo"})),
+            ("arguments", json!("{\"city\":1,\"city\":2}")),
+            ("unexpected", json!(true)),
+            ("arguments", json!("{\"city\":1}")),
+        ] {
+            let mut script = sample();
+            let items = script["responses"][0]["output"].as_array_mut().unwrap();
+            let mut later = items[1].clone();
+            later["id"] = json!("fc_other");
+            later["call_id"] = json!("call_other");
+            let stop = if value == "{\"city\":1}" {
+                "invalid_arguments"
+            } else {
+                "provider_rejected"
+            };
+            later[key] = value;
+            items.push(later);
+            reject(&format!("item_{key}"), &script, stop);
+        }
+        let mut script = sample();
+        let mut refusal = script["responses"][1]["output"][0].clone();
+        refusal["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"refusal","refusal":"SENSITIVE_SENTINEL"}));
+        script["responses"][0]["output"]
+            .as_array_mut()
+            .unwrap()
+            .push(refusal);
+        reject("late_refusal", &script, "provider_rejected");
+    }
+}
+
 #[cfg(feature = "streaming")]
 mod streaming {
     use super::*;

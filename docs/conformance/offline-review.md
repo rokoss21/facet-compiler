@@ -25,7 +25,7 @@ an OS sandbox. The following are required controls, not all implemented.
 | Direct call or hidden tool | Only an exposed, typed proposal can enter a guarded handler. | CLI rejects hidden and unhandled calls. Rust `execute` / `execute_batch` fail closed (F455). The isolated Rust API below is opt-in. SDK/MCP paths remain open (GUARD-01). |
 | Schema or registry replacement | Bind identity, schema and effect from the selected contract, not provider text. Reject unsupported mappings. | Adapter fixtures reject unknown names. TYPE and GUARD-04: validate arguments and results against the same descriptor, pin the registry across dispatch. |
 | Prompt or result injection | A claimed approval never changes host authority. Deny unmatched calls even with permissive document defaults. | `tests/agent_loop_tests.rs` and `tests/guard_defaults_tests.rs` count actual entries. GUARD-04 checks typed host facts apart from untrusted results. |
-| Incomplete or failed answer | Decode the entire recorded turn before considering dispatch. | ADP-01/02: both recorded profiles reject a broken second call or failing terminal status, including a plausible payment request. [ADP-07](../20-adapters.md#recorded-chat-streaming) additionally checks fragmented Chat SSE offline. No live provider. |
+| Incomplete or failed answer | Decode the entire recorded turn before considering dispatch. | ADP-01/02: both recorded profiles reject a broken second call or failing terminal status, including a plausible payment request. [ADP-07](../20-adapters.md#recorded-chat-streaming) additionally checks fragmented Chat SSE offline. [ADP-08](../20-adapters.md#recorded-openai-responses) checks native Responses items, refusal and strict mapping. No live provider. |
 | Timeout or missing acknowledgement | Stop; distinguish known denial from an unknown result and reconcile before retry. | ADP-06 retains earlier guard events on exhausted recordings. The native ledger holds uncertain charges across restart. The agent CLI does not emit durable lifecycle receipts. |
 | Concurrent state change | Reserve integer minor units atomically against the trusted snapshot. | GUARD-05 / STATE: race two otherwise valid requests against one remaining balance; at most one reservation may commit. The native ledger serializes reservations. Two synthetic reservations of 50000 against 75000 share one committed charge. |
 | Replay or modified evidence | Bind stable business identity to operation state. Verify sequence and chain before replay, without invoking real handlers. | EVID-01/02/04: offline `verify` checks Appendix F, draft receipts and §13.10. `replay` requires the new format and two external anchors. Neither command dispatches or writes ledger state. EVID-05: only [standalone Appendix F with explicit trust](../06-cli.md#verify-an-appendix-f-signature) authenticates a signed head. |
@@ -340,13 +340,13 @@ No general secret scanner or signature verification is implied.
 
 ## Recorded tool mappings
 
-The offline Chat and Messages profiles accept two case-sensitive FACET
+The offline Chat, Messages and Responses profiles accept two case-sensitive FACET
 identifiers separated by a dot. The wire form replaces the dot with `__`,
 reserves that separator inside each identifier and fits in 64 ASCII bytes.
 Resolution uses the exposed set for this request, never a global split.
 `A_.f` and `A._f` can both encode as `A___f`; exposing both fails.
 
-Both paths check the Appendix D parameter projection, including required
+Chat and Messages check the Appendix D parameter projection, including required
 members, nested structs, maps, lists, ordered unions, fixed embeddings and
 primitive constraints. Unsupported keywords and unmapped media fail rather
 than falling back to strings. The legacy root omits the host descriptor's
@@ -354,6 +354,11 @@ explicit closure; nested closures remain intact. This is a shape check, not
 an alternative type checker or a promise that a remote model enforces the
 schema. Typed dispatch still owns argument and return validation.
 Run `cargo test --locked --offline --test adapter_profile_tests`.
+
+The [offline Responses mapping](../20-adapters.md#recorded-openai-responses)
+checks a narrower strict subset. It makes root closure explicit without
+rewriting a property schema. Compare the native request, history and
+rejected batches with `cargo test --locked --offline --test turn_envelope_tests --test agent_loop_tests responses`.
 
 ## Trusted dispatch
 

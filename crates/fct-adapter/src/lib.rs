@@ -19,6 +19,7 @@ pub mod anthropic;
 mod continuation;
 mod ingress;
 pub mod openai;
+mod responses;
 mod schema;
 
 pub use anthropic::AnthropicMessagesAdapter;
@@ -27,6 +28,7 @@ pub use continuation::{
 };
 pub use ingress::{decode_json, MAX_JSON_BYTES};
 pub use openai::OpenAiCompatAdapter;
+pub use responses::OpenAiResponsesAdapter;
 
 #[derive(Debug, Error)]
 pub enum AdapterError {
@@ -115,7 +117,8 @@ pub struct ProviderTurn {
 ///    guard decides on the canonical name. If two canonical names collide
 ///    under mangling, that is an error, never a guess.
 /// 3. **Preserve schemas.** Parameter schemas come from Appendix D and go
-///    across unchanged.
+///    across without weakening constraints. A strict profile may make
+///    the closed operation parameter list explicit on the wire.
 /// 4. **Attribute the target.** `provider_id` is what belongs in
 ///    `metadata.target_provider_id`, so a canonical payload records which
 ///    boundary it was rendered for.

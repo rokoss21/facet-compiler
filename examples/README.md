@@ -11,6 +11,10 @@ These are not FACET 2.1.3 language examples.
 For the 2.2.0-alpha.9 **native preview**, run [guarded procurement](guarded-procurement/README.md)
 offline against two recorded provider formats. It is separate from the stable suite.
 
+[Recorded Responses exchange](agent/responses.json): a synthetic weather call,
+protected continuation and final text. Run the [offline example](../docs/20-adapters.md#recorded-openai-responses)
+with the default build. No API key required.
+
 [Recorded Chat stream](agent/chat-sse.json): two tool calls and a text turn, using the
 [optional streaming adapter](../docs/20-adapters.md#recorded-chat-streaming). No network required.
 

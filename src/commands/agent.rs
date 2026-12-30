@@ -801,6 +801,20 @@ pub fn execute_agent(
                 provider_id,
             )
         }
+        Some("openai-responses") => {
+            let adapter = fct_adapter::OpenAiResponsesAdapter::new(
+                model.context("openai-responses requires the recorded model name")?,
+            );
+            let provider_id = adapter.provider_id().to_owned();
+            (
+                Box::new(RecordedProviderClient::new(
+                    Box::new(adapter),
+                    script.responses,
+                    script.transport_failure_at,
+                )),
+                provider_id,
+            )
+        }
         #[cfg(feature = "streaming")]
         Some("openai-chat-sse") => {
             let adapter = fct_adapter::openai::ChatStreamAdapter::new(

@@ -290,5 +290,5 @@ journal as a retry permit or a substitute for the operation ledger.
   without rerunning handlers. Scripted turns do not generate native history.
   Appendix F records guard decisions, not tool results or delivery.
 - `ScriptedClient` and `RecordedProviderClient` are offline clients. The latter
-  supports OpenAI-compatible and native Anthropic Messages recordings, but
+  supports Chat Completions, OpenAI Responses and Anthropic Messages recordings, but
   neither makes network calls. See [Provider adapters](20-adapters.md).
