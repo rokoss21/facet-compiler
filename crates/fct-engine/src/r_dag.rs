@@ -940,7 +940,7 @@ mod tests {
 
         fn signature(&self) -> LensSignature {
             LensSignature {
-                name: "bounded_noop".to_string(),
+                name: "x.test.bounded_noop".to_string(),
                 input_type: "any".to_string(),
                 output_type: "any".to_string(),
                 trust_level: TrustLevel::Bounded,
@@ -969,7 +969,7 @@ mod tests {
 
         fn signature(&self) -> LensSignature {
             LensSignature {
-                name: "bounded_counting".to_string(),
+                name: "x.test.bounded_counting".to_string(),
                 input_type: "any".to_string(),
                 output_type: "any".to_string(),
                 trust_level: TrustLevel::Bounded,
@@ -997,7 +997,7 @@ mod tests {
 
         fn signature(&self) -> LensSignature {
             LensSignature {
-                name: "bounded_no_effect".to_string(),
+                name: "x.test.bounded_no_effect".to_string(),
                 input_type: "any".to_string(),
                 output_type: "any".to_string(),
                 trust_level: TrustLevel::Bounded,
@@ -1021,7 +1021,7 @@ mod tests {
 
         fn signature(&self) -> LensSignature {
             LensSignature {
-                name: "volatile_noop".to_string(),
+                name: "x.test.volatile_noop".to_string(),
                 input_type: "any".to_string(),
                 output_type: "any".to_string(),
                 trust_level: TrustLevel::Volatile,
@@ -1049,7 +1049,7 @@ mod tests {
 
         fn signature(&self) -> LensSignature {
             LensSignature {
-                name: "high_gas".to_string(),
+                name: "x.test.high_gas".to_string(),
                 input_type: "any".to_string(),
                 output_type: "any".to_string(),
                 trust_level: TrustLevel::Pure,
@@ -1089,7 +1089,7 @@ mod tests {
                     value: ValueNode::Pipeline(PipelineNode {
                         initial: Box::new(ValueNode::String("hello".to_string())),
                         lenses: vec![LensCallNode {
-                            name: "high_gas".to_string(),
+                            name: "x.test.high_gas".to_string(),
                             args: vec![],
                             kwargs: OrderedMap::new(),
                             span: Span {
@@ -1133,7 +1133,7 @@ mod tests {
         engine.validate().unwrap();
 
         let mut ctx = ExecutionContext::new(10);
-        ctx.lens_registry.register(Box::new(HighGasLens));
+        ctx.lens_registry.register(Box::new(HighGasLens)).unwrap();
 
         let err = engine
             .execute(&mut ctx)
@@ -2454,7 +2454,7 @@ mod tests {
                     value: ValueNode::Pipeline(PipelineNode {
                         initial: Box::new(ValueNode::String("hello".to_string())),
                         lenses: vec![LensCallNode {
-                            name: "bounded_noop".to_string(),
+                            name: "x.test.bounded_noop".to_string(),
                             args: vec![],
                             kwargs: OrderedMap::new(),
                             span: Span {
@@ -2496,11 +2496,13 @@ mod tests {
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Pure);
-        ctx.lens_registry.register(Box::new(BoundedNoopLens));
+        ctx.lens_registry
+            .register(Box::new(BoundedNoopLens))
+            .unwrap();
 
         let cache_key = engine
             .level1_cache_key(
-                "bounded_noop",
+                "x.test.bounded_noop",
                 "1",
                 &ValueNode::String("hello".to_string()),
                 &[],
@@ -2522,7 +2524,7 @@ mod tests {
         let engine = RDagEngine::new();
         let key1 = engine
             .level1_cache_key(
-                "bounded_noop",
+                "x.test.bounded_noop",
                 "1",
                 &ValueNode::String("hello".to_string()),
                 &[],
@@ -2532,7 +2534,7 @@ mod tests {
             .unwrap();
         let key2 = engine
             .level1_cache_key(
-                "bounded_noop",
+                "x.test.bounded_noop",
                 "1",
                 &ValueNode::String("hello".to_string()),
                 &[],
@@ -2543,7 +2545,7 @@ mod tests {
 
         let envelope = serde_json::json!({
             "lens": {
-                "name": "bounded_noop",
+                "name": "x.test.bounded_noop",
                 "version": "1",
             },
             "input": "hello",
@@ -2634,7 +2636,7 @@ mod tests {
                     value: ValueNode::Pipeline(PipelineNode {
                         initial: Box::new(ValueNode::String("hello".to_string())),
                         lenses: vec![LensCallNode {
-                            name: "bounded_noop".to_string(),
+                            name: "x.test.bounded_noop".to_string(),
                             args: vec![],
                             kwargs: OrderedMap::new(),
                             span: Span {
@@ -2676,7 +2678,9 @@ mod tests {
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
-        ctx.lens_registry.register(Box::new(BoundedNoopLens));
+        ctx.lens_registry
+            .register(Box::new(BoundedNoopLens))
+            .unwrap();
 
         let err = engine.execute(&mut ctx).unwrap_err();
         assert!(matches!(err, EngineError::PolicyDenied { .. }));
@@ -2687,7 +2691,7 @@ mod tests {
         assert_eq!(ctx.guard_decisions[0].error_code.as_deref(), Some("F454"));
         let expected_input_obj = serde_json::json!({
             "lens": {
-                "name": "bounded_noop",
+                "name": "x.test.bounded_noop",
                 "version": "1",
             },
             "input": "hello",
@@ -2717,7 +2721,7 @@ mod tests {
                     value: ValueNode::Pipeline(PipelineNode {
                         initial: Box::new(ValueNode::String("hello".to_string())),
                         lenses: vec![LensCallNode {
-                            name: "bounded_counting".to_string(),
+                            name: "x.test.bounded_counting".to_string(),
                             args: vec![],
                             kwargs: OrderedMap::new(),
                             span: Span {
@@ -2759,7 +2763,9 @@ mod tests {
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
-        ctx.lens_registry.register(Box::new(BoundedCountingLens));
+        ctx.lens_registry
+            .register(Box::new(BoundedCountingLens))
+            .unwrap();
 
         let err = engine.execute(&mut ctx).unwrap_err();
         assert!(matches!(err, EngineError::PolicyDenied { .. }));
@@ -2778,7 +2784,7 @@ mod tests {
                     value: ValueNode::Pipeline(PipelineNode {
                         initial: Box::new(ValueNode::String("hello".to_string())),
                         lenses: vec![LensCallNode {
-                            name: "volatile_noop".to_string(),
+                            name: "x.test.volatile_noop".to_string(),
                             args: vec![],
                             kwargs: OrderedMap::new(),
                             span: Span {
@@ -2820,7 +2826,9 @@ mod tests {
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Pure);
-        ctx.lens_registry.register(Box::new(VolatileNoopLens));
+        ctx.lens_registry
+            .register(Box::new(VolatileNoopLens))
+            .unwrap();
 
         let err = engine.execute(&mut ctx).unwrap_err();
         assert!(matches!(err, EngineError::LensExecutionFailed { .. }));
@@ -2839,7 +2847,7 @@ mod tests {
                     value: ValueNode::Pipeline(PipelineNode {
                         initial: Box::new(ValueNode::String("hello".to_string())),
                         lenses: vec![LensCallNode {
-                            name: "volatile_noop".to_string(),
+                            name: "x.test.volatile_noop".to_string(),
                             args: vec![],
                             kwargs: OrderedMap::new(),
                             span: Span {
@@ -2881,14 +2889,16 @@ mod tests {
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
-        ctx.lens_registry.register(Box::new(VolatileNoopLens));
+        ctx.lens_registry
+            .register(Box::new(VolatileNoopLens))
+            .unwrap();
 
         let err = engine.execute(&mut ctx).unwrap_err();
         assert!(matches!(err, EngineError::PolicyDenied { .. }));
         assert!(err.to_string().contains("F454"));
         assert_eq!(ctx.guard_decisions.len(), 1);
         assert_eq!(ctx.guard_decisions[0].op, "lens_call");
-        assert_eq!(ctx.guard_decisions[0].name, "volatile_noop");
+        assert_eq!(ctx.guard_decisions[0].name, "x.test.volatile_noop");
         assert_eq!(ctx.guard_decisions[0].decision, "denied");
         assert_eq!(ctx.guard_decisions[0].error_code.as_deref(), Some("F454"));
     }
@@ -2905,7 +2915,7 @@ mod tests {
                     value: ValueNode::Pipeline(PipelineNode {
                         initial: Box::new(ValueNode::String("hello".to_string())),
                         lenses: vec![LensCallNode {
-                            name: "bounded_no_effect".to_string(),
+                            name: "x.test.bounded_no_effect".to_string(),
                             args: vec![],
                             kwargs: OrderedMap::new(),
                             span: Span {
@@ -2947,7 +2957,9 @@ mod tests {
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
-        ctx.lens_registry.register(Box::new(BoundedNoEffectLens));
+        ctx.lens_registry
+            .register(Box::new(BoundedNoEffectLens))
+            .unwrap();
 
         let err = engine.execute(&mut ctx).unwrap_err();
         assert!(matches!(err, EngineError::InvalidEffectDeclaration { .. }));
@@ -2964,7 +2976,7 @@ mod tests {
             ("op".to_string(), ValueNode::String("lens_call".to_string())),
             (
                 "name".to_string(),
-                ValueNode::String("bounded_noop".to_string()),
+                ValueNode::String("x.test.bounded_noop".to_string()),
             ),
             (
                 "effect".to_string(),
@@ -3004,7 +3016,7 @@ mod tests {
                         value: ValueNode::Pipeline(PipelineNode {
                             initial: Box::new(ValueNode::String("hello".to_string())),
                             lenses: vec![LensCallNode {
-                                name: "bounded_noop".to_string(),
+                                name: "x.test.bounded_noop".to_string(),
                                 args: vec![],
                                 kwargs: OrderedMap::new(),
                                 span: Span {
@@ -3047,7 +3059,9 @@ mod tests {
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
-        ctx.lens_registry.register(Box::new(BoundedNoopLens));
+        ctx.lens_registry
+            .register(Box::new(BoundedNoopLens))
+            .unwrap();
         engine.execute(&mut ctx).unwrap();
 
         assert_eq!(
@@ -3056,7 +3070,7 @@ mod tests {
         );
         let expected_cache_key = engine
             .level1_cache_key(
-                "bounded_noop",
+                "x.test.bounded_noop",
                 "1",
                 &ValueNode::String("hello".to_string()),
                 &[],
@@ -3082,7 +3096,7 @@ mod tests {
             ("op".to_string(), ValueNode::String("lens_call".to_string())),
             (
                 "name".to_string(),
-                ValueNode::String("bounded_noop".to_string()),
+                ValueNode::String("x.test.bounded_noop".to_string()),
             ),
             ("effect".to_string(), ValueNode::String("read".to_string())),
         ]));
@@ -3119,7 +3133,7 @@ mod tests {
                         value: ValueNode::Pipeline(PipelineNode {
                             initial: Box::new(ValueNode::String("hello".to_string())),
                             lenses: vec![LensCallNode {
-                                name: "bounded_noop".to_string(),
+                                name: "x.test.bounded_noop".to_string(),
                                 args: vec![],
                                 kwargs: OrderedMap::new(),
                                 span: Span {
@@ -3162,7 +3176,9 @@ mod tests {
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
-        ctx.lens_registry.register(Box::new(BoundedNoopLens));
+        ctx.lens_registry
+            .register(Box::new(BoundedNoopLens))
+            .unwrap();
 
         let err = engine.execute(&mut ctx).unwrap_err();
         assert!(matches!(err, EngineError::PolicyDenied { .. }));
@@ -3179,7 +3195,7 @@ mod tests {
             ("op".to_string(), ValueNode::String("lens_call".to_string())),
             (
                 "name".to_string(),
-                ValueNode::String("bounded_noop".to_string()),
+                ValueNode::String("x.test.bounded_noop".to_string()),
             ),
             (
                 "when".to_string(),
@@ -3225,7 +3241,7 @@ mod tests {
                         value: ValueNode::Pipeline(PipelineNode {
                             initial: Box::new(ValueNode::String("hello".to_string())),
                             lenses: vec![LensCallNode {
-                                name: "bounded_noop".to_string(),
+                                name: "x.test.bounded_noop".to_string(),
                                 args: vec![],
                                 kwargs: OrderedMap::new(),
                                 span: Span {
@@ -3268,7 +3284,9 @@ mod tests {
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
-        ctx.lens_registry.register(Box::new(BoundedNoopLens));
+        ctx.lens_registry
+            .register(Box::new(BoundedNoopLens))
+            .unwrap();
         engine.execute(&mut ctx).unwrap();
 
         assert_eq!(
@@ -3295,7 +3313,7 @@ mod tests {
             ("op".to_string(), ValueNode::String("lens_call".to_string())),
             (
                 "name".to_string(),
-                ValueNode::String("bounded_counting".to_string()),
+                ValueNode::String("x.test.bounded_counting".to_string()),
             ),
             (
                 "when".to_string(),
@@ -3335,7 +3353,7 @@ mod tests {
                         value: ValueNode::Pipeline(PipelineNode {
                             initial: Box::new(ValueNode::String("hello".to_string())),
                             lenses: vec![LensCallNode {
-                                name: "bounded_counting".to_string(),
+                                name: "x.test.bounded_counting".to_string(),
                                 args: vec![],
                                 kwargs: OrderedMap::new(),
                                 span: Span {
@@ -3378,7 +3396,9 @@ mod tests {
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
-        ctx.lens_registry.register(Box::new(BoundedCountingLens));
+        ctx.lens_registry
+            .register(Box::new(BoundedCountingLens))
+            .unwrap();
 
         let err = engine.execute(&mut ctx).unwrap_err();
         assert!(matches!(err, EngineError::GuardUndecidable { .. }));

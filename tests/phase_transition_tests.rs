@@ -90,7 +90,9 @@ fn observed_order_matches_inspect_after_import_and_forward_override() {
             );
             let calls = Arc::new(Mutex::new(vec![]));
             let mut ctx = ExecutionContext::new_with_mode(100, mode);
-            ctx.lens_registry.register(Box::new(Trace(calls.clone())));
+            ctx.lens_registry
+                .override_builtin(Box::new(Trace(calls.clone())))
+                .unwrap();
             engine.execute(&mut ctx).unwrap();
             assert_eq!(*calls.lock().unwrap(), ["first", "FIRST", "later"]);
             assert_eq!(

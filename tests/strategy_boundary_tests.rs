@@ -37,9 +37,9 @@ fn preview_checks_the_whole_strategy_before_gating_or_packing() {
         ("indent(1)", "F452"),
         (r#"split("x")"#, "F452"),
         ("missing()", "F802"),
-        ("trim() |> llm_call()", "F801"),
+        ("trim() |> x.fct.llm_call()", "F801"),
         (
-            r#"replace(pattern="a" |> llm_call(), replacement="")"#,
+            r#"replace(pattern="a" |> x.fct.llm_call(), replacement="")"#,
             "F801",
         ),
     ] {
@@ -116,16 +116,17 @@ fn native_layout_rejects_unverified_handlers_and_invalid_suffixes_before_gas() {
             let model = TokenBoxModel::new(budget);
             for (steps, code) in [
                 ("trim() |> indent(2)", "F452"),
-                ("trim() |> llm_call()", "F801"),
+                ("trim() |> x.fct.llm_call()", "F801"),
                 ("trim() |> missing()", "F802"),
                 ("trim()", "F452"),
                 (r#"replace("x", "")"#, "F452"),
             ] {
                 let mut reg = registry();
                 if steps == "trim()" {
-                    reg.register(Box::new(Impostor));
+                    reg.override_builtin(Box::new(Impostor)).unwrap();
                 } else if steps.starts_with("replace") {
-                    reg.register(Box::new(fct_std::ReplaceLens));
+                    reg.override_builtin(Box::new(fct_std::ReplaceLens))
+                        .unwrap();
                     reg.select_edition(Edition::Preview);
                 }
                 let section = Section::from_content(

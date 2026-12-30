@@ -210,8 +210,10 @@ fn policy_rejects_unknown_lens_name_in_lens_call_rule() {
 #[test]
 fn policy_accepts_known_lens_name_and_prefix_matcher() {
     let source = r#"
+@meta
+  facet_version: "2.2.0-alpha.11"
 @policy
-  allow: [{ op: "lens_call", name: "trim" }, { op: "lens_call", name: "tr.*" }]
+  allow: [{ op: "lens_call", name: "trim" }, { op: "lens_call", name: "x.fct.*" }]
 "#;
     let result = validate(source);
     assert!(
@@ -219,6 +221,10 @@ fn policy_accepts_known_lens_name_and_prefix_matcher() {
         "expected valid lens matchers, got: {:?}",
         result
     );
+    for prefix in ["tr.*", "trim.*", "x.fc.*", "x.fct.join.*"] {
+        let err = validate(&source.replace("x.fct.*", prefix)).unwrap_err();
+        assert!(err.starts_with("F452"), "{prefix}: {err}");
+    }
 }
 
 #[test]

@@ -1,4 +1,18 @@
 {
+  "1ac06467569664f4": {
+    "tests": [
+      "source_form_tests::unknown_extension_cardinality_is_not_merged_into_meta",
+      "source_form_tests::extension_calls_parse_before_profile_and_registry_checks",
+      "source_form_tests::only_extension_positions_accept_qualified_identifiers",
+      "guard_defaults_tests::extension_registry_rejects_collisions_before_dispatch",
+      "guard_defaults_tests::qualified_lens_type_policy_and_execution_share_the_exact_registry_name",
+      "guard_defaults_tests::host_catalog_and_policy_follow_the_selected_edition_without_aliases",
+      "policy_validation_tests::policy_accepts_known_lens_name_and_prefix_matcher",
+      "guard_defaults_tests::guarded_arguments_use_materialized_values_for_hash_cache_and_gas",
+      "replace_boundary_tests::cli_preview_distinguishes_extension_names_from_mode_and_policy_errors"
+    ],
+    "note": "§2.2: unknown extension facet cardinality, qualified host lenses, non-shadowing registration, prefix boundaries, preview catalog and guard/cache identity. Historical editions retain their original host spellings."
+  },
   "d3ec77d649648f9f": {
     "tests": [
       "error_catalog_matrix_tests::matrix_f001_invalid_indentation",

@@ -5,7 +5,7 @@
 //! Adapter for bridging fct-std LensRegistry with the new LensSignatureProvider trait
 
 use crate::LensRegistry;
-use fct_ast::{FacetType, LensSignature, LensSignatureProvider, ParameterSignature, PrimitiveType};
+use fct_ast::{FacetType, LensSignature, LensSignatureProvider, PrimitiveType};
 use std::collections::HashMap;
 
 /// Adapter that makes fct-std's LensRegistry compatible with LensSignatureProvider
@@ -32,8 +32,14 @@ impl LensRegistryAdapter {
 
     /// Build signature cache for all lenses in the registry
     fn build_signatures(&mut self) {
+        self.signatures.clear();
+        let mut known = fct_ast::LensSignatureRegistry::with_standard_lenses();
+        known.select_edition(self.registry.edition);
         for lens_name in self.registry.list_lenses() {
-            let signature = self.create_signature_for_lens(&lens_name);
+            let signature = known
+                .get_signature(&lens_name)
+                .cloned()
+                .unwrap_or_else(|| self.create_signature_for_lens(&lens_name));
             self.signatures.insert(lens_name, signature);
         }
     }
@@ -50,6 +56,11 @@ impl LensRegistryAdapter {
 }
 
 impl LensSignatureProvider for LensRegistryAdapter {
+    fn select_edition(&mut self, edition: fct_ast::Edition) {
+        self.registry.select_edition(edition);
+        self.build_signatures();
+    }
+
     fn get_signature(&self, lens_name: &str) -> Option<&LensSignature> {
         self.signatures.get(lens_name)
     }
@@ -60,70 +71,27 @@ impl LensSignatureProvider for LensRegistryAdapter {
 }
 
 impl LensRegistryAdapter {
-    /// Create a lens signature for a lens based on its name
     fn create_signature_for_lens(&self, lens_name: &str) -> LensSignature {
-        // This is a simplified signature creation
-        // In a full implementation, we'd parse the actual signature from the lens info
-        match lens_name {
-            "map" => LensSignature::new(
-                "map".to_string(),
-                FacetType::List(Box::new(FacetType::Any)),
-                FacetType::List(Box::new(FacetType::Any)),
-                vec![ParameterSignature {
-                    name: "function".to_string(),
-                    param_type: FacetType::Function,
-                    required: true,
-                }],
-            ),
-            "filter" => LensSignature::new(
-                "filter".to_string(),
-                FacetType::List(Box::new(FacetType::Any)),
-                FacetType::List(Box::new(FacetType::Any)),
-                vec![ParameterSignature {
-                    name: "predicate".to_string(),
-                    param_type: FacetType::Function,
-                    required: true,
-                }],
-            ),
-            "split" => LensSignature::new(
-                "split".to_string(),
-                FacetType::Primitive(PrimitiveType::String),
-                FacetType::List(Box::new(FacetType::Primitive(PrimitiveType::String))),
-                vec![ParameterSignature {
-                    name: "separator".to_string(),
-                    param_type: FacetType::Primitive(PrimitiveType::String),
-                    required: false,
-                }],
-            ),
-            "join" => LensSignature::new(
-                "join".to_string(),
-                FacetType::List(Box::new(FacetType::Primitive(PrimitiveType::String))),
-                FacetType::Primitive(PrimitiveType::String),
-                vec![ParameterSignature {
-                    name: "separator".to_string(),
-                    param_type: FacetType::Primitive(PrimitiveType::String),
-                    required: false,
-                }],
-            ),
-            "to_string" => LensSignature::new(
-                "to_string".to_string(),
-                FacetType::Any,
-                FacetType::Primitive(PrimitiveType::String),
-                vec![],
-            ),
-            "to_number" => LensSignature::new(
-                "to_number".to_string(),
-                FacetType::Primitive(PrimitiveType::String),
-                FacetType::Primitive(PrimitiveType::Number),
-                vec![],
-            ),
-            _ => LensSignature::new(
-                lens_name.to_string(),
-                FacetType::Any,
-                FacetType::Any,
-                vec![],
-            ),
+        fn field_type(name: &str) -> FacetType {
+            match name {
+                "string" => FacetType::Primitive(PrimitiveType::String),
+                "list" => FacetType::List(Box::new(FacetType::Any)),
+                "int" => FacetType::Primitive(PrimitiveType::Int),
+                "float" => FacetType::Primitive(PrimitiveType::Float),
+                "bool" => FacetType::Primitive(PrimitiveType::Bool),
+                _ => FacetType::Any,
+            }
         }
+        let sig = self
+            .registry
+            .get_signature(lens_name)
+            .expect("registered lens");
+        LensSignature::new(
+            lens_name.into(),
+            field_type(&sig.input_type),
+            field_type(&sig.output_type),
+            vec![],
+        )
     }
 }
 

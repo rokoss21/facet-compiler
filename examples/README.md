@@ -71,6 +71,10 @@ cargo build --release --bin facet-fct
 ### 12. `examples/spec/12_exec_mode_expected_f454.facet`
 - Expected failure case in Exec mode: policy deny on guarded `lens_call` -> `F454`.
 
+Cases 11 and 12 use this host's historical `llm_call` fixture with the default
+edition. For the review compiler's alpha.11 selector, use `x.fct.llm_call`
+in both the call and the policy. See [host extension names](../docs/08-lenses.md#host-extension-names).
+
 ## Manual Commands
 
 ```bash

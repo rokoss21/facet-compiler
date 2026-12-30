@@ -3,9 +3,10 @@ permalink: /08-lenses.html
 title: Lenses
 ---
 
-# 08. Lenses (FACET v2.1.3)
+# 08. Lenses
 
-This page lists **normative standard Level-0 lenses** from Appendix A and key runtime rules from §9.
+Appendix A defines the standard Level-0 lenses. The host extensions below
+are separate from that library. The default edition is FACET 2.1.3.
 
 ## Lens model
 
@@ -50,6 +51,53 @@ Mode rules:
 - `sort_by(field: string, desc: bool = false) -> list<any>`
 - `default(value: any) -> any`
 - `ensure_list() -> list<any>`
+
+## Host extension names
+
+Use `x.<host>.<lens>` for a host lens (§2.2). The two components are
+case-sensitive ASCII identifiers (§4.1). An extension facet may use
+`@x.<host>.<name>` or `@x_<host>_<name>`; the underscore form does **not**
+declare a lens namespace. Unknown facet cardinality is `F452`.
+
+In the **review compiler** with **2.2.0-alpha.11** selected, this Hypervisor
+example joins two strings locally. The user message is `ONE TWO`.
+
+```facet
+@meta
+  facet_version: "2.2.0-alpha.11"
+@vars
+  words: ["one", "two"]
+  message: $words |> x.fct.join(" ") |> uppercase()
+@user
+  content: $message
+```
+
+The CLI's preview extensions are `x.fct.join`, `x.fct.filter` and the
+bounded fixtures `x.fct.llm_call`, `x.fct.embedding`, `x.fct.rag_search`.
+The fixtures are **not** live provider integrations. The native registry
+contains additional helpers; their presence does not enable them in the CLI.
+The 13 Appendix A names stay unqualified.
+
+**Migrating from 2.1.3 or alpha.1 through alpha.10:** those documents
+retain the old bare spellings in this host for compatibility. When opting
+into alpha.11, change both the call and `lens_call` policy matcher. For
+example, change `llm_call()` to `x.fct.llm_call()` and the exact matcher
+to `"x.fct.llm_call"`. Do not grant `"x.fct.*"` just to migrate one operation.
+Old and new names are not aliases. Rebuild caches and evidence rather
+than editing recorded names (§9.7, Appendices C and F).
+
+Malformed dotted syntax is `F003`. A valid but unregistered call is
+`F802` in Hypervisor; Core rejects a pipeline in `@vars` with `F801`
+before registry lookup. A policy matcher for an unknown name or a
+nonexistent dotted prefix is `F452` in this compiler.
+
+**Native hosts:** supply matching full names to
+`LensSignatureRegistry::register` and `LensRegistry::register`. Handle
+the returned `Result`: malformed names, duplicates and this compiler's
+reserved `x.fct` namespace return `X.fct.LENS_NAME`. Build and freeze the
+registry before validation. `override_builtin` is a separate trusted Rust
+hook for instrumentation of `trim` or `replace`, not extension syntax.
+Overridden handlers are ineligible for preview layout strategies.
 
 ## Pipeline typing
 

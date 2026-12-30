@@ -422,6 +422,58 @@ fn repeatable_interfaces_tests_and_messages_survive_import_in_place() {
 }
 
 #[test]
+fn extension_calls_parse_before_profile_and_registry_checks() {
+    for version in [fct_ast::FACET_VERSION, fct_ast::PREVIEW_VERSION] {
+        let source = format!(
+            "@meta\n  facet_version: \"{version}\"\n@vars\n  x: {{acme: {{trim: \"ok\"}}}}\n  y: $x.acme.trim |> x._Acme2.trim() |> trim()\n"
+        );
+        let doc = parse_document(&source).unwrap();
+        let FacetNode::Vars(vars) = &doc.blocks[1] else {
+            panic!()
+        };
+        let ValueNode::Pipeline(pipeline) = &entry(vars, 1).value else {
+            panic!()
+        };
+        let call = &pipeline.lenses[0];
+        assert_eq!(call.name, "x._Acme2.trim");
+        check_span(&source, &call.span, "x._Acme2.trim()", 5, 22);
+        assert_eq!(pipeline.lenses[1].name, "trim");
+        for (profile, code) in [
+            (ValidationProfile::Core, "F801"),
+            (ValidationProfile::Hypervisor, "F802"),
+        ] {
+            let err = TypeChecker::new()
+                .with_profile(profile)
+                .validate(&doc)
+                .unwrap_err();
+            assert!(err.to_string().starts_with(code), "{err}");
+        }
+    }
+}
+
+#[test]
+fn only_extension_positions_accept_qualified_identifiers() {
+    for name in [
+        "x.acme",
+        "x..trim",
+        "x.2host.trim",
+        "x.host.2",
+        "X.a.b",
+        "a.b",
+        "x.a.b.c",
+        "x.h\u{f4}st.trim",
+    ] {
+        reject(&format!("@vars\n  a: \"ok\" |> {name}()\n"), "F003");
+        reject(&format!("@{name}\n  a: 1\n"), "F003");
+    }
+    reject("@user(x.acme.when=true)\n  content: \"ok\"\n", "F003");
+    reject(
+        "@user(when=$x |> x.acme.allow())\n  content: \"ok\"\n",
+        "F003",
+    );
+}
+
+#[test]
 fn unknown_extension_cardinality_is_not_merged_into_meta() {
     for name in ["x_acme_event", "x.acme.event"] {
         let source = format!("@meta\n  name: \"ok\"\n@{name}\n  name: \"overwrite\"\n");

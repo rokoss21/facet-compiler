@@ -460,18 +460,20 @@ fn malformed_deny_cannot_fall_through_to_a_lens_grant() {
     for deny in [
         "false",
         "[false]",
-        "[{ op: \"lens_call\", name: \"counted\", id: 1 }]",
+        "[{ op: \"lens_call\", name: \"x.test.counted\", id: 1 }]",
     ] {
         let doc = fct_parser::parse_document(&format!(
-            "@vars\n  v: \"hello\" |> counted()\n@policy\n  deny: {deny}\n  allow: [{{ op: \"lens_call\", name: \"counted\" }}]\n"
+            "@vars\n  v: \"hello\" |> x.test.counted()\n@policy\n  deny: {deny}\n  allow: [{{ op: \"lens_call\", name: \"x.test.counted\" }}]\n"
         )).unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let mut ctx = ExecutionContext::new_with_mode(1000, ExecutionMode::Exec);
-        ctx.lens_registry.register(Box::new(CountingLens(
-            TrustLevel::Bounded,
-            Arc::clone(&calls),
-            Some("network"),
-        )));
+        ctx.lens_registry
+            .register(Box::new(CountingLens(
+                TrustLevel::Bounded,
+                Arc::clone(&calls),
+                Some("network"),
+            )))
+            .unwrap();
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let res = engine.execute(&mut ctx);
@@ -554,7 +556,7 @@ struct CountingLens(TrustLevel, Arc<AtomicUsize>, Option<&'static str>);
 impl Lens for CountingLens {
     fn signature(&self) -> LensSignature {
         LensSignature {
-            name: "counted".into(),
+            name: "x.test.counted".into(),
             input_type: "string".into(),
             output_type: "string".into(),
             trust_level: self.0,
@@ -579,8 +581,195 @@ impl Lens for CountingLens {
 }
 
 #[test]
+fn extension_registry_rejects_collisions_before_dispatch() {
+    use fct_ast::{FacetType, LensSignatureRegistry};
+    struct Named(&'static str);
+    impl Lens for Named {
+        fn signature(&self) -> LensSignature {
+            LensSignature {
+                name: self.0.into(),
+                ..fct_std::TrimLens.signature()
+            }
+        }
+        fn execute(
+            &self,
+            _: ValueNode,
+            _: Vec<ValueNode>,
+            _: HashMap<String, ValueNode>,
+            _: &LensContext,
+        ) -> LensResult<ValueNode> {
+            panic!("not a built-in")
+        }
+    }
+    let mut registry = fct_std::LensRegistry::new();
+    let mut types = LensSignatureRegistry::with_standard_lenses();
+    let signature = |name: &str| {
+        fct_ast::LensSignature::new(name.into(), FacetType::Any, FacetType::Any, vec![])
+    };
+    for name in [
+        "trim",
+        "bare",
+        "x_acme_trim",
+        "x.demo",
+        "x.h.st.extra",
+        "X.a.b",
+        "x.9.a",
+        "x.a.",
+        "x.a.b ",
+        "x.fct.llm_call",
+    ] {
+        assert!(registry.register(Box::new(Named(name))).is_err(), "{name}");
+        assert!(types.register(signature(name)).is_err(), "{name}");
+    }
+    for name in ["x.A.trim", "x.a.trim", "x._demo2.trim"] {
+        registry.register(Box::new(Named(name))).unwrap();
+        types.register(signature(name)).unwrap();
+        assert!(registry.register(Box::new(Named(name))).is_err());
+        assert!(types.register(signature(name)).is_err());
+    }
+    assert_eq!(
+        registry
+            .get("trim")
+            .unwrap()
+            .execute(
+                ValueNode::String(" ok ".into()),
+                vec![],
+                HashMap::new(),
+                &LensContext::new()
+            )
+            .unwrap(),
+        ValueNode::String("ok".into())
+    );
+    assert!(types
+        .register_all([signature("x.a.first"), signature("trim")])
+        .is_err());
+    types.register(signature("x.a.first")).unwrap();
+}
+
+#[test]
+fn qualified_lens_type_policy_and_execution_share_the_exact_registry_name() {
+    use fct_ast::{FacetType, LensSignatureRegistry, PrimitiveType};
+    for version in [fct_ast::FACET_VERSION, fct_ast::PREVIEW_VERSION] {
+        let mut types = LensSignatureRegistry::with_standard_lenses();
+        let text = FacetType::Primitive(PrimitiveType::String);
+        types
+            .register(fct_ast::LensSignature::new(
+                "x.test.counted".into(),
+                text.clone(),
+                text,
+                vec![],
+            ))
+            .unwrap();
+        let mut checker = fct_validator::TypeChecker::with_provider(types);
+        let source = format!("@meta\n  facet_version: \"{version}\"\n@vars\n  answer: \" ok \" |> x.test.counted() |> trim()\n@policy\n  allow: [{{id: \"permit\", op: \"lens_call\", name: \"x.test.*\", effect: \"network\"}}]\n");
+        for (bad, code) in [
+            (source.replace("x.test.*", "x.tes.*"), "F452"),
+            (source.replace("x.test.*", "x.Test.counted"), "F452"),
+            (source.replace("x.test.counted", "x.other.counted"), "F802"),
+            (source.replace("\" ok \"", "42"), "F451"),
+        ] {
+            let doc = fct_parser::parse_document(&bad).unwrap();
+            let err = checker.validate(&doc).unwrap_err();
+            assert!(err.to_string().starts_with(code), "{bad}: {err}");
+        }
+        for matcher in ["x.test.*", "x.test.counted"] {
+            let doc = fct_parser::parse_document(&source.replace("x.test.*", matcher)).unwrap();
+            checker.validate(&doc).unwrap();
+            let mut engine = RDagEngine::new();
+            engine.build(&doc).unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let mut ctx = counted_context(ExecutionMode::Exec, TrustLevel::Bounded, &calls);
+            engine.execute(&mut ctx).unwrap();
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+            assert_eq!(
+                ctx.get_variable("answer"),
+                Some(&ValueNode::String("ok".into()))
+            );
+            let event = &ctx.guard_decisions[0];
+            assert_eq!(event.name, "x.test.counted");
+            assert_eq!(event.policy_rule_id.as_deref(), Some("permit"));
+            assert_eq!(event.decision, "allowed");
+        }
+    }
+}
+
+#[test]
+fn host_catalog_and_policy_follow_the_selected_edition_without_aliases() {
+    use fct_ast::{Edition, LensSignatureProvider};
+    use fct_std::LensRegistryExt;
+    let mut checker = fct_validator::TypeChecker::new();
+    let mut adapter = fct_std::LensRegistry::new().into_signature_provider();
+    for edition in [
+        Edition::Legacy,
+        Edition::Preview,
+        Edition::Alpha10,
+        Edition::Preview,
+    ] {
+        let preview = edition == Edition::Preview;
+        let (name, other) = if preview {
+            ("x.fct.llm_call", "llm_call")
+        } else {
+            ("llm_call", "x.fct.llm_call")
+        };
+        adapter.select_edition(edition);
+        let registry = adapter.inner();
+        let mut cli = fct_ast::LensSignatureRegistry::with_standard_lenses();
+        cli.select_edition(edition);
+        if preview {
+            let keys = cli.lens_names();
+            assert_eq!(keys.len(), 18);
+            assert!(keys.iter().all(|key| registry.get(key).is_some()));
+            for local in ["filter", "join", "llm_call", "embedding", "rag_search"] {
+                assert!(cli.has_lens(&format!("x.fct.{local}")));
+                assert!(!cli.has_lens(local));
+            }
+            for unsupported in ["reduce", "to_string", "to_number"] {
+                assert!(!cli.has_lens(unsupported));
+            }
+        }
+        let names = registry.list_lenses();
+        assert_eq!(names.len(), 32);
+        assert_eq!(
+            names.iter().filter(|key| key.starts_with("x.fct.")).count(),
+            if preview { 19 } else { 0 }
+        );
+        for key in names {
+            assert_eq!(registry.get(&key).unwrap().signature().name, key);
+            assert_eq!(registry.get_metadata(&key).unwrap().name, key);
+            assert_eq!(adapter.get_signature(&key).unwrap().name, key);
+        }
+        assert!(registry.get(other).is_none());
+        assert!(!adapter.has_lens(other));
+        let source = format!("@meta\n  facet_version: \"{}\"\n@vars\n  answer: \"test\" |> {name}()\n@policy\n  deny: [{{op: \"lens_call\", name: \"{name}\"}}]\n",edition.version());
+        for (bad, code) in [
+            (
+                source.replace(&format!("{name}()"), &format!("{other}()")),
+                "F802",
+            ),
+            (
+                source.replace(&format!("\"{name}\""), &format!("\"{other}\"")),
+                "F452",
+            ),
+        ] {
+            let err = checker
+                .validate(&fct_parser::parse_document(&bad).unwrap())
+                .unwrap_err();
+            assert!(err.to_string().starts_with(code), "{bad}: {err}");
+        }
+        let doc = fct_parser::parse_document(&source).unwrap();
+        checker.validate(&doc).unwrap();
+        let mut ctx = ExecutionContext::new_with_mode(100, ExecutionMode::Exec);
+        let err = argument_engine(&source).execute(&mut ctx).unwrap_err();
+        assert!(err.to_string().contains("F454"));
+        assert_eq!(ctx.guard_decisions[0].name, name);
+        assert_eq!(ctx.guard_decisions[0].decision, "denied");
+        assert!(ctx.lens_cache.is_empty());
+    }
+}
+
+#[test]
 fn external_lenses_require_a_valid_effect_before_first_use() {
-    let engine = argument_engine("@vars\n  value: \"ok\" |> counted()\n@policy\n  allow: [{op: \"lens_call\", name: \"counted\"}]\n");
+    let engine = argument_engine("@vars\n  value: \"ok\" |> x.test.counted()\n@policy\n  allow: [{op: \"lens_call\", name: \"x.test.counted\"}]\n");
     for level in [TrustLevel::Bounded, TrustLevel::Volatile] {
         for effect in [
             None,
@@ -594,7 +783,8 @@ fn external_lenses_require_a_valid_effect_before_first_use() {
             let mut ctx = ExecutionContext::new_with_mode(1000, ExecutionMode::Exec);
             let calls = Arc::new(AtomicUsize::new(0));
             ctx.lens_registry
-                .register(Box::new(CountingLens(level, Arc::clone(&calls), effect)));
+                .register(Box::new(CountingLens(level, Arc::clone(&calls), effect)))
+                .unwrap();
             let result = engine.execute(&mut ctx);
             if effect == Some("x.store.put") {
                 result.unwrap();
@@ -618,9 +808,9 @@ fn pure_lens_modes_never_dispatch_and_record_volatile_denials() {
     use sha2::{Digest, Sha256};
     let doc = fct_parser::parse_document(
         r#"@vars
-  answer: "hello" |> counted()
+  answer: "hello" |> x.test.counted()
 @policy
-  allow: [{ op: "lens_call", name: "counted", effect: "network" }]
+  allow: [{ op: "lens_call", name: "x.test.counted", effect: "network" }]
 "#,
     )
     .unwrap();
@@ -633,13 +823,15 @@ fn pure_lens_modes_never_dispatch_and_record_volatile_denials() {
         (TrustLevel::Volatile, true),
     ] {
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Pure);
-        ctx.lens_registry.register(Box::new(CountingLens(
-            level,
-            Arc::clone(&calls),
-            Some("network"),
-        )));
+        ctx.lens_registry
+            .register(Box::new(CountingLens(
+                level,
+                Arc::clone(&calls),
+                Some("network"),
+            )))
+            .unwrap();
         let input = serde_json::json!({
-            "lens":{"name":"counted","version":"1"}, "input":"hello","args":[],"named_args":{},
+            "lens":{"name":"x.test.counted","version":"1"}, "input":"hello","args":[],"named_args":{},
             "facet_version":"2.1.3","host_profile_id":ctx.host_profile_id,
         });
         let key = format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap()));
@@ -653,7 +845,7 @@ fn pure_lens_modes_never_dispatch_and_record_volatile_denials() {
             assert_eq!(ctx.guard_decisions.len(), 1);
             let event = &ctx.guard_decisions[0];
             assert_eq!(event.op, "lens_call");
-            assert_eq!(event.name, "counted");
+            assert_eq!(event.name, "x.test.counted");
             assert_eq!(event.decision, "denied");
             assert_eq!(event.mode, "pure");
             assert_eq!(event.effect_class.as_deref(), Some("network"));
@@ -675,11 +867,13 @@ fn counted_context(
     calls: &Arc<AtomicUsize>,
 ) -> ExecutionContext {
     let mut ctx = ExecutionContext::new_with_mode(1_000, mode);
-    ctx.lens_registry.register(Box::new(CountingLens(
-        level,
-        Arc::clone(calls),
-        Some("network"),
-    )));
+    ctx.lens_registry
+        .register(Box::new(CountingLens(
+            level,
+            Arc::clone(calls),
+            Some("network"),
+        )))
+        .unwrap();
     ctx
 }
 
@@ -694,9 +888,9 @@ fn argument_engine(source: &str) -> RDagEngine {
 fn edition_isolates_lens_cache_and_guard_input_even_for_identical_values() {
     use sha2::{Digest, Sha256};
     let source = r#"@vars
-  answer: "hello" |> counted()
+  answer: "hello" |> x.test.counted()
 @policy
-  allow: [{ op: "lens_call", name: "counted", effect: "network" }]
+  allow: [{ op: "lens_call", name: "x.test.counted", effect: "network" }]
 "#;
     let calls = Arc::new(AtomicUsize::new(0));
     let mut old = counted_context(ExecutionMode::Exec, TrustLevel::Bounded, &calls);
@@ -729,7 +923,7 @@ fn edition_isolates_lens_cache_and_guard_input_even_for_identical_values() {
         let mut new = counted_context(ExecutionMode::Exec, TrustLevel::Bounded, &calls);
         active.execute(&mut new).unwrap();
         let input = serde_json::json!({
-            "lens":{"name":"counted","version":"1"}, "input":"hello","args":[],"named_args":{},
+            "lens":{"name":"x.test.counted","version":"1"}, "input":"hello","args":[],"named_args":{},
             "facet_version":edition,"host_profile_id":new.host_profile_id,
         });
         let key = format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap()));
@@ -747,14 +941,14 @@ fn edition_isolates_lens_cache_and_guard_input_even_for_identical_values() {
 #[test]
 fn denied_outer_lens_never_evaluates_an_allowed_bounded_argument() {
     for arg in [
-        r#""inner" |> counted()"#,
-        r#"key=[{nested: "inner" |> counted()}]"#,
+        r#""inner" |> x.test.counted()"#,
+        r#"key=[{nested: "inner" |> x.test.counted()}]"#,
     ] {
         let engine = argument_engine(&format!(
             r#"@vars
   answer: "hello" |> llm_call({arg})
 @policy
-  allow: [{{ op: "lens_call", name: "counted", effect: "network" }}]
+  allow: [{{ op: "lens_call", name: "x.test.counted", effect: "network" }}]
 "#
         ));
         let calls = Arc::new(AtomicUsize::new(0));
@@ -774,14 +968,14 @@ fn denied_outer_lens_never_evaluates_an_allowed_bounded_argument() {
 #[test]
 fn guarded_arguments_use_materialized_values_for_hash_cache_and_gas() {
     // RFC 0006: independent digests computed in facet-standard.
-    let alpha = "021f7b413041cd9941041fe435a3eae1a18753af89c2784267e5f0071c2007f8";
-    let beta = "afbc9beef7f6d7fd0248db40d716c9ecd3f20f15cc15b78fa825e829a5055d80";
+    let alpha = "ce7954ee8997271918e8231b5a7145399e7c1b56732521cd8e2bf64416e81ac8";
+    let beta = "58b91ea835dc2aec688fe6219b52fdd40c5cef6546f0c2c43350757985780edf";
     let engine = argument_engine(
         r#"@vars
-  answer: "hello" |> counted($query |> trim(), tags=[{name: $query |> trim()}])
+  answer: "hello" |> x.test.counted($query |> trim(), tags=[{name: $query |> trim()}])
   query: @input(type="string")
 @policy
-  allow: [{op: "lens_call", name: "counted", effect: "network"}]
+  allow: [{op: "lens_call", name: "x.test.counted", effect: "network"}]
 "#,
     );
     let calls = Arc::new(AtomicUsize::new(0));
@@ -823,9 +1017,9 @@ fn variable_argument_does_not_alias_a_different_pure_cache_entry() {
     let engine = argument_engine(
         r#"@vars
   value: @input(type="string")
-  result: "hello" |> counted(name=$value)
+  result: "hello" |> x.test.counted(name=$value)
 @policy
-  allow: [{op: "lens_call", name: "counted"}]
+  allow: [{op: "lens_call", name: "x.test.counted"}]
 "#,
     );
     let calls = Arc::new(AtomicUsize::new(0));
@@ -867,13 +1061,13 @@ fn nested_calls_have_independent_permissions_and_pure_mode_checks() {
             "llm_call"
         };
         let allow = if grant {
-            r#", {op:"lens_call", name:"counted"}"#
+            r#", {op:"lens_call", name:"x.test.counted"}"#
         } else {
             ""
         };
         let engine = argument_engine(&format!(
             r#"@vars
-  result: "hello" |> {outer}("inner" |> counted())
+  result: "hello" |> {outer}("inner" |> x.test.counted())
 @policy
   allow: [{{op:"lens_call", name:"llm_call"}}{allow}]
 "#
@@ -887,14 +1081,14 @@ fn nested_calls_have_independent_permissions_and_pure_mode_checks() {
             assert!(ctx.lens_cache.is_empty());
             assert!(!ctx.variables.contains_key("result"));
             if code != "F803" {
-                assert_eq!(ctx.guard_decisions[0].name, "counted");
+                assert_eq!(ctx.guard_decisions[0].name, "x.test.counted");
                 assert_eq!(ctx.guard_decisions[0].error_code.as_deref(), Some(code));
             }
         } else {
             result.unwrap();
             assert_eq!(calls.load(Ordering::Relaxed), 1);
             assert_eq!(ctx.guard_decisions.len(), 2);
-            assert_eq!(ctx.guard_decisions[0].name, "counted");
+            assert_eq!(ctx.guard_decisions[0].name, "x.test.counted");
             assert_eq!(ctx.guard_decisions[1].name, "llm_call");
             assert!(
                 matches!(&ctx.variables["result"], ValueNode::String(s) if s.contains("'inner'"))
@@ -912,8 +1106,8 @@ fn layout_has_no_unguarded_route_into_bounded_lenses() {
         let ctx = counted_context(mode, TrustLevel::Bounded, &calls);
         let model = TokenBoxModel::new(4);
         for (source, allowed) in [
-            ("counted()", false),
-            (r#"default(value="x" |> counted())"#, false),
+            ("x.test.counted()", false),
+            (r#"default(value="x" |> x.test.counted())"#, false),
             (r#"replace(" X " |> trim(), "")"#, true),
         ] {
             let doc = fct_parser::parse_document(&format!("@vars\n  compress: \"\" |> {source}\n"))
@@ -948,34 +1142,36 @@ fn layout_has_no_unguarded_route_into_bounded_lenses() {
 fn lens_guard_requires_a_name_and_evaluates_only_active_conditions() {
     for (rule, code) in [
         ("", Some("F455")),
-        (r#", name: "counted", when: $absent"#, Some("F455")),
+        (r#", name: "x.test.counted", when: $absent"#, Some("F455")),
         (
-            r#", name: "counted", when: {all: [false, $absent]}"#,
+            r#", name: "x.test.counted", when: {all: [false, $absent]}"#,
             Some("F454"),
         ),
         (
-            r#", name: "counted", when: {any: [true, $absent]}, unless: false"#,
+            r#", name: "x.test.counted", when: {any: [true, $absent]}, unless: false"#,
             None,
         ),
-        (r#", name: "counted", unless: true"#, Some("F454")),
+        (r#", name: "x.test.counted", unless: true"#, Some("F454")),
         (
-            r#", name: "counted", unless: {all: [false, $absent]}"#,
+            r#", name: "x.test.counted", unless: {all: [false, $absent]}"#,
             None,
         ),
-        (r#", name: "counted", effect: "read""#, Some("F454")),
+        (r#", name: "x.test.counted", effect: "read""#, Some("F454")),
     ] {
         let doc = fct_parser::parse_document(&format!(
-            "@vars\n  answer: \"hello\" |> counted()\n@policy\n  allow: [{{op: \"lens_call\"{rule}}}]\n"
+            "@vars\n  answer: \"hello\" |> x.test.counted()\n@policy\n  allow: [{{op: \"lens_call\"{rule}}}]\n"
         )).unwrap();
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1000, ExecutionMode::Exec);
         let calls = Arc::new(AtomicUsize::new(0));
-        ctx.lens_registry.register(Box::new(CountingLens(
-            TrustLevel::Bounded,
-            Arc::clone(&calls),
-            Some("network"),
-        )));
+        ctx.lens_registry
+            .register(Box::new(CountingLens(
+                TrustLevel::Bounded,
+                Arc::clone(&calls),
+                Some("network"),
+            )))
+            .unwrap();
         let result = engine.execute(&mut ctx);
         assert_eq!(
             calls.load(Ordering::Relaxed),
@@ -1004,23 +1200,25 @@ fn guarded_lens_defaults_never_replace_an_explicit_allow() {
             ("defaults: { lens_call: true }", false),
             ("defaults: { lens_call: false }", false),
             (
-                r#"allow: [{ op: "lens_call", name: "counted", effect: "network" }]"#,
+                r#"allow: [{ op: "lens_call", name: "x.test.counted", effect: "network" }]"#,
                 true,
             ),
         ] {
             let doc = fct_parser::parse_document(&format!(
-                "@vars\n  answer: \"hello\" |> counted()\n@policy\n  {policy}\n"
+                "@vars\n  answer: \"hello\" |> x.test.counted()\n@policy\n  {policy}\n"
             ))
             .unwrap();
             let mut engine = RDagEngine::new();
             engine.build(&doc).unwrap();
             let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
             let calls = Arc::new(AtomicUsize::new(0));
-            ctx.lens_registry.register(Box::new(CountingLens(
-                level,
-                Arc::clone(&calls),
-                Some("network"),
-            )));
+            ctx.lens_registry
+                .register(Box::new(CountingLens(
+                    level,
+                    Arc::clone(&calls),
+                    Some("network"),
+                )))
+                .unwrap();
             let outcome = engine.execute(&mut ctx);
             assert_eq!(
                 calls.load(Ordering::Relaxed),

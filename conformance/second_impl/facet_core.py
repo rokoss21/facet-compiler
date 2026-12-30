@@ -42,8 +42,16 @@ PREVIEW_VERSION = "2.2.0-alpha.11"
 POLICY_VERSION = "1"
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-LENS_CALL = re.compile(rf"\|> *{IDENTIFIER.pattern}(?:\.{IDENTIFIER.pattern})*\(")
+FACET_OR_LENS = rf"(?:x\.{IDENTIFIER.pattern}\.)?{IDENTIFIER.pattern}"
+LENS_CALL = re.compile(rf"\|> *{FACET_OR_LENS}\(")
 NAMED_ARG = re.compile(rf"({IDENTIFIER.pattern}) *=")
+
+# Core checks references against the CLI catalog, but cannot run a lens.
+STANDARD_LENSES = {
+    "trim", "lowercase", "uppercase", "split", "replace", "indent", "json",
+    "keys", "values", "map", "sort_by", "default", "ensure_list",
+}
+HOST_LENSES = {"filter", "join", "llm_call", "embedding", "rag_search"}
 
 # §12: facets Core must support, plus the message facets.
 CORE_FACETS = {
@@ -467,7 +475,7 @@ def parse_document(source: str, base_dir: Path) -> tuple[list[Block], str]:
             blocks.append(Block(name=subgrammar.group(1), attributes={}, body={}))
             continue
 
-        match = re.match(r"@([A-Za-z_][A-Za-z0-9_.]*)(\((.*)\))?$", content)
+        match = re.fullmatch(rf"@({FACET_OR_LENS})(\((.*)\))?", content)
         if not match:
             raise FacetError("F003", f"malformed facet header: {content!r}")
         name = match.group(1)
@@ -731,8 +739,12 @@ def policy_condition(cond: Any, variables: dict[str, Any], reachable: bool = Tru
     return result
 
 
-def validate_policy(policy: dict, variables: dict) -> None:
+def validate_policy(policy: dict, variables: dict, edition: str) -> None:
     """Core checks the merged rules, but never dispatches or filters a call."""
+    if edition == PREVIEW_VERSION:
+        lenses = STANDARD_LENSES | {"x.fct." + name for name in HOST_LENSES}
+    else:
+        lenses = STANDARD_LENSES | HOST_LENSES | {"reduce", "to_string", "to_number"}
     if not isinstance(policy, dict) or policy.keys() - {"defaults", "allow", "deny"}:
         raise FacetError("F452", "invalid policy keys")
     if not isinstance(policy.get("defaults", {}), dict):
@@ -756,6 +768,14 @@ def validate_policy(policy: dict, variables: dict) -> None:
                     matcher = rule[field]
                     if not isinstance(matcher, str) or not re.fullmatch(r"[^\s*]+(?:\.\*)?", matcher):
                         raise FacetError("F452", "invalid policy matcher")
+            if op == "lens_call":
+                name = rule["name"]
+                if name.endswith(".*"):
+                    known = any(lens.startswith(name[:-1]) for lens in lenses)
+                else:
+                    known = name in lenses
+                if not known:
+                    raise FacetError("F452", "unknown lens matcher")
             for field in ("when", "unless"):
                 if field in rule:
                     policy_condition(rule[field], variables)
@@ -795,16 +815,15 @@ def render(
     budget = validate_context(merged_singleton(blocks, "context"), host_budget)
 
     variables = merged_singleton(blocks, "vars") or {}
+    edition = meta.get("facet_version", FACET_VERSION)
     policy = merged_singleton(blocks, "policy")
     policy_hash = None
     if policy is not None:
-        validate_policy(policy, variables)
+        validate_policy(policy, variables, edition)
         effective = strip_refs(policy)
         policy_hash = sha256_prefixed(
             jcs({"policy_version": POLICY_VERSION, "policy": effective}).encode("utf-8")
         )
-
-    edition = meta.get("facet_version", FACET_VERSION)
 
     # §18.1.2: system blocks, then user, then assistant; source order within each.
     messages = []

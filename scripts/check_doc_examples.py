@@ -122,6 +122,10 @@ def check_outputs(fct: str) -> None:
     run(compression.replace("[0-9]+", "ab"), failure="F452")
     label = run(snippet("08-lenses.md", "### Replacement in the review compiler"))
     expect("Preview replace", label[-1]["content"], "AX / BX")
+    joined = snippet("08-lenses.md", "## Host extension names")
+    expect("Preview join", run(joined)[0]["content"], "ONE TWO")
+    run(joined.replace("x.fct.join", "join"), failure="F802")
+    run(joined.replace('"two"', '2'), failure="F451")
     source = snippet(scenario, "# 16.")
     inputs = json.loads(snippet(scenario, "# 16.", "json"))
     expect("Support", json.loads(run(source, inputs)[-1]["content"]),

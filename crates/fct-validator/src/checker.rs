@@ -116,6 +116,8 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
     /// * `Err(ValidationError)` - Specific error with F4xx or F6xx error code and details
     pub fn validate(&mut self, doc: &FacetDocument) -> ValidationResult<()> {
         self.enforce_profile(doc)?;
+        self._lens_provider
+            .select_edition(crate::document_edition(doc)?);
 
         // Step 1: Validate imports (critical - stops on failure)
         self.validate_imports(doc)?;
@@ -433,6 +435,23 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         Ok(())
     }
 
+    fn infer_list_type(
+        items: &[ValueNode],
+        mut infer: impl FnMut(&ValueNode) -> ValidationResult<FacetType>,
+    ) -> ValidationResult<FacetType> {
+        let any = FacetType::Primitive(crate::types::PrimitiveType::Any);
+        let mut element = None;
+        for item in items {
+            // Check every expression, even after the element type widens.
+            let ty = infer(item)?;
+            element = Some(match element {
+                Some(previous) if previous != ty => any.clone(),
+                _ => ty,
+            });
+        }
+        Ok(FacetType::List(Box::new(element.unwrap_or(any))))
+    }
+
     fn infer_type(&self, value: &ValueNode) -> ValidationResult<FacetType> {
         match value {
             ValueNode::String(_) => Ok(FacetType::Primitive(crate::types::PrimitiveType::String)),
@@ -444,9 +463,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                 ScalarValue::Bool(_) => Ok(FacetType::Primitive(crate::types::PrimitiveType::Bool)),
                 ScalarValue::Null => Ok(FacetType::Primitive(crate::types::PrimitiveType::Null)),
             },
-            ValueNode::List(_) => Ok(FacetType::List(Box::new(FacetType::Primitive(
-                crate::types::PrimitiveType::Any,
-            )))),
+            ValueNode::List(items) => Self::infer_list_type(items, |item| self.infer_type(item)),
             ValueNode::Map(_) => Ok(FacetType::Map(Box::new(FacetType::Primitive(
                 crate::types::PrimitiveType::Any,
             )))),
@@ -689,14 +706,9 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                     .unwrap_or(FacetType::Primitive(crate::types::PrimitiveType::Any)))
             }
             ValueNode::Directive(_) => Ok(FacetType::Primitive(crate::types::PrimitiveType::Any)),
-            ValueNode::List(items) => {
-                for item in items {
-                    self.infer_pipeline_checked_type(item, location)?;
-                }
-                Ok(FacetType::List(Box::new(FacetType::Primitive(
-                    crate::types::PrimitiveType::Any,
-                ))))
-            }
+            ValueNode::List(items) => Self::infer_list_type(items, |item| {
+                self.infer_pipeline_checked_type(item, location)
+            }),
             ValueNode::Map(map) => {
                 for nested in map.values() {
                     self.infer_pipeline_checked_type(nested, location)?;
@@ -1775,8 +1787,8 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                     ));
                 }
 
-                if name.ends_with(".*") {
-                    if !known_lenses.iter().any(|lens| lens.starts_with(candidate)) {
+                if let Some(prefix) = name.strip_suffix('*') {
+                    if !known_lenses.iter().any(|lens| lens.starts_with(prefix)) {
                         return Err(Self::policy_err(
                             "Unknown lens matcher prefix in PolicyRule.name",
                             name,

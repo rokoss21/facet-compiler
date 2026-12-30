@@ -130,6 +130,46 @@ fn cli(source: &str, args: &[&str], error: Option<&str>) -> Value {
 }
 
 #[test]
+fn cli_preview_distinguishes_extension_names_from_mode_and_policy_errors() {
+    let source = r#"@meta
+  facet_version: "2.2.0-alpha.11"
+@vars
+  message: ["one", "two"] |> x.fct.join(" ") |> uppercase()
+@user
+  content: $message
+"#;
+    let run = cli(source, &["run", "--pure"], None);
+    assert_eq!(run["messages"][0]["content"], "ONE TWO");
+    let reference = source.replace(
+        "message: [\"one\", \"two\"]",
+        "words: [\"one\", \"two\"]\n  message: $words",
+    );
+    let run = cli(&reference, &["run", "--pure"], None);
+    assert_eq!(run["messages"][0]["content"], "ONE TWO");
+    for bad in [source, &reference] {
+        cli(&bad.replace("\"two\"", "2"), &["build"], Some("F451"));
+    }
+    for (name, code) in [
+        ("join", "F802"),
+        ("x.other.join", "F802"),
+        ("x.fct.join.extra", "F003"),
+    ] {
+        cli(&source.replace("x.fct.join", name), &["build"], Some(code));
+    }
+    let guarded = r#"@meta
+  facet_version: "2.2.0-alpha.11"
+@vars
+  message: "test" |> x.fct.llm_call()
+@policy
+  deny: [{op: "lens_call", name: "x.fct.*"}]
+@user
+  content: $message
+"#;
+    cli(guarded, &["run", "--pure"], Some("F803"));
+    cli(guarded, &["run", "--exec"], Some("F454"));
+}
+
+#[test]
 fn preview_replace_is_consistent_in_variables_messages_layout_and_tests() {
     let source = r#"@meta
   facet_version: "2.2.0-alpha.11"
@@ -243,7 +283,9 @@ fn edition_selection_preserves_an_explicit_host_registration() {
     assert_eq!(registry.get_metadata("replace").unwrap().version, "2");
     registry.select_edition(fct_ast::Edition::Legacy);
     assert_eq!(registry.get_metadata("replace").unwrap().version, "1");
-    registry.register(Box::new(fct_std::ReplaceLens));
+    registry
+        .override_builtin(Box::new(fct_std::ReplaceLens))
+        .unwrap();
     registry.select_edition(fct_ast::Edition::Preview);
     assert_eq!(registry.get_metadata("replace").unwrap().version, "1");
 }

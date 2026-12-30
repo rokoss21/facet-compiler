@@ -153,7 +153,7 @@ fn custom_cost_sees_evaluated_arguments_and_is_charged_before_entry() {
     impl Lens for Probe {
         fn signature(&self) -> LensSignature {
             LensSignature {
-                name: "probe".into(),
+                name: "x.test.probe".into(),
                 input_type: "string".into(),
                 output_type: "string".into(),
                 trust_level: TrustLevel::Pure,
@@ -184,10 +184,10 @@ fn custom_cost_sees_evaluated_arguments_and_is_charged_before_entry() {
     }
     let calls = Arc::new(AtomicUsize::new(0));
     let mut registry = LensRegistry::new();
-    registry.register(Box::new(Probe(calls.clone())));
+    registry.register(Box::new(Probe(calls.clone()))).unwrap();
     let doc = fct_parser::parse_document(
         r#"@user
-  content: "abc" |> probe(" p " |> trim(), k="q" |> uppercase())
+  content: "abc" |> x.test.probe(" p " |> trim(), k="q" |> uppercase())
 "#,
     )
     .unwrap();

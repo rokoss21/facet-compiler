@@ -115,8 +115,12 @@ A document cannot turn on a database or grant itself approval.
 For this example in `preview.facet`, run `facet-fct core --input preview.facet`.
 Core resolves literal references and reports the budget without packing.
 Hypervisor (`run`) enforces it. Before changing editions, review
-[compatibility](./docs/conformance/offline-review.md#version-decision) and
+[compatibility](./docs/conformance/offline-review.md#version-decision),
+[host lens names](./docs/08-lenses.md#host-extension-names) and
 [the change to replace()](./docs/08-lenses.md#replacement-in-the-review-compiler).
+In the review branch, alpha.11 uses `x.fct.join` rather than `join`.
+Use the same qualified name in calls and policy rules. Standard lenses
+such as `trim` do not change names.
 Rebuild edition-bound evidence; do not relabel old artifacts.
 
 ## Build and verify

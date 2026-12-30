@@ -81,6 +81,16 @@ fn identifier(input: SpanInput) -> ParseResult<String> {
     )(input)
 }
 
+fn facet_or_lens_name(input: SpanInput) -> ParseResult<String> {
+    let (input, name) = identifier(input)?;
+    if name == "x" && input.fragment().starts_with('.') {
+        let (input, (_, host, _, local)) =
+            tuple((char('.'), identifier, char('.'), identifier))(input)?;
+        return Ok((input, format!("x.{host}.{local}")));
+    }
+    Ok((input, name))
+}
+
 fn string_literal(input: SpanInput) -> ParseResult<String> {
     let (input, _) = char('"')(input)?;
     let mut collected = String::new();
@@ -556,7 +566,7 @@ fn lens_args(
 
 fn lens_call(input: SpanInput, depth: usize) -> ParseResult<LensCallNode> {
     let start = input;
-    let (input, name) = identifier(input)?;
+    let (input, name) = facet_or_lens_name(input)?;
     let (input, _) = char('(')(input)?;
     let (input, (args, kwargs)) = lens_args(input, depth)?;
     let (input, _) = space0(input)?;
@@ -1257,14 +1267,7 @@ fn interface_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<Functio
 fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
     let start_pos = input;
     let (input, _) = char('@')(input)?;
-    let (input, name) = identifier(input)?;
-    let (input, name) = if name == "x" && input.fragment().starts_with('.') {
-        let (input, (_, host, _, facet)) =
-            tuple((char('.'), identifier, char('.'), identifier))(input)?;
-        (input, format!("x.{host}.{facet}"))
-    } else {
-        (input, name)
-    };
+    let (input, name) = facet_or_lens_name(input)?;
     let (input, _) = space0(input)?;
 
     // Special-case @import "path"

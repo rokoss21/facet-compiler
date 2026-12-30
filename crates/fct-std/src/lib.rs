@@ -165,6 +165,42 @@ pub use lenses::{
 // LENS REGISTRY
 // ============================================================================
 
+/// Host implementations keep their behavior, gas and effects across editions.
+struct QualifiedLens(Box<dyn Lens>);
+
+impl Lens for QualifiedLens {
+    fn signature(&self) -> LensSignature {
+        let mut sig = self.0.signature();
+        sig.name = format!("x.fct.{}", sig.name);
+        sig
+    }
+
+    fn execute(
+        &self,
+        input: ValueNode,
+        args: Vec<ValueNode>,
+        kwargs: HashMap<String, ValueNode>,
+        ctx: &LensContext,
+    ) -> LensResult<ValueNode> {
+        self.0.execute(input, args, kwargs, ctx)
+    }
+
+    fn version(&self) -> &'static str {
+        self.0.version()
+    }
+    fn effect_class(&self) -> Option<&'static str> {
+        self.0.effect_class()
+    }
+    fn gas_cost(
+        &self,
+        input: &ValueNode,
+        args: &[ValueNode],
+        kwargs: &HashMap<String, ValueNode>,
+    ) -> usize {
+        self.0.gas_cost(input, args, kwargs)
+    }
+}
+
 /// Registry holding all available lenses
 pub struct LensRegistry {
     lenses: HashMap<String, Box<dyn Lens>>,
@@ -182,53 +218,68 @@ impl LensRegistry {
             custom_trim: false,
         };
 
-        // Register string lenses
-        registry.lenses.insert("trim".into(), Box::new(TrimLens));
-        registry.register(Box::new(LowercaseLens));
-        registry.register(Box::new(UppercaseLens));
-        registry.register(Box::new(SplitLens));
-        registry.select_edition(fct_ast::Edition::Legacy);
-        registry.register(Box::new(IndentLens));
-        registry.register(Box::new(CapitalizeLens));
-        registry.register(Box::new(ReverseLens));
-        registry.register(Box::new(SubstringLens));
-
-        // Register list lenses
-        registry.register(Box::new(MapLens));
-        registry.register(Box::new(FilterLens));
-        registry.register(Box::new(SortByLens));
-        registry.register(Box::new(EnsureListLens));
-        registry.register(Box::new(FirstLens));
-        registry.register(Box::new(LastLens));
-        registry.register(Box::new(NthLens));
-        registry.register(Box::new(SliceLens));
-        registry.register(Box::new(LengthLens));
-        registry.register(Box::new(UniqueLens));
-        registry.register(Box::new(JoinLens));
-
-        // Register map lenses
-        registry.register(Box::new(KeysLens));
-        registry.register(Box::new(ValuesLens));
-
-        // Register utility lenses
-        registry.register(Box::new(DefaultLens));
-        registry.register(Box::new(JsonLens));
-        registry.register(Box::new(JsonParseLens));
-        registry.register(Box::new(UrlEncodeLens));
-        registry.register(Box::new(UrlDecodeLens));
-        registry.register(Box::new(HashLens));
-        registry.register(Box::new(TemplateLens));
-
-        // Register Level 1 lenses (Bounded External)
-        registry.register(Box::new(LlmCallLens));
-        registry.register(Box::new(EmbeddingLens));
-        registry.register(Box::new(RagSearchLens));
-
+        // Appendix A. replace() is edition-specific.
+        registry.insert_builtin(Box::new(TrimLens));
+        registry.insert_builtin(Box::new(LowercaseLens));
+        registry.insert_builtin(Box::new(UppercaseLens));
+        registry.insert_builtin(Box::new(SplitLens));
+        registry.insert_builtin(Box::new(IndentLens));
+        registry.insert_builtin(Box::new(MapLens));
+        registry.insert_builtin(Box::new(SortByLens));
+        registry.insert_builtin(Box::new(EnsureListLens));
+        registry.insert_builtin(Box::new(KeysLens));
+        registry.insert_builtin(Box::new(ValuesLens));
+        registry.insert_builtin(Box::new(DefaultLens));
+        registry.insert_builtin(Box::new(JsonLens));
+        registry.install_host_catalog(false);
+        registry.insert_builtin(Box::new(ReplaceLens));
         registry
+    }
+
+    fn insert_builtin(&mut self, lens: Box<dyn Lens>) {
+        self.lenses.insert(lens.signature().name, lens);
+    }
+
+    fn install_host_catalog(&mut self, preview: bool) {
+        let catalog: [Box<dyn Lens>; 19] = [
+            Box::new(CapitalizeLens),
+            Box::new(ReverseLens),
+            Box::new(SubstringLens),
+            Box::new(FilterLens),
+            Box::new(FirstLens),
+            Box::new(LastLens),
+            Box::new(NthLens),
+            Box::new(SliceLens),
+            Box::new(LengthLens),
+            Box::new(UniqueLens),
+            Box::new(JoinLens),
+            Box::new(JsonParseLens),
+            Box::new(UrlEncodeLens),
+            Box::new(UrlDecodeLens),
+            Box::new(HashLens),
+            Box::new(TemplateLens),
+            Box::new(LlmCallLens),
+            Box::new(EmbeddingLens),
+            Box::new(RagSearchLens),
+        ];
+        for lens in catalog {
+            let local = lens.signature().name;
+            if preview {
+                self.lenses.remove(&local);
+                self.insert_builtin(Box::new(QualifiedLens(lens)));
+            } else {
+                self.lenses.remove(&format!("x.fct.{local}"));
+                self.insert_builtin(lens);
+            }
+        }
     }
 
     /// Bind built-ins to the resolved entry edition, preserving host registrations.
     pub fn select_edition(&mut self, edition: fct_ast::Edition) {
+        let preview = edition == fct_ast::Edition::Preview;
+        if preview != (self.edition == fct_ast::Edition::Preview) {
+            self.install_host_catalog(preview);
+        }
         self.edition = edition;
         if !self.custom_replace {
             let replacement: Box<dyn Lens> = match edition {
@@ -239,14 +290,28 @@ impl LensRegistry {
         }
     }
 
-    pub fn register(&mut self, lens: Box<dyn Lens>) {
-        let sig = lens.signature();
-        if sig.name == "replace" {
-            self.custom_replace = true;
-        } else if sig.name == "trim" {
-            self.custom_trim = true;
+    /// Register a host extension, never a replacement or an alias.
+    pub fn register(&mut self, lens: Box<dyn Lens>) -> Result<(), &'static str> {
+        let name = lens.signature().name;
+        fct_ast::lens_signatures::check_host_lens_name(&name)?;
+        if self.lenses.contains_key(&name) {
+            return Err("X.fct.LENS_NAME: duplicate registration");
         }
-        self.lenses.insert(sig.name, lens);
+        self.lenses.insert(name, lens);
+        Ok(())
+    }
+
+    /// Explicit native instrumentation of existing built-ins, not extension registration.
+    /// Overridden handlers are never admitted as verified preview strategies.
+    pub fn override_builtin(&mut self, lens: Box<dyn Lens>) -> Result<(), &'static str> {
+        let name = lens.signature().name;
+        match name.as_str() {
+            "replace" => self.custom_replace = true,
+            "trim" => self.custom_trim = true,
+            _ => return Err("X.fct.LENS_NAME: expected trim or replace"),
+        }
+        self.lenses.insert(name, lens);
+        Ok(())
     }
 
     pub fn get(&self, name: &str) -> Option<&dyn Lens> {

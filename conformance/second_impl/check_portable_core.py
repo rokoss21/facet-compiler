@@ -116,7 +116,13 @@ def policy_cases(binary, path, edition):
         check(binary, path, edition, {"id": "effective-policy-" + flag, "messages": [], "budget": 4096,
               "source": variables + '@import "rules.facet"\n' + overlay,
               "resolved": variables + base + overlay, "policy_hash": "sha256:" + sha256(envelope).hexdigest()})
+    preview = edition == "2.2.0-alpha.11"
     cases = [
+        ('{op: "lens_call", name: "llm_call"}', "F452" if preview else None),
+        ('{op: "lens_call", name: "x.fct.llm_call"}', None if preview else "F452"),
+        ('{op: "lens_call", name: "x.fct.*"}', None if preview else "F452"),
+        ('{op: "lens_call", name: "x.fc.*"}', "F452"),
+        ('{op: "lens_call", name: "x.Fct.join"}', "F452"),
         ('{op: "message_emit", when: {any: [true, $missing]}}', None),
         ('{op: "message_emit", unless: {all: [false, $flags.absent]}}', None),
         ('{op: "message_emit", when: $flags.absent}', "F405"),
@@ -164,6 +170,12 @@ def profile_cases(binary, path, edition):
         ('@import "https://invalid/%private"\n', "F601"),
         ('@vars\n  root: true\n  cfg: {nested: [$root]}\n', "F801"),
         ('@vars\n  cfg: {nested: ["x" |> trim() |> uppercase()]}\n', "F801"),
+        ('@vars\n  cfg: {nested: ["x" |> x._Acme2.trim() |> trim()]}\n', "F801"),
+        ('@vars\n  cfg: "x" |> x.demo()\n', "F003"),
+        ('@vars\n  cfg: "x" |> a.b.trim()\n', "F003"),
+        ('@vars\n  cfg: "x" |> x.demo.trim.extra()\n', "F003"),
+        ('@x.demo\n  title: "bad"\n', "F003"),
+        ('@x.demo.log.extra\n  title: "bad"\n', "F003"),
         ('@vars\n  cfg: ["x" |> replace(pattern=")", replacement="(")]\n', "F801"),
         ('@vars\n  cfg: {x: null |> default("x" |> trim())}\n', "F801"),
         ('@vars\n  cfg: @input(type="string", default=")") |> trim()\n', "F801"),

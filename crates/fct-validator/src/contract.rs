@@ -6,13 +6,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
-pub(crate) fn is_identifier(s: &str) -> bool {
-    let mut chars = s.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
+pub(crate) use fct_ast::lens_signatures::is_identifier;
 
 pub fn is_valid_effect_class(effect: &str) -> bool {
     if matches!(
@@ -21,11 +15,7 @@ pub fn is_valid_effect_class(effect: &str) -> bool {
     ) {
         return true;
     }
-    let mut parts = effect.split('.');
-    parts.next() == Some("x")
-        && parts.next().is_some_and(is_identifier)
-        && parts.next().is_some_and(is_identifier)
-        && parts.next().is_none()
+    fct_ast::lens_signatures::is_extension_name(effect)
 }
 
 fn invalid(reason: &str, location: &str) -> ValidationError {
