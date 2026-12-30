@@ -1,4 +1,88 @@
 {
+  "c510323f46f974d5": {
+    "tests": [
+      "profile_input_tests::core_distinguishes_computed_values_from_malformed_syntax",
+      "profile_tests::core_profile_accepts_literal_vars",
+      "profile_tests::core_profile_rejects_non_literal_vars",
+      "profile_tests::core_profile_rejects_input_directive_in_vars",
+      "profile_tests::core_profile_rejects_pipeline_in_vars"
+    ]
+  },
+  "01077271086a2e18": {
+    "tests": [
+      "profile_input_tests::core_type_checks_and_hashes_policy_without_execution",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "e63aa65e72753d0e": {
+    "tests": [
+      "profile_input_tests::core_distinguishes_computed_values_from_malformed_syntax",
+      "profile_tests::core_profile_rejects_interface",
+      "profile_tests::core_profile_rejects_test_block",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "408494af8fc662fb": {
+    "tests": [
+      "profile_input_tests::meta_keys_reject_c0_and_delete_but_allow_namespaced_unicode",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "17ab6bfc6f2ea068": {
+    "tests": [
+      "profile_input_tests::meta_keys_reject_c0_and_delete_but_allow_namespaced_unicode",
+      "facet_semantics_tests::meta_allows_namespaced_string_keys",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "bd96a32d6fda398a": {
+    "tests": [
+      "profile_input_tests::host_profile_and_budget_are_stable_without_context"
+    ]
+  },
+  "0d2146ca3da84b52": {
+    "tests": [
+      "profile_input_tests::host_profile_and_budget_are_stable_without_context"
+    ]
+  },
+  "e9c9e9e6bf816e30": {
+    "tests": [
+      "profile_input_tests::host_profile_and_budget_are_stable_without_context"
+    ]
+  },
+  "db1c8cde5aba1110": {
+    "tests": [
+      "profile_input_tests::host_profile_and_budget_are_stable_without_context"
+    ]
+  },
+  "a8341c23173baefb": {
+    "tests": [
+      "profile_input_tests::typed_when_paths_gate_before_layout_and_guard",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "6d2c6a952c2ee5d0": {
+    "tests": [
+      "profile_input_tests::core_distinguishes_computed_values_from_malformed_syntax",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "c78518f4b4b8e4b3": {
+    "tests": [
+      "profile_input_tests::runtime_input_defaults_only_apply_to_absent_values"
+    ]
+  },
+  "f7f3bde7ea3d9f5c": {
+    "tests": [
+      "profile_input_tests::required_nullable_input_distinguishes_null_from_missing"
+    ]
+  },
+  "0053fd3b41e25b46": {
+    "tests": [
+      "profile_input_tests::numeric_variable_segments_are_not_list_access",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
   "1d67898af1f0c065": {
     "tests": [
       "guard_defaults_tests::external_lenses_require_a_valid_effect_before_first_use"
@@ -1083,6 +1167,7 @@
   "b6c4f022deeb035d": {
     "tests": [
       "error_catalog_matrix_tests::matrix_f901_critical_overflow",
+      "profile_input_tests::zero_budget_retains_empty_sections_not_dropped_sections",
       "spec_conformance_regressions::min_larger_than_content_cannot_exceed_budget"
     ],
     "note": "§11.2 critical sections survive; overflowing critical load raises F901"

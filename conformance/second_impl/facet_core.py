@@ -41,6 +41,8 @@ PREVIEW_VERSION = "2.2.0-alpha.11"
 POLICY_VERSION = "1"
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+LENS_CALL = re.compile(rf"\|> *{IDENTIFIER.pattern}(?:\.{IDENTIFIER.pattern})*\(")
+NAMED_ARG = re.compile(rf"({IDENTIFIER.pattern}) *=")
 
 # §12: facets Core must support, plus the message facets.
 CORE_FACETS = {
@@ -150,14 +152,27 @@ def parse_value(text: str) -> Any:
     """Parse one right-hand-side value."""
     value, index = parse_value_at(text, 0)
     rest = text[index:].strip()
-    if rest.startswith("|>"):
-        return Pipeline(text.strip())
     if rest:
         raise FacetError("F003", f"trailing characters in value: {rest!r}")
     return value
 
 
 def parse_value_at(text: str, index: int) -> tuple[Any, int]:
+    start = index
+    value, index = parse_atom(text, index)
+    while True:
+        while index < len(text) and text[index] == " ":
+            index += 1
+        if not text.startswith("|>", index):
+            return value, index
+        call = LENS_CALL.match(text, index)
+        if not call:
+            raise FacetError("F003", "expected lens call")
+        _, index = parse_arguments(text, call.end(), attributes=False)
+        value = Pipeline(text[start:index].strip())
+
+
+def parse_atom(text: str, index: int) -> tuple[Any, int]:
     while index < len(text) and text[index] == " ":
         index += 1
     if index >= len(text):
@@ -177,23 +192,12 @@ def parse_value_at(text: str, index: int) -> tuple[Any, int]:
         if re.match(r"\.[0-9]", text[index + match.end():]):
             raise FacetError("F452", "numeric variable indexing")
         return VarRef(match.group(1)), index + match.end()
-    if text.startswith("@input", index):
-        # A directive-expression (§5.6); Core rejects it in @vars (§2.1.1).
-        depth = 0
-        cursor = index
-        while cursor < len(text):
-            if text[cursor] == "(":
-                depth += 1
-            elif text[cursor] == ")":
-                depth -= 1
-                if depth == 0:
-                    cursor += 1
-                    break
-            cursor += 1
-        return Pipeline(text[index:cursor].strip()), cursor
+    if text.startswith("@input(", index):
+        _, end = parse_arguments(text, index + len("@input("), attributes=True)
+        return Pipeline(text[index:end]), end
 
     end = index
-    while end < len(text) and text[end] not in ",]}\n" and not text.startswith(" |>", end):
+    while end < len(text) and text[end] not in ",]})\n" and not text.startswith(" |>", end):
         end += 1
     return parse_scalar(text[index:end].strip()), end
 
@@ -266,33 +270,41 @@ class Block:
     body: Any = field(default_factory=dict)
 
 
-def parse_attributes(text: str) -> dict[str, Any]:
-    """§5.1.1 `@facet(k=v, ...)` with atom values only."""
-    out: dict[str, Any] = {}
-    if "{{" in text or "}}" in text:
-        raise FacetError("F402", "attribute interpolation is forbidden")
-    index = 0
-    while index < len(text):
-        while index < len(text) and text[index] in " ,":
-            index += 1
-        if index >= len(text):
-            break
-        match = IDENTIFIER.match(text, index)
-        if not match:
-            raise FacetError("F003", "invalid attribute name")
-        key, index = match.group(0), match.end()
+def parse_arguments(text: str, index: int, *, attributes: bool) -> tuple[dict[str, Any], int]:
+    """Parse through the closing parenthesis, without executing lens calls."""
+    out = {}
+    while index < len(text) and text[index] == " ":
+        index += 1
+    if text.startswith(")", index):
+        return out, index + 1
+    while True:
+        named = NAMED_ARG.match(text, index)
+        if attributes and not named:
+            raise FacetError("F003", "expected a named attribute")
+        value, index = parse_value_at(text, named.end() if named else index)
+        if attributes and isinstance(value, (list, dict, Pipeline)):
+            raise FacetError("F003", "expected attribute atom")
+        if attributes and isinstance(value, str) and ("{{" in value or "}}" in value):
+            raise FacetError("F402", "attribute interpolation is forbidden")
+        if named:
+            out[named.group(1)] = value
+        if text.startswith(")", index):
+            return out, index + 1
+        if not text.startswith(",", index):
+            raise FacetError("F003", "expected ',' or ')'")
+        index += 1
         while index < len(text) and text[index] == " ":
             index += 1
-        if index >= len(text) or text[index] != "=":
-            raise FacetError("F003", "expected '=' in attribute")
-        index += 1
-        value, index = parse_value_at(text, index)
-        if isinstance(value, (list, dict, Pipeline)):
-            raise FacetError("F003", "expected attribute atom")
-        if isinstance(value, str) and ("{{" in value or "}}" in value):
-            raise FacetError("F402", "attribute interpolation is forbidden")
-        out[key] = value
-    return out
+
+
+def parse_attributes(text: str) -> dict[str, Any]:
+    """§5.1.1 `@facet(k=v, ...)` with atom values only."""
+    if "{{" in text or "}}" in text:
+        raise FacetError("F402", "attribute interpolation is forbidden")
+    attrs, end = parse_arguments(text + ")", 0, attributes=True)
+    if end != len(text) + 1:
+        raise FacetError("F003", "unexpected text after attributes")
+    return attrs
 
 
 def strip_comment_lines(source: str) -> list[tuple[int, str]]:
@@ -588,8 +600,8 @@ def merged_singleton(blocks: list[Block], name: str) -> dict[str, Any] | None:
         if block.name != name:
             continue
         field = block.attributes.get("key", field)
-        if name == "policy" and not isinstance(block.body, dict):
-            raise FacetError("F452", "expected policy map")
+        if not isinstance(block.body, dict):
+            raise FacetError("F452", f"expected @{name} map")
         body = block.body or {}
         if name == "policy" and merged:
             body = dict(body)
@@ -711,6 +723,25 @@ def validate_policy(policy: dict, variables: dict) -> None:
                     policy_condition(rule[field], variables)
 
 
+def validate_context(context: dict[str, Any] | None, host_budget: int) -> int:
+    if context is None:
+        return host_budget
+    budget = context.get("budget")
+    if set(context) - {"budget", "defaults"} or type(budget) is not int or budget < 0:
+        raise FacetError("F452", "expected @context with non-negative integer budget")
+    defaults = context.get("defaults", {})
+    if not isinstance(defaults, dict):
+        raise FacetError("F452", "expected @context.defaults map")
+    for key, value in defaults.items():
+        if key in ("min", "priority"):
+            valid = type(value) is int
+        else:
+            valid = key in ("grow", "shrink") and type(value) in (int, float)
+        if not valid or value < 0:
+            raise FacetError("F452", "invalid layout default")
+    return budget
+
+
 def render(
     blocks: list[Block],
     resolved_source: str,
@@ -719,8 +750,11 @@ def render(
     host_budget: int,
 ) -> dict[str, Any]:
     """Phase 5 (§18.1). Core emits no tools: `@interface` is out of profile."""
-    context = merged_singleton(blocks, "context") or {}
-    budget = context.get("budget", host_budget)
+    meta = merged_singleton(blocks, "meta") or {}
+    for key, value in meta.items():
+        if re.search(r"[\x00-\x1f\x7f]", key) or isinstance(value, (VarRef, Pipeline, list, dict)):
+            raise FacetError("F452", "invalid @meta key or non-atomic value")
+    budget = validate_context(merged_singleton(blocks, "context"), host_budget)
 
     variables = merged_singleton(blocks, "vars") or {}
     policy = merged_singleton(blocks, "policy")
@@ -732,7 +766,7 @@ def render(
             jcs({"policy_version": POLICY_VERSION, "policy": effective}).encode("utf-8")
         )
 
-    edition = (merged_singleton(blocks, "meta") or {}).get("facet_version", FACET_VERSION)
+    edition = meta.get("facet_version", FACET_VERSION)
 
     # §18.1.2: system blocks, then user, then assistant; source order within each.
     messages = []

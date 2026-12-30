@@ -1280,14 +1280,17 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
             ValueNode::Scalar(ScalarValue::Bool(_)) => Ok(()),
             ValueNode::Variable(var_ref) => {
                 let base = var_ref.split('.').next().unwrap_or(var_ref);
-                let declared_type = self
-                    .variables
-                    .get(base)
-                    .cloned()
-                    .or_else(|| self.var_types.get(base).map(|decl| decl.var_type.clone()))
-                    .ok_or_else(|| ValidationError::VariableNotFound {
-                        var: base.to_string(),
-                    })?;
+                let declared_type = resolve_variable_type(self, var_ref).ok_or_else(|| {
+                    if self.variables.contains_key(base) || self.var_types.contains_key(base) {
+                        ValidationError::InvalidVariablePath {
+                            path: var_ref.clone(),
+                        }
+                    } else {
+                        ValidationError::VariableNotFound {
+                            var: base.to_string(),
+                        }
+                    }
+                })?;
 
                 let is_bool_like = matches!(
                     declared_type,

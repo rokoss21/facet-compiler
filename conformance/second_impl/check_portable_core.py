@@ -126,6 +126,49 @@ def policy_cases(binary, path, edition):
     return 2 + len(cases)
 
 
+def profile_cases(binary, path, edition):
+    # §2.1.1: parse the full expression before applying the Core restriction.
+    errors = [
+        ('@vars\n  root: true\n  cfg: {nested: [$root]}\n', "F801"),
+        ('@vars\n  cfg: {nested: ["x" |> trim() |> uppercase()]}\n', "F801"),
+        ('@vars\n  cfg: ["x" |> replace(pattern=")", replacement="(")]\n', "F801"),
+        ('@vars\n  cfg: {x: null |> default("x" |> trim())}\n', "F801"),
+        ('@vars\n  cfg: @input(type="string", default=")") |> trim()\n', "F801"),
+        ('@vars\n  value: "x" |>\n', "F003"),
+        ('@vars\n  value: ["x" |> trim(]\n', "F003"),
+        ('@vars\n  value: "x" |> trim\n', "F003"),
+        ('@vars\n  cfg: {names: ["Ada"]}\n@user\n  content: $cfg.names.0\n', "F452"),
+        ('@meta\n  "x.\\u0000": null\n', "F452"),
+        ('@meta\n  "x.\\u001f": true\n', "F452"),
+        ('@meta\n  "x.\\u007f": 1\n', "F452"),
+        ('@meta\n  tags: ["x"]\n', "F452"),
+        ('@vars\n  x: true\n@meta\n  tag: $x\n', "F452"),
+        ('@context\n  budget: true\n', "F452"),
+        ('@context\n  budget: -1\n', "F452"),
+        ('@context\n  budget: "2"\n', "F452"),
+        ('@context\n  defaults: {priority: 1}\n', "F452"),
+        ('@context\n  budget: 1\n  defaults: {shrink: false}\n', "F452"),
+        ('@context\n  budget: 1\n  defaults: {min: 0.5}\n', "F452"),
+        ('@context\n  budget: 1\n  documents: []\n', "F452"),
+        ('@policy\n  deny: [{op: "lens_call", name: "trim", when: 1}]\n', "F451"),
+    ]
+    for source, code in errors:
+        check(binary, path, edition, {"id": source, "source": source, "error": code})
+    check(binary, path, edition, {"id": "literal-gate", "budget": 0,
+          "source": ('@meta\n  "x.host.\\u00e9": 2\n@context\n  budget: 0\n'
+                     '  defaults: {priority: 10, min: 0, grow: 0.0, shrink: 0}\n'
+                     '@vars\n  flags: {show: false}\n@system(when=$flags.show)\n  content: "skip"\n'
+                     '@user\n  content: ""\n@assistant\n  content: "ok"\n'),
+          "messages": [{"role": "user", "content": ""}, {"role": "assistant", "content": "ok"}]})
+    envelope = b'{"policy":{"deny":[{"name":"trim","op":"lens_call"},{"op":"message_emit"}]},"policy_version":"1"}'
+    check(binary, path, edition, {"id": "policy-without-runtime", "budget": 4096,
+          "source": ('@policy\n  deny: [{op: "lens_call", name: "trim"}, {op: "message_emit"}]\n'
+                     '@user\n  content: "ok"\n'),
+          "messages": [{"role": "user", "content": "ok"}],
+          "policy_hash": "sha256:" + sha256(envelope).hexdigest()})
+    return len(errors) + 2
+
+
 def main(binary, edition):
     binary = Path(binary).resolve()
     with TemporaryDirectory() as temp:
@@ -137,6 +180,7 @@ def main(binary, edition):
                   '@vars\n  cfg: {text: "ok"}\n@user(when=$' + path_ref + ')\n  content: "ok"\n'})
         source_cases(binary, path, edition)
         policy_count = policy_cases(binary, path, edition)
+        profile_count = profile_cases(binary, path, edition)
         examples = ROOT / "examples/spec"
         copytree(examples / "imports", path.with_name("imports"))
         for name, expected in [
@@ -167,7 +211,7 @@ def main(binary, edition):
                 else:
                     assert [m["content"][1]["type"] for m in out["messages"]] == ["image", "audio"]
                 path.with_name("execution.json").unlink()
-    print(f'{edition}: {len(SUITE["cases"])} Core vectors, 3 path checks, 21 source cases, {policy_count} policy cases and 3 examples agreed')
+    print(f'{edition}: {len(SUITE["cases"])} Core vectors, 3 path checks, 21 source cases, {policy_count} policy cases, {profile_count} profile cases and 3 examples agreed')
 
 
 if __name__ == "__main__":

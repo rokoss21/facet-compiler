@@ -99,6 +99,26 @@ state. Tool visibility defaults and tool-call permissions are separate;
 the host's default visibility is not counted as the §16.6.3 default-deny
 recommendation. Full nested key provenance remains open.
 
+## Profiles, inputs and empty sections
+
+The [CLI tests](../../tests/profile_input_tests.rs) exercise Core's literal-only
+variables and policy hash without an execution artifact. The
+[portable checks](../../conformance/second_impl/check_portable_core.py) compare
+both Core implementations on alpha.10 and alpha.11, including nested pipelines
+(`F801`), malformed calls (`F003`), metadata keys and layout configuration.
+
+In Hypervisor, a missing input can select a default; an explicit null must
+satisfy its declared type. Gates use the type of the selected field, not the
+parent struct. A false gate excludes the message before layout and guard
+recording. A retained empty string is still a message, even at zero budget;
+only a dropped section is skipped by the renderer on account of layout.
+These fixes can change the message list and guard chain for affected inputs
+on both the default and preview editions. Rebuild affected requests rather
+than treating previous evidence as evidence for a new run.
+
+Host identity and budget tests cover the local CLI configuration, not changes
+to a host's asset codecs or a certification of all host profiles.
+
 ## Risk and paired cases
 
 [Risk inventory](risk.json) assigns each extracted ID to exactly one group:
@@ -175,7 +195,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **210** mapped statements. `--baseline`
+or identical critical pairs and fewer than **224** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

@@ -177,7 +177,7 @@ impl Renderer {
                 // Keep the slot even if the section was dropped or denied.
                 system_included.push(false);
             }
-            if item.final_size == 0 || role == "tools" {
+            if item.was_dropped || role == "tools" {
                 continue;
             }
             let guard = evaluate_call(
