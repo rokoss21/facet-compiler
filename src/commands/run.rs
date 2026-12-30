@@ -118,6 +118,97 @@ pub(crate) fn compile_contract(
     })
 }
 
+/// Core is a direct literal projection. Never enter compute, layout, guards
+/// or the Hypervisor artifact writer from this path.
+pub fn execute_core(input: &std::path::Path, budget: usize) -> Result<()> {
+    use fct_render::{CanonicalMessage, Content, Metadata};
+    use fct_validator::{validate_document_with_profile, ValidationProfile};
+
+    let source = fs::read_to_string(input)?;
+    let base_dir = input
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."))
+        .to_path_buf();
+    let phase = Resolver::new(ResolverConfig {
+        allowed_roots: vec![base_dir.clone()],
+        base_dir,
+    })
+    .resolve_phase1(&source)?;
+    let doc = phase.resolved_ast;
+    anyhow::ensure!(
+        doc.edition() == Ok(fct_ast::Edition::Preview),
+        "F801: core requires an explicit {} selector",
+        fct_ast::PREVIEW_VERSION
+    );
+    validate_document_with_profile(&doc, ValidationProfile::Core)?;
+    let mut vars = HashMap::new();
+    for block in &doc.blocks {
+        if let FacetNode::Vars(block) = block {
+            for item in &block.body {
+                if let BodyNode::KeyValue(kv) = item {
+                    vars.insert(kv.key.clone(), kv.value.clone());
+                }
+            }
+        }
+    }
+    let mut messages = Vec::new();
+    for block in &doc.blocks {
+        let (role, body) = match block {
+            FacetNode::System(body) => ("system", body),
+            FacetNode::User(body) => ("user", body),
+            FacetNode::Assistant(body) => ("assistant", body),
+            _ => continue,
+        };
+        if !should_emit_message_block(body, &vars)? {
+            continue;
+        }
+        let content = body
+            .body
+            .iter()
+            .find_map(|node| match node {
+                BodyNode::KeyValue(kv) if kv.key == "content" => Some(&kv.value),
+                _ => None,
+            })
+            .context("F452: missing message content")?;
+        let value = match content {
+            ValueNode::Variable(path) => resolve_variable_ref(path, &vars)?,
+            literal => literal.clone(),
+        };
+        let text = match value {
+            ValueNode::String(s) => s,
+            ValueNode::List(_) => anyhow::bail!("F801: Core has no multimodal canonicalization"),
+            _ => anyhow::bail!("F451: Core content must resolve to a string"),
+        };
+        messages.push(CanonicalMessage {
+            role: role.into(),
+            content: Content::Text(text),
+        });
+    }
+    messages.sort_by_key(|m| match m.role.as_str() {
+        "system" => 0,
+        "user" => 1,
+        _ => 2,
+    });
+    let payload = CanonicalPayload {
+        metadata: Metadata {
+            facet_version: fct_ast::PREVIEW_VERSION.into(),
+            profile: "core".into(),
+            mode: "pure".into(),
+            host_profile_id: "local.default.v1".into(),
+            policy_version: fct_ast::POLICY_VERSION.into(),
+            document_hash: sha256_prefixed(phase.resolved_source_form.as_bytes()),
+            policy_hash: fct_render::policy_hash_for_document(&doc)?,
+            budget_units: effective_layout_budget(&doc, budget),
+            target_provider_id: "unknown-provider".into(),
+        },
+        messages,
+        tools: Vec::new(),
+    };
+    println!("{}", to_json_compact(&payload)?);
+    Ok(())
+}
+
 /// Run command handler
 #[allow(clippy::too_many_arguments)]
 pub fn execute_run(

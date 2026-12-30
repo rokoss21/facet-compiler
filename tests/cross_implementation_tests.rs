@@ -21,6 +21,21 @@ fn python() -> Option<&'static str> {
 }
 
 #[test]
+fn portable_core_matches_canonical_bytes_and_errors() {
+    let output = Command::new(python().expect("Python 3 is required for RFC 0016"))
+        .arg("conformance/second_impl/check_portable_core.py")
+        .arg(env!("CARGO_BIN_EXE_facet-fct"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn second_implementation_agrees_on_document_hashes() {
     let Some(python) = python() else {
         eprintln!("no python interpreter available; skipping cross-implementation check");

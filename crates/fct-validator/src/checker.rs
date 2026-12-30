@@ -157,6 +157,23 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                         construct: "@test".to_string(),
                     });
                 }
+                FacetNode::System(message)
+                | FacetNode::User(message)
+                | FacetNode::Assistant(message)
+                    if doc.edition() == Ok(fct_ast::Edition::Preview) =>
+                {
+                    for item in &message.body {
+                        if let BodyNode::KeyValue(kv) = item {
+                            if matches!(kv.value, ValueNode::Pipeline(_))
+                                || (kv.key == "content" && matches!(kv.value, ValueNode::List(_)))
+                            {
+                                return Err(ValidationError::ProfileViolation {
+                                    construct: format!("@{}.{}", message.name, kv.key),
+                                });
+                            }
+                        }
+                    }
+                }
                 FacetNode::Vars(vars_block) => {
                     for item in &vars_block.body {
                         if let BodyNode::KeyValue(kv) = item {
@@ -778,13 +795,17 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
 
     /// Validate component bodies
     fn validate_bodies(&self, doc: &FacetDocument) -> ValidationResult<()> {
+        let literals = doc.blocks.iter().find_map(|block| match block {
+            FacetNode::Vars(vars) => Some(vars),
+            _ => None,
+        });
         for block in &doc.blocks {
             match block {
                 FacetNode::Meta(meta) => self.validate_meta_block(meta)?,
                 FacetNode::Context(context) => self.validate_context_block(context)?,
-                FacetNode::System(system) => self.validate_message_block(system, true)?,
+                FacetNode::System(system) => self.validate_message_block(system, true, literals)?,
                 FacetNode::User(user) | FacetNode::Assistant(user) => {
-                    self.validate_message_block(user, false)?
+                    self.validate_message_block(user, false, literals)?
                 }
                 FacetNode::Vars(vars_block) | FacetNode::VarTypes(vars_block) => {
                     for entry in &vars_block.body {
@@ -924,9 +945,10 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         &self,
         block: &FacetBlock,
         allow_tools: bool,
+        literals: Option<&FacetBlock>,
     ) -> ValidationResult<()> {
         if let Some(when_attr) = block.attributes.get("when") {
-            self.validate_when_atom(when_attr)?;
+            self.validate_when_atom(when_attr, literals)?;
         }
 
         let mut content_seen = false;
@@ -998,7 +1020,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                         ));
                     }
                 }
-                "when" => self.validate_when_atom(&kv.value)?,
+                "when" => self.validate_when_atom(&kv.value, literals)?,
                 "tools" => {
                     if !allow_tools {
                         return Err(Self::policy_err(
@@ -1213,7 +1235,34 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         Ok(())
     }
 
-    fn validate_when_atom(&self, value: &ValueNode) -> ValidationResult<()> {
+    fn validate_when_atom(
+        &self,
+        value: &ValueNode,
+        literals: Option<&FacetBlock>,
+    ) -> ValidationResult<()> {
+        // A map's inferred type is not the type of its selected field.
+        if let ValueNode::Variable(path) = value {
+            if let Some((name, tail)) = path.split_once('.') {
+                let literal = literals.and_then(|vars| {
+                    vars.body.iter().find_map(|node| match node {
+                        BodyNode::KeyValue(kv) if kv.key == name => Some(&kv.value),
+                        _ => None,
+                    })
+                });
+                if let Some(root) = literal.filter(|root| Self::is_core_literal_value(root)) {
+                    let field = tail
+                        .split('.')
+                        .try_fold(root, |value, key| match value {
+                            ValueNode::Map(map) => map.get(key),
+                            _ => None,
+                        })
+                        .ok_or_else(|| ValidationError::InvalidVariablePath {
+                            path: path.clone(),
+                        })?;
+                    return self.validate_when_atom(field, None);
+                }
+            }
+        }
         match value {
             ValueNode::Scalar(ScalarValue::Bool(_)) => Ok(()),
             ValueNode::Variable(var_ref) => {

@@ -38,61 +38,28 @@ separator is introduced. The trailing-newline clause matters — without it, an
 imported file that does not end in a newline glues its last line onto whatever
 follows.
 
-## 2. What does Core do with a `$` reference in a message?
+## 2. Core message references
 
-**Status: open.**
+RFC 0016 resolves this in 2.2.0-alpha.10. Core looks up literal values
+after merge; it does not run a dependency graph. The older 2.1.3 fixture
+`05_imports_merge.facet` compares Hypervisor's override with the historical
+Python Core spelling `$prompt`. The new same-profile test requires the
+override in both requests, not a placeholder.
 
-Core has no R-DAG (§2.1.1), but §5.4 and §12.3 let a message be
-`content: $prompt`. So a Core implementation meets a reference it has no
-machinery to resolve, and the specification does not say which of these is
-correct:
+## 3. Core budget
 
-- refuse the document (`F801`, "this needs a phase Core does not have")
-- render the reference as literal text
-- resolve it when the variable is a literal, since Core does support `@vars`
-  with literal values
+RFC 0016 makes the Core budget informational. The old cross-profile
+comparison pins the exact first system message in `10_layout_budget.facet`.
+The new check runs both Core implementations with the same edition and
+budget, then checks the Hypervisor limit separately.
 
-This implementation renders literal text, which is why `05_imports_merge.facet`
-still diverges. Any of the three could be made normative; what cannot stand is
-silence, because all three are defensible and they produce different canonical
-output.
+## 4. Multiline inline literals
 
-## 3. Core renders without a budget it still reports
+Section 5.3 and informative Appendix B now cover comma and newline
+separators, nesting and comment lines. In `09_multimodal_content.facet`
+Core must get past parsing and report F801, while Hypervisor renders both
+asset kinds. A syntax error is not a substitute for a profile rejection.
 
-**Status: open.**
-
-Core has no Token Box Model (§2.1.1) but must render `metadata.budget_units`
-(§18.1). So Core emits a payload that may exceed the budget it declares, while
-Hypervisor truncates to fit — visible in `10_layout_budget.facet`, where the
-reference truncates a section to 33 characters and Core emits all 98.
-
-Both are conforming. The specification should say whether Core must refuse a
-document whose content exceeds `budget`, or whether `budget_units` is
-informational outside Hypervisor.
-
-## 4. Multi-line inline literals are accepted but not derivable
-
-**Status: open (Appendix B is informative).**
-
-`examples/spec/09_multimodal_content.facet` writes an inline list across several
-lines. The ABNF in Appendix B has `LINE = (KV / LISTITEM) NL` and inline literals
-built from `VALUE` separated by `*SP`, where `SP` is `%x20` — a space, not a
-newline. A literal spanning lines is therefore not derivable from the grammar,
-yet the reference accepts it and the spec's own examples depend on it.
-
-Appendix B is marked informative, so this is not a conformance violation. It is
-still a trap: an implementer working from the grammar writes a parser that
-rejects the specification's own examples. This one did.
-
----
-
-## What agreed
-
-Everything else. Normalization, the concrete syntax, facet cardinality and merge
-order, `@meta` restrictions, canonical message ordering, `policy_hash` over the
-effective policy object, and — once #1 was pinned — `document_hash` byte for
-byte, including across imports.
-
-That is the useful result: the parts of the specification that are written
-tightly enough produced identical bytes from two implementations that share no
-code.
+Run `python3 conformance/second_impl/check_portable_core.py ./target/release/facet-fct`
+from the compiler root. This is a finite portability suite, not a general
+claim of Core or RFC 8785 conformance.

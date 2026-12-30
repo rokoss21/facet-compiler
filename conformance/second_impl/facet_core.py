@@ -34,7 +34,8 @@ ALPHA5_VERSION = "2.2.0-alpha.5"
 ALPHA6_VERSION = "2.2.0-alpha.6"
 ALPHA7_VERSION = "2.2.0-alpha.7"
 ALPHA8_VERSION = "2.2.0-alpha.8"
-PREVIEW_VERSION = "2.2.0-alpha.9"
+ALPHA9_VERSION = "2.2.0-alpha.9"
+PREVIEW_VERSION = "2.2.0-alpha.10"
 POLICY_VERSION = "1"
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -166,6 +167,8 @@ def parse_value_at(text: str, index: int) -> tuple[Any, int]:
         match = re.match(r"\$([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)", text[index:])
         if not match:
             raise FacetError("F003", "malformed variable reference")
+        if re.match(r"\.[0-9]", text[index + match.end():]):
+            raise FacetError("F452", "numeric variable indexing")
         return VarRef(match.group(1)), index + match.end()
     if text.startswith("@input", index):
         # A directive-expression (§5.6); Core rejects it in @vars (§2.1.1).
@@ -183,39 +186,54 @@ def parse_value_at(text: str, index: int) -> tuple[Any, int]:
         return Pipeline(text[index:cursor].strip()), cursor
 
     end = index
-    while end < len(text) and text[end] not in ",]}" and not text.startswith(" |>", end):
+    while end < len(text) and text[end] not in ",]}\n" and not text.startswith(" |>", end):
         end += 1
     return parse_scalar(text[index:end].strip()), end
+
+
+def inline_gap(text: str, index: int, closer: str) -> int:
+    """After a value accept a delimiter, a comma, or a physical break."""
+    start = index
+    while index < len(text) and text[index] in " \n":
+        index += 1
+    if index >= len(text):
+        raise FacetError("F003", "unclosed collection")
+    if text[index] == closer:
+        return index
+    if text[index] == ",":
+        index += 1
+        while index < len(text) and text[index] in " \n":
+            index += 1
+        if index >= len(text) or text[index] in ",]}":
+            raise FacetError("F003", "missing item after comma")
+        return index
+    if "\n" not in text[start:index]:
+        raise FacetError("F003", "expected comma or newline")
+    return index
 
 
 def parse_inline_list(text: str, index: int) -> tuple[list[Any], int]:
     index += 1  # consume [
     items: list[Any] = []
     while True:
-        while index < len(text) and text[index] in " ":
+        while index < len(text) and text[index] in " \n":
             index += 1
         if index < len(text) and text[index] == "]":
             return items, index + 1
         value, index = parse_value_at(text, index)
         items.append(value)
-        while index < len(text) and text[index] == " ":
-            index += 1
-        if index < len(text) and text[index] == ",":
-            index += 1
-            continue
-        if index < len(text) and text[index] == "]":
-            return items, index + 1
-        if index >= len(text):
-            raise FacetError("F003", "unclosed inline list")
+        index = inline_gap(text, index, "]")
 
 
 def parse_inline_map(text: str, index: int) -> tuple[dict[str, Any], int]:
     index += 1  # consume {
     out: dict[str, Any] = {}
     while True:
-        while index < len(text) and text[index] == " ":
+        while index < len(text) and text[index] in " \n":
             index += 1
-        if index < len(text) and text[index] == "}":
+        if index >= len(text):
+            raise FacetError("F003", "unclosed inline map")
+        if text[index] == "}":
             return out, index + 1
         if text[index] == '"':
             key, index = parse_string(text, index)
@@ -231,15 +249,7 @@ def parse_inline_map(text: str, index: int) -> tuple[dict[str, Any], int]:
         index += 1
         value, index = parse_value_at(text, index)
         out[key] = value
-        while index < len(text) and text[index] == " ":
-            index += 1
-        if index < len(text) and text[index] == ",":
-            index += 1
-            continue
-        if index < len(text) and text[index] == "}":
-            return out, index + 1
-        if index >= len(text):
-            raise FacetError("F003", "unclosed inline map")
+        index = inline_gap(text, index, "}")
 
 
 @dataclass
@@ -280,10 +290,7 @@ def strip_comment_lines(source: str) -> list[tuple[int, str]]:
     §Appendix B: a comment is a whole line beginning with `#`, and its body may
     be empty.
 
-    An inline list or map is joined back onto one logical line when it spans
-    several physical ones. The ABNF in Appendix B does not allow that — see
-    DIVERGENCES.md — but the reference implementation accepts it and the spec
-    examples rely on it.
+    Retain physical separators inside collections, not comment contents.
     """
     lines: list[tuple[int, str]] = []
     pending: tuple[int, list[str]] | None = None
@@ -302,8 +309,12 @@ def strip_comment_lines(source: str) -> list[tuple[int, str]]:
             lines.append((indent, stripped))
             continue
 
+        if not stripped or stripped.startswith("#"):
+            continue
+        if (len(raw) - len(raw.lstrip(" "))) % 2:
+            raise FacetError("F001", "odd continuation indentation")
         pending[1].append(stripped)
-        joined = " ".join(pending[1])
+        joined = "\n".join(pending[1])
         if not unbalanced(joined):
             lines.append((pending[0], joined))
             pending = None
@@ -426,7 +437,7 @@ def parse_document(source: str, base_dir: Path) -> tuple[list[Block], str]:
         index += 1
         body, index = parse_body(lines, index, 2, meta=name == "meta")
         if name == "meta" and isinstance(body, dict) and "facet_version" in body:
-            if selected or body["facet_version"] not in (FACET_VERSION, ALPHA1_VERSION, ALPHA2_VERSION, ALPHA3_VERSION, ALPHA4_VERSION, ALPHA5_VERSION, ALPHA6_VERSION, ALPHA7_VERSION, ALPHA8_VERSION, PREVIEW_VERSION):
+            if selected or body["facet_version"] not in (FACET_VERSION, ALPHA1_VERSION, ALPHA2_VERSION, ALPHA3_VERSION, ALPHA4_VERSION, ALPHA5_VERSION, ALPHA6_VERSION, ALPHA7_VERSION, ALPHA8_VERSION, ALPHA9_VERSION, PREVIEW_VERSION):
                 raise FacetError("F452", "duplicate or unsupported edition selector")
             selected = True
         blocks.append(Block(name=name, attributes=attributes, body=body))
@@ -552,6 +563,24 @@ def strip_refs(value: Any) -> Any:
     return value
 
 
+def lookup_literal(value: Any, variables: dict[str, Any]) -> Any:
+    if isinstance(value, Pipeline):
+        raise FacetError("F801", "Core cannot execute pipelines")
+    if not isinstance(value, VarRef):
+        return value
+    name, *path = value.path.split(".")
+    if name not in variables:
+        raise FacetError("F401", "unknown literal")
+    result = variables[name]
+    for key in path:
+        if key.isdigit():
+            raise FacetError("F452", "numeric indexing")
+        if not isinstance(result, dict) or key not in result:
+            raise FacetError("F405", "invalid literal path")
+        result = result[key]
+    return result
+
+
 def render(
     blocks: list[Block],
     resolved_source: str,
@@ -571,6 +600,9 @@ def render(
             jcs({"policy_version": POLICY_VERSION, "policy": effective}).encode("utf-8")
         )
 
+    edition = (merged_singleton(blocks, "meta") or {}).get("facet_version", FACET_VERSION)
+    variables = merged_singleton(blocks, "vars") or {}
+
     # §18.1.2: system blocks, then user, then assistant; source order within each.
     messages = []
     for role in MESSAGE_FACETS:
@@ -579,21 +611,34 @@ def render(
                 continue
             body = block.body or {}
             when = block.attributes.get("when", body.get("when", True))
+            if edition == PREVIEW_VERSION:
+                if any(isinstance(v, Pipeline) for v in body.values()) or isinstance(body.get("content"), list):
+                    raise FacetError("F801", "unsupported Core message")
+                gates = [lookup_literal(source.get("when", True), variables)
+                         for source in (block.attributes, body)]
+                if not all(isinstance(gate, bool) for gate in gates):
+                    raise FacetError("F451", "expected a boolean gate")
+                when = all(gates)
             if when is False:
                 continue  # §12.6
             if "content" not in body:
                 raise FacetError("F452", f"@{role} requires content")
-            if isinstance(body["content"], list):
+            content = body["content"]
+            if edition == PREVIEW_VERSION:
+                content = lookup_literal(content, variables)
+                if not isinstance(content, (str, list)):
+                    raise FacetError("F451", "expected text content")
+            if isinstance(content, list):
                 # §2.1.1: no multimodal canonicalization in Core.
                 raise FacetError(
                     "F801",
                     f"@{role} multimodal content is not available in the Core profile",
                 )
-            messages.append({"role": role, "content": strip_refs(body["content"])})
+            messages.append({"role": role, "content": strip_refs(content)})
 
     return {
         "metadata": {
-            "facet_version": (merged_singleton(blocks, "meta") or {}).get("facet_version", FACET_VERSION),
+            "facet_version": edition,
             "profile": "core",
             "mode": "pure",
             "host_profile_id": host_profile_id,

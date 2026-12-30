@@ -475,6 +475,20 @@ fn parse_media_constraints(input: SpanInput, image: bool) -> ParseResult<TypeNod
 fn variable_ref(input: SpanInput) -> ParseResult<String> {
     let (input, _) = char('$')(input)?;
     let (input, parts) = separated_list1(char('.'), identifier)(input)?;
+    if input
+        .fragment()
+        .strip_prefix('.')
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        return Err(nom::Err::Failure(nom::error::VerboseError {
+            errors: vec![(
+                input,
+                nom::error::VerboseErrorKind::Context(
+                    "F452: numeric variable indexing is not supported",
+                ),
+            )],
+        }));
+    }
     let name = parts.join(".");
     Ok((input, name))
 }
@@ -552,19 +566,39 @@ fn lens_call(input: SpanInput, depth: usize) -> ParseResult<LensCallNode> {
     ))
 }
 
+// A break can separate entries; horizontal spaces alone cannot. Only a
+// whole comment line is trivia here. Keep spans on the original input.
+fn inline_space(input: SpanInput) -> ParseResult<SpanInput> {
+    recognize(pair(
+        space0,
+        many0(tuple((line_ending, space0, opt(comment)))),
+    ))(input)
+}
+
+fn inline_separator(input: SpanInput) -> ParseResult<()> {
+    let (rest, space) = inline_space(input)?;
+    if rest.fragment().starts_with(',') {
+        return value((), preceded(char(','), inline_space))(rest);
+    }
+    if space.fragment().contains('\n') {
+        return Ok((rest, ()));
+    }
+    Err(nom::Err::Error(nom::error::VerboseError {
+        errors: vec![(
+            input,
+            nom::error::VerboseErrorKind::Nom(nom::error::ErrorKind::SeparatedList),
+        )],
+    }))
+}
+
 fn list_literal(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
     let (input, _) = char('[')(input)?;
-    let (input, _) = multispace0(input)?;
-    // Allow separation by comma or newline, with arbitrary whitespace
-    let separator = alt((
-        value((), delimited(multispace0, char(','), multispace0)),
-        value((), line_ending),
-    ));
+    let (input, _) = inline_space(input)?;
     let (input, items) = separated_list0(
-        separator,
-        preceded(multispace0, |i| parse_value_at(i, depth + 1)),
+        inline_separator,
+        preceded(inline_space, |i| parse_value_at(i, depth + 1)),
     )(input)?;
-    let (input, _) = multispace0(input)?;
+    let (input, _) = inline_space(input)?;
     if input.fragment().starts_with(',') {
         return Err(nom::Err::Error(nom::error::VerboseError {
             errors: vec![(
@@ -579,17 +613,12 @@ fn list_literal(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
 
 fn map_literal(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
     let (input, _) = char('{')(input)?;
-    let (input, _) = multispace0(input)?;
-    // Support comma or newline separated entries (newline more common in FACET)
-    let separator = alt((
-        value((), delimited(multispace0, char(','), multispace0)),
-        value((), line_ending),
-    ));
+    let (input, _) = inline_space(input)?;
     let (input, entries) = separated_list0(
-        separator,
-        preceded(multispace0, |i| map_key_value_pair(i, depth + 1)),
+        inline_separator,
+        preceded(inline_space, |i| map_key_value_pair(i, depth + 1)),
     )(input)?;
-    let (input, _) = multispace0(input)?;
+    let (input, _) = inline_space(input)?;
     if input.fragment().starts_with(',') {
         return Err(nom::Err::Error(nom::error::VerboseError {
             errors: vec![(
@@ -1469,6 +1498,247 @@ pub fn parse_document_bytes(input: &[u8]) -> Result<FacetDocument, String> {
     parse_document(source)
 }
 
+// ============================================================================
+// TEST BLOCK PARSING
+// ============================================================================
+
+fn parse_test_vars(body: &[BodyNode]) -> OrderedMap<String, fct_ast::ValueNode> {
+    let mut vars = OrderedMap::new();
+
+    for node in body {
+        if let BodyNode::KeyValue(kv) = node {
+            if kv.key == "vars" {
+                if let fct_ast::ValueNode::Map(var_map) = &kv.value {
+                    for (key, value) in var_map {
+                        vars.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    vars
+}
+
+fn parse_test_input(body: &[BodyNode]) -> OrderedMap<String, fct_ast::ValueNode> {
+    let mut input = OrderedMap::new();
+
+    for node in body {
+        if let BodyNode::KeyValue(kv) = node {
+            if kv.key == "input" {
+                if let fct_ast::ValueNode::Map(input_map) = &kv.value {
+                    for (key, value) in input_map {
+                        input.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    input
+}
+
+fn parse_test_mocks(body: &[BodyNode]) -> Vec<fct_ast::MockDefinition> {
+    let mut mocks = Vec::new();
+
+    for node in body {
+        if let BodyNode::KeyValue(kv) = node {
+            if kv.key == "mock" {
+                if let fct_ast::ValueNode::Map(mock_map) = &kv.value {
+                    for (target, return_value) in mock_map {
+                        mocks.push(fct_ast::MockDefinition {
+                            target: target.clone(),
+                            return_value: return_value.clone(),
+                            span: kv.span.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    mocks
+}
+
+fn parse_test_assertions(body: &[BodyNode]) -> Vec<fct_ast::Assertion> {
+    let mut assertions = Vec::new();
+
+    for node in body {
+        if let BodyNode::KeyValue(kv) = node {
+            if kv.key == "assert" {
+                if let fct_ast::ValueNode::List(assert_list) = &kv.value {
+                    for assert_value in assert_list {
+                        if let fct_ast::ValueNode::String(assert_str) = assert_value {
+                            if let Some(assertion) =
+                                parse_assertion_from_string(assert_str, &kv.span)
+                            {
+                                assertions.push(assertion);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    assertions
+}
+
+fn parse_assertion_from_string(
+    assert_str: &str,
+    span: &fct_ast::Span,
+) -> Option<fct_ast::Assertion> {
+    let expr = assert_str.trim();
+    if expr.is_empty() {
+        return None;
+    }
+
+    let kind = if let Some((lhs, rhs)) = expr.split_once(" not contains ") {
+        fct_ast::AssertionKind::NotContains {
+            target: lhs.trim().to_string(),
+            text: strip_wrapping_quotes(rhs.trim()).to_string(),
+        }
+    } else if let Some((lhs, rhs)) = expr.split_once(" contains ") {
+        fct_ast::AssertionKind::Contains {
+            target: lhs.trim().to_string(),
+            text: strip_wrapping_quotes(rhs.trim()).to_string(),
+        }
+    } else if let Some((lhs, rhs)) = expr.split_once(" == ") {
+        fct_ast::AssertionKind::Equals {
+            target: lhs.trim().to_string(),
+            expected: parse_assert_value(rhs.trim()),
+        }
+    } else if let Some((lhs, rhs)) = expr.split_once(" != ") {
+        fct_ast::AssertionKind::NotEquals {
+            target: lhs.trim().to_string(),
+            expected: parse_assert_value(rhs.trim()),
+        }
+    } else if let Some((lhs, rhs)) = expr.split_once(" < ") {
+        let value = rhs.trim().parse::<f64>().ok()?;
+        fct_ast::AssertionKind::LessThan {
+            field: lhs.trim().to_string(),
+            value,
+        }
+    } else if let Some((lhs, rhs)) = expr.split_once(" > ") {
+        let value = rhs.trim().parse::<f64>().ok()?;
+        fct_ast::AssertionKind::GreaterThan {
+            field: lhs.trim().to_string(),
+            value,
+        }
+    } else if let Some(target) = expr.strip_suffix(" is true") {
+        fct_ast::AssertionKind::True {
+            target: target.trim().to_string(),
+        }
+    } else if let Some(target) = expr.strip_suffix(" is false") {
+        fct_ast::AssertionKind::False {
+            target: target.trim().to_string(),
+        }
+    } else if let Some(target) = expr.strip_suffix(" is not null") {
+        fct_ast::AssertionKind::NotNull {
+            target: target.trim().to_string(),
+        }
+    } else if let Some(target) = expr.strip_suffix(" is null") {
+        fct_ast::AssertionKind::Null {
+            target: target.trim().to_string(),
+        }
+    } else if let Some(expected) = expr.strip_prefix("sentiment ") {
+        fct_ast::AssertionKind::Sentiment {
+            target: "output".to_string(),
+            expected: strip_wrapping_quotes(expected.trim()).to_string(),
+        }
+    } else {
+        // Backward-compat fallback for legacy shorthand parser behavior.
+        let parts: Vec<&str> = expr.split_whitespace().collect();
+        if parts.len() < 2 {
+            return None;
+        }
+        match parts[0] {
+            "output" => {
+                if parts.len() >= 3 {
+                    match parts[1] {
+                        "contains" => fct_ast::AssertionKind::Contains {
+                            target: "output".to_string(),
+                            text: parts[2..].join(" ").trim_matches('"').to_string(),
+                        },
+                        "not" if parts.len() >= 4 && parts[2] == "contains" => {
+                            fct_ast::AssertionKind::NotContains {
+                                target: "output".to_string(),
+                                text: parts[3..].join(" ").trim_matches('"').to_string(),
+                            }
+                        }
+                        _ => return None,
+                    }
+                } else {
+                    return None;
+                }
+            }
+            "cost" => {
+                if parts.len() >= 2 && parts[1] == "<" {
+                    if let Ok(value) = parts[2].parse::<f64>() {
+                        fct_ast::AssertionKind::LessThan {
+                            field: "cost".to_string(),
+                            value,
+                        }
+                    } else {
+                        return None;
+                    }
+                } else {
+                    return None;
+                }
+            }
+            "tokens" => {
+                if parts.len() >= 2 && parts[1] == "<" {
+                    if let Ok(value) = parts[2].parse::<f64>() {
+                        fct_ast::AssertionKind::LessThan {
+                            field: "tokens".to_string(),
+                            value,
+                        }
+                    } else {
+                        return None;
+                    }
+                } else {
+                    return None;
+                }
+            }
+            "sentiment" if parts.len() >= 2 => fct_ast::AssertionKind::Sentiment {
+                target: "output".to_string(),
+                expected: parts[1].trim_matches('"').to_string(),
+            },
+            _ => return None,
+        }
+    };
+
+    Some(fct_ast::Assertion {
+        kind,
+        span: span.clone(),
+    })
+}
+
+fn strip_wrapping_quotes(s: &str) -> &str {
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        &s[1..s.len() - 1]
+    } else {
+        s
+    }
+}
+
+fn parse_assert_value(raw: &str) -> ValueNode {
+    let trimmed = raw.trim();
+    if trimmed == "true" {
+        ValueNode::Scalar(ScalarValue::Bool(true))
+    } else if trimmed == "false" {
+        ValueNode::Scalar(ScalarValue::Bool(false))
+    } else if trimmed == "null" {
+        ValueNode::Scalar(ScalarValue::Null)
+    } else if let Ok(i) = trimmed.parse::<i64>() {
+        ValueNode::Scalar(ScalarValue::Int(i))
+    } else if let Ok(f) = trimmed.parse::<f64>() {
+        ValueNode::Scalar(ScalarValue::Float(f))
+    } else {
+        ValueNode::String(strip_wrapping_quotes(trimmed).to_string())
+    }
+}
+
 // --- Tests ---
 #[cfg(test)]
 mod tests {
@@ -1610,15 +1880,15 @@ mod tests {
     #[test]
     fn parses_float_literals() {
         // Test basic float
-        let src = "@vars\n  pi: 3.14\n";
+        let src = "@vars\n  ratio: 3.125\n";
         let doc = parse_document(src).expect("should parse basic float");
         match &doc.blocks[0] {
             FacetNode::Vars(block) => match &block.body[0] {
                 BodyNode::KeyValue(kv) => {
-                    assert_eq!(kv.key, "pi");
+                    assert_eq!(kv.key, "ratio");
                     match &kv.value {
                         ValueNode::Scalar(ScalarValue::Float(f)) => {
-                            assert!((*f - 3.14).abs() < 0.001);
+                            assert!((*f - 3.125).abs() < 0.001);
                         }
                         other => panic!("expected float scalar, got {:?}", other),
                     }
@@ -2161,246 +2431,5 @@ mod tests {
             }
             other => panic!("expected test block, got {:?}", other),
         }
-    }
-}
-
-// ============================================================================
-// TEST BLOCK PARSING
-// ============================================================================
-
-fn parse_test_vars(body: &[BodyNode]) -> OrderedMap<String, fct_ast::ValueNode> {
-    let mut vars = OrderedMap::new();
-
-    for node in body {
-        if let BodyNode::KeyValue(kv) = node {
-            if kv.key == "vars" {
-                if let fct_ast::ValueNode::Map(var_map) = &kv.value {
-                    for (key, value) in var_map {
-                        vars.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-        }
-    }
-
-    vars
-}
-
-fn parse_test_input(body: &[BodyNode]) -> OrderedMap<String, fct_ast::ValueNode> {
-    let mut input = OrderedMap::new();
-
-    for node in body {
-        if let BodyNode::KeyValue(kv) = node {
-            if kv.key == "input" {
-                if let fct_ast::ValueNode::Map(input_map) = &kv.value {
-                    for (key, value) in input_map {
-                        input.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-        }
-    }
-
-    input
-}
-
-fn parse_test_mocks(body: &[BodyNode]) -> Vec<fct_ast::MockDefinition> {
-    let mut mocks = Vec::new();
-
-    for node in body {
-        if let BodyNode::KeyValue(kv) = node {
-            if kv.key == "mock" {
-                if let fct_ast::ValueNode::Map(mock_map) = &kv.value {
-                    for (target, return_value) in mock_map {
-                        mocks.push(fct_ast::MockDefinition {
-                            target: target.clone(),
-                            return_value: return_value.clone(),
-                            span: kv.span.clone(),
-                        });
-                    }
-                }
-            }
-        }
-    }
-
-    mocks
-}
-
-fn parse_test_assertions(body: &[BodyNode]) -> Vec<fct_ast::Assertion> {
-    let mut assertions = Vec::new();
-
-    for node in body {
-        if let BodyNode::KeyValue(kv) = node {
-            if kv.key == "assert" {
-                if let fct_ast::ValueNode::List(assert_list) = &kv.value {
-                    for assert_value in assert_list {
-                        if let fct_ast::ValueNode::String(assert_str) = assert_value {
-                            if let Some(assertion) =
-                                parse_assertion_from_string(assert_str, &kv.span)
-                            {
-                                assertions.push(assertion);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    assertions
-}
-
-fn parse_assertion_from_string(
-    assert_str: &str,
-    span: &fct_ast::Span,
-) -> Option<fct_ast::Assertion> {
-    let expr = assert_str.trim();
-    if expr.is_empty() {
-        return None;
-    }
-
-    let kind = if let Some((lhs, rhs)) = expr.split_once(" not contains ") {
-        fct_ast::AssertionKind::NotContains {
-            target: lhs.trim().to_string(),
-            text: strip_wrapping_quotes(rhs.trim()).to_string(),
-        }
-    } else if let Some((lhs, rhs)) = expr.split_once(" contains ") {
-        fct_ast::AssertionKind::Contains {
-            target: lhs.trim().to_string(),
-            text: strip_wrapping_quotes(rhs.trim()).to_string(),
-        }
-    } else if let Some((lhs, rhs)) = expr.split_once(" == ") {
-        fct_ast::AssertionKind::Equals {
-            target: lhs.trim().to_string(),
-            expected: parse_assert_value(rhs.trim()),
-        }
-    } else if let Some((lhs, rhs)) = expr.split_once(" != ") {
-        fct_ast::AssertionKind::NotEquals {
-            target: lhs.trim().to_string(),
-            expected: parse_assert_value(rhs.trim()),
-        }
-    } else if let Some((lhs, rhs)) = expr.split_once(" < ") {
-        let value = rhs.trim().parse::<f64>().ok()?;
-        fct_ast::AssertionKind::LessThan {
-            field: lhs.trim().to_string(),
-            value,
-        }
-    } else if let Some((lhs, rhs)) = expr.split_once(" > ") {
-        let value = rhs.trim().parse::<f64>().ok()?;
-        fct_ast::AssertionKind::GreaterThan {
-            field: lhs.trim().to_string(),
-            value,
-        }
-    } else if let Some(target) = expr.strip_suffix(" is true") {
-        fct_ast::AssertionKind::True {
-            target: target.trim().to_string(),
-        }
-    } else if let Some(target) = expr.strip_suffix(" is false") {
-        fct_ast::AssertionKind::False {
-            target: target.trim().to_string(),
-        }
-    } else if let Some(target) = expr.strip_suffix(" is not null") {
-        fct_ast::AssertionKind::NotNull {
-            target: target.trim().to_string(),
-        }
-    } else if let Some(target) = expr.strip_suffix(" is null") {
-        fct_ast::AssertionKind::Null {
-            target: target.trim().to_string(),
-        }
-    } else if let Some(expected) = expr.strip_prefix("sentiment ") {
-        fct_ast::AssertionKind::Sentiment {
-            target: "output".to_string(),
-            expected: strip_wrapping_quotes(expected.trim()).to_string(),
-        }
-    } else {
-        // Backward-compat fallback for legacy shorthand parser behavior.
-        let parts: Vec<&str> = expr.split_whitespace().collect();
-        if parts.len() < 2 {
-            return None;
-        }
-        match parts[0] {
-            "output" => {
-                if parts.len() >= 3 {
-                    match parts[1] {
-                        "contains" => fct_ast::AssertionKind::Contains {
-                            target: "output".to_string(),
-                            text: parts[2..].join(" ").trim_matches('"').to_string(),
-                        },
-                        "not" if parts.len() >= 4 && parts[2] == "contains" => {
-                            fct_ast::AssertionKind::NotContains {
-                                target: "output".to_string(),
-                                text: parts[3..].join(" ").trim_matches('"').to_string(),
-                            }
-                        }
-                        _ => return None,
-                    }
-                } else {
-                    return None;
-                }
-            }
-            "cost" => {
-                if parts.len() >= 2 && parts[1] == "<" {
-                    if let Ok(value) = parts[2].parse::<f64>() {
-                        fct_ast::AssertionKind::LessThan {
-                            field: "cost".to_string(),
-                            value,
-                        }
-                    } else {
-                        return None;
-                    }
-                } else {
-                    return None;
-                }
-            }
-            "tokens" => {
-                if parts.len() >= 2 && parts[1] == "<" {
-                    if let Ok(value) = parts[2].parse::<f64>() {
-                        fct_ast::AssertionKind::LessThan {
-                            field: "tokens".to_string(),
-                            value,
-                        }
-                    } else {
-                        return None;
-                    }
-                } else {
-                    return None;
-                }
-            }
-            "sentiment" if parts.len() >= 2 => fct_ast::AssertionKind::Sentiment {
-                target: "output".to_string(),
-                expected: parts[1].trim_matches('"').to_string(),
-            },
-            _ => return None,
-        }
-    };
-
-    Some(fct_ast::Assertion {
-        kind,
-        span: span.clone(),
-    })
-}
-
-fn strip_wrapping_quotes(s: &str) -> &str {
-    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
-        &s[1..s.len() - 1]
-    } else {
-        s
-    }
-}
-
-fn parse_assert_value(raw: &str) -> ValueNode {
-    let trimmed = raw.trim();
-    if trimmed == "true" {
-        ValueNode::Scalar(ScalarValue::Bool(true))
-    } else if trimmed == "false" {
-        ValueNode::Scalar(ScalarValue::Bool(false))
-    } else if trimmed == "null" {
-        ValueNode::Scalar(ScalarValue::Null)
-    } else if let Ok(i) = trimmed.parse::<i64>() {
-        ValueNode::Scalar(ScalarValue::Int(i))
-    } else if let Ok(f) = trimmed.parse::<f64>() {
-        ValueNode::Scalar(ScalarValue::Float(f))
-    } else {
-        ValueNode::String(strip_wrapping_quotes(trimmed).to_string())
     }
 }

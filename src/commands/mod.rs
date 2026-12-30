@@ -35,7 +35,7 @@ fn outcome_hash(reason: &str) -> anyhow::Result<String> {
 /// Main CLI structure using clap for argument parsing
 #[derive(Parser)]
 #[command(name = "fct")]
-#[command(about = "FACET compiler: 2.1.3 by default, 2.2.0-alpha.9, alpha.8, alpha.7, alpha.6, alpha.5, alpha.4, alpha.3, alpha.2 or alpha.1 by explicit @meta.facet_version", long_about = None)]
+#[command(about = "FACET compiler: 2.1.3 by default, 2.2.0-alpha.10, alpha.9, alpha.8, alpha.7, alpha.6, alpha.5, alpha.4, alpha.3, alpha.2 or alpha.1 by explicit @meta.facet_version", long_about = None)]
 #[command(version)]
 pub struct Cli {
     /// Enable verbose output
@@ -97,6 +97,15 @@ pub enum Commands {
         /// Inspect in exec mode (default)
         #[arg(long)]
         exec: bool,
+    },
+
+    /// Render Core literal messages (alpha.10, Pure; no layout or artifact)
+    Core {
+        #[arg(short, long)]
+        input: PathBuf,
+        /// Informational FACET Units if @context is absent
+        #[arg(short, long, default_value_t = 4096)]
+        budget: usize,
     },
 
     /// Run full pipeline: parse, resolve, validate, compute, and render
@@ -228,7 +237,7 @@ pub enum Commands {
         #[arg(long)]
         artifact: Option<PathBuf>,
 
-        /// Durable checkpoints (alpha.7 through alpha.9 exec; both paths must be new)
+        /// Durable checkpoints (alpha.7 through alpha.10 exec; both paths must be new)
         #[arg(long, requires = "artifact")]
         journal: Option<PathBuf>,
 

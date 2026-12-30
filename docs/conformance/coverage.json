@@ -1222,7 +1222,7 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "db8bb690dda175e8": {
+  "213667989b6c4462": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
@@ -1230,7 +1230,19 @@
     ],
     "note": "Pin policy_version to string 1 for all supported editions and verify consistency between canonical metadata and evidence."
   },
-  "c7ce1e08f0ddb17b": {
+  "42818e59b1d1d1e8": {
+    "tests": ["cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"],
+    "note": "RFC 0016: Core lookup, path failures, quoted text, gates, unsupported compute and import overrides."
+  },
+  "dec0e68a3852cd3b": {
+    "tests": ["cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"],
+    "note": "Compare whole Core messages with Hypervisor packing at the same declared budget."
+  },
+  "2ecf30d4f596cd93": {
+    "tests": ["cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"],
+    "note": "Nested multiline literals, comments and delimiters, invalid separators and indentation."
+  },
+  "f4fff72df3bfbd44": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"

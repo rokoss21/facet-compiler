@@ -1,4 +1,14 @@
 {
-  "05_imports_merge.facet": "a $ reference in a message under Core: the spec does not say whether Core resolves, refuses or passes it through (DIVERGENCES.md #2)",
-  "10_layout_budget.facet": "Core renders without the Token Box Model, so it does not truncate (DIVERGENCES.md #3)"
+  "05_imports_merge.facet": {
+    "index": 2,
+    "role": "user",
+    "hypervisor": "override value",
+    "core": "$prompt"
+  },
+  "10_layout_budget.facet": {
+    "index": 0,
+    "role": "system",
+    "hypervisor": "This is a long system section tha",
+    "core": "This is a long system section that can be compressed or truncated if required by the layout budget."
+  }
 }

@@ -5,8 +5,8 @@ title: CLI Reference
 
 # 06. CLI Reference (`facet-fct`)
 
-Review build: **fct 0.2.0-alpha.9**. The default language is **FACET 2.1.3**.
-The [2.2.0-alpha.9 preview](04-type-system.html#preview-constrained-interfaces)
+Review build: **fct 0.2.0-alpha.10**. The default language is **FACET 2.1.3**.
+The [2.2.0-alpha.10 preview](04-type-system.html#preview-constrained-interfaces)
 is selected in the entry document, not with a CLI flag. The tracked-call (§13.7) and native ledger (§§13.8–13.9) APIs are for Rust hosts. Selecting the edition does not give separate CLI invocations a shared operation store.
 
 ## Install from the default branch
@@ -28,7 +28,7 @@ alias fct=facet-fct
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
   --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.9
+# fct 0.2.0-alpha.10
 ```
 
 Use the full path above instead of `facet-fct` to test the preview without
@@ -45,6 +45,7 @@ Commands:
 
 - `build` — parse/resolve/validate
 - `inspect` — export AST/DAG/layout/policy views
+- [`core`](#portable-core) renders literal messages without execution (review build only)
 - `run` — full pipeline
 - `test` — run `@test` blocks
 - [`agent`](19-agent-loop.md) replays recorded turns with synthetic handlers
@@ -52,6 +53,44 @@ Commands:
 - `verify` checks a recorded artifact offline (review build only)
 - [`replay`](#offline-replay) reads one anchored attempt without dispatch (review build only)
 - `codegen` — generate SDK from interfaces
+
+## Portable Core
+
+With fct 0.2.0-alpha.10, put this in `hello.facet`:
+
+```facet
+@meta
+  facet_version: "2.2.0-alpha.10"
+@vars
+  settings: {
+    show: true,
+    greeting: "Hello"
+  }
+@user(when=$settings.show)
+  content: $settings.greeting
+```
+
+```bash
+facet-fct core --input hello.facet --budget 3
+```
+
+The result contains `{"role":"user","content":"Hello"}`, even though five
+UTF-8 bytes exceed the reported budget of three. Core reports the budget;
+`run --pure` enforces it and rejects this critical overflow with F901.
+A document's `@context.budget` takes precedence over the host default.
+Use `core` only for this explicit edition. It resolves imports, validates,
+looks up literal variables and emits compact canonical JSON on stdout
+(profile `core`, mode `pure`). No execution graph, tools, guard or
+`execution.json`. The default `run` command still uses Hypervisor.
+
+Quoted `"$name"` stays text. Missing names and fields give F401 and F405;
+a numeric index gives F452. Gates require booleans and text requires a
+string (F451). Computed variables, pipelines and multimodal messages are
+outside Core (F801). A rejected document exits 1 without a request.
+
+Inside inline lists and maps a comma or physical newline separates entries.
+Use two-space indentation levels. Whole comment lines are allowed. A final
+comma, missing separator or mismatched delimiter gives F003.
 
 ## `build`
 
@@ -199,7 +238,7 @@ and negative examples of both formats.
 
 ## Offline replay
 
-The review build reads **one** `facet.evidence/3` receipt (FACET 2.2.0-alpha.6 through alpha.9, §13.10).
+The review build reads **one** `facet.evidence/3` receipt (FACET 2.2.0-alpha.6 through alpha.10, §13.10).
 Use `verify` to check its structure and chain. Use `replay` to recover the recorded
 decision and state, and to check the supplied result on success.
 Unlike `agent`, neither command executes handlers. Neither command recovers a live store.
@@ -236,7 +275,7 @@ well as the result. Supplying different anchors does not enable raw output.
 
 ## Run journals
 
-In an **alpha.7 through alpha.9 Hypervisor exec** document, `agent --journal` saves the
+In an **alpha.7 through alpha.10 Hypervisor exec** document, `agent --journal` saves the
 guard prefix before dispatch. Use new paths for both files. Given a contract
 and a recorded script (see [working example](19-agent-loop.html#run-checkpoints)):
 

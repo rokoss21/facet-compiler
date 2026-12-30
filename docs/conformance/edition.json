@@ -1,8 +1,8 @@
 {
-  "compiler_version": "0.2.0-alpha.9",
-  "spec_version": "2.2.0-alpha.9",
-  "spec_sha": "6563b1b9a4c426c835437dd5e8469c470823f25c",
-  "spec_sha256": "c6402c68312a2e2fd3b7ea13a5de92d7f26ce7211b2b0ac6a341f595c8aa633e",
+  "compiler_version": "0.2.0-alpha.10",
+  "spec_version": "2.2.0-alpha.10",
+  "spec_sha": "565e5231749e123561ca7f96781df28ae663c151",
+  "spec_sha256": "84bc6b0dcb1b79af47a41aa524b04bc798c561fb0edc650e33cc3ce60c4062ef",
   "policy_version": "1",
   "vectors_sha256": "9d355583d5b3bfbf109f386d6297d1ddba2a63175964f9dc782623a4607a90d6",
   "outcomes_sha256": "882b833183aab45e7efd6e8103c1decb08b20fc9d0d5fe6dc450b3a835edfd95",
@@ -45,5 +45,10 @@
     "spec_sha256": "9e170a1ec7b1ed52c674efabf2dcf56d0b0bb1fd767202141f31904eef46d399"
   },
   "guard_context_sha256": "0713dbefca12e707c9ebe46c21f9314b49f1f90ff36d22c43f08a1e1510a0fa7",
-  "guarded_dispatch_sha256": "63f81772ee3db7d8990b842e689e1f76c6026276b53426288e7e4f3dbaf1b8e9"
+  "guarded_dispatch_sha256": "63f81772ee3db7d8990b842e689e1f76c6026276b53426288e7e4f3dbaf1b8e9",
+  "alpha9": {
+    "spec_version": "2.2.0-alpha.9",
+    "spec_sha256": "c6402c68312a2e2fd3b7ea13a5de92d7f26ce7211b2b0ac6a341f595c8aa633e"
+  },
+  "portable_core_sha256": "993d0fb0958129f5a2c2b195e1ecb61b5028c389b62e73fdbcf5f41648285f9f"
 }

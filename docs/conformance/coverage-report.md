@@ -1,8 +1,8 @@
 # Specification coverage
 
-FACET 2.2.0-alpha.9 ([pinned edition](edition.json)).
+FACET 2.2.0-alpha.10 ([pinned edition](edition.json)).
 
-155 of 256 extracted statements map to named tests (60%); 0 waived.
+158 of 259 extracted statements map to named tests (61%); 0 waived.
 Mapping is not a conformance verdict. See [scope and verification](README.md).
 
 All 37 applicable guard, I/O and evidence MUST / MUST NOT statements in §13.13, §16.6, §17 and Appendix F have distinct named positive and negative cases. Conditional signing requirements (F.5) remain in the backlog, not waived.
@@ -10,15 +10,15 @@ All 37 applicable guard, I/O and evidence MUST / MUST NOT statements in §13.13,
 | Risk class | Total | Mapped | Waived | Unmapped |
 |---|---:|---:|---:|---:|
 | safety | 169 | 123 | 0 | 46 |
-| interoperability | 77 | 32 | 0 | 45 |
+| interoperability | 80 | 35 | 0 | 45 |
 | other | 10 | 0 | 0 | 10 |
 
 | Chapter | Total | Mapped | Waived | Unmapped |
 |---|---:|---:|---:|---:|
-| §2 | 13 | 3 | 0 | 10 |
+| §2 | 15 | 5 | 0 | 10 |
 | §3 | 3 | 1 | 0 | 2 |
 | §4 | 4 | 0 | 0 | 4 |
-| §5 | 9 | 5 | 0 | 4 |
+| §5 | 10 | 6 | 0 | 4 |
 | §6 | 4 | 0 | 0 | 4 |
 | §7 | 15 | 5 | 0 | 10 |
 | §8 | 1 | 1 | 0 | 0 |

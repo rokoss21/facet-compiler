@@ -109,14 +109,14 @@ Unmappable type usage must raise `F452`.
 
 ## Preview: constrained interfaces
 
-Requires [fct 0.2.0-alpha.9](06-cli.html#try-the-review-build-separately).
-Adapted from [FACET 2.2.0-alpha.9](https://github.com/rokoss21/facet-standard/blob/6563b1b9a4c426c835437dd5e8469c470823f25c/SPECIFICATION.md) §§2.3, 13.4–13.5 and Appendix D.
+Requires [fct 0.2.0-alpha.10](06-cli.html#try-the-review-build-separately).
+Adapted from [FACET 2.2.0-alpha.10](https://github.com/rokoss21/facet-standard/blob/565e5231749e123561ca7f96781df28ae663c151/SPECIFICATION.md) §§2.3, 13.4–13.5 and Appendix D.
 All earlier preview selectors still support constrained interfaces.
 Alpha.2 adds [tool outcomes and public diagnostics](19-agent-loop.html#tool-outcomes) (§13.6).
 
 ```facet
 @meta
-  facet_version: "2.2.0-alpha.9"
+  facet_version: "2.2.0-alpha.10"
 @interface Stock
   fn reserve(sku: string<pattern="^[A-Z]{2}[0-9]+$">, units: int<min=1, max=8>, lane: string<enum=["normal", "rush"]> | null) -> int<min=0> (effect="write")
 ```

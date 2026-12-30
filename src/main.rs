@@ -75,6 +75,7 @@ fn main() -> anyhow::Result<()> {
             exec,
             &rate_limiter,
         ),
+        Commands::Core { input, budget } => commands::run::execute_core(&input, budget),
         Commands::Run {
             input,
             runtime_input,

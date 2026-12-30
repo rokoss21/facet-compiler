@@ -40,6 +40,7 @@ def main():
         ("ALPHA6_VERSION", pin["alpha6"], "spec_version"),
         ("ALPHA7_VERSION", pin["alpha7"], "spec_version"),
         ("ALPHA8_VERSION", pin["alpha8"], "spec_version"),
+        ("ALPHA9_VERSION", pin["alpha9"], "spec_version"),
         ("PREVIEW_VERSION", pin, "spec_version"),
         ("POLICY_VERSION", pin, "policy_version"),
     ]:
@@ -47,7 +48,7 @@ def main():
             sys.exit(f"{field} differs from {constant} in fct-ast")
 
     spec = ROOT / f"FACET-v{pin['spec_version']}-Language-Specification.md"
-    archives = [pin[key] for key in ("alpha1", "alpha2", "alpha3", "alpha4", "alpha5", "alpha6", "alpha7", "alpha8")]
+    archives = [pin[key] for key in ("alpha1", "alpha2", "alpha3", "alpha4", "alpha5", "alpha6", "alpha7", "alpha8", "alpha9")]
     stable = ROOT / f"FACET-v{legacy['spec_version']}-Production-Language-Specification.md"
     vectors = ROOT / "tests/fixtures/interface_constraints.json"
     for file, digest, upstream in [
@@ -61,6 +62,7 @@ def main():
         (ROOT / "tests/fixtures/run_checkpoints.json", pin["checkpoints_sha256"], "rfcs/0013-run-checkpoints/vectors.json"),
         (ROOT / "tests/fixtures/public_outcomes.json", pin["outcomes_public_sha256"], "rfcs/0014-private-evidence/vectors.json"),
         (ROOT / "tests/fixtures/guard_context.json", pin["guard_context_sha256"], "rfcs/0003-trusted-guard/vectors.json"),
+        (ROOT / "tests/fixtures/portable_core.json", pin["portable_core_sha256"], "rfcs/0016-portable-core/vectors.json"),
         (ROOT / "tests/fixtures/guarded_dispatch.json", pin["guarded_dispatch_sha256"], "rfcs/0015-guarded-dispatch/vectors.json"),
         (ROOT / "tests/fixtures/operation_identity.json", pin["identity_sha256"], "rfcs/0009-operation-identity/vectors.json"),
         (ROOT / "tests/fixtures/tool_outcomes.json", pin["outcomes_sha256"], "rfcs/0008-tool-outcomes/vectors.json"),

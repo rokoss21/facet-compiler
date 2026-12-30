@@ -20,6 +20,8 @@ import json
 import pathlib
 import subprocess
 import sys
+from shutil import copytree
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 
@@ -37,9 +39,6 @@ def reference_output(binary: str, path: pathlib.Path) -> tuple[bool, dict | str]
         capture_output=True,
         text=True,
     )
-    artifact = path.parent / "execution.json"
-    if artifact.exists():
-        artifact.unlink()
     if proc.returncode != 0:
         return False, (proc.stderr or proc.stdout).strip().splitlines()[-1][:120]
     line = next(l for l in reversed(proc.stdout.splitlines()) if l.startswith("{"))
@@ -71,7 +70,13 @@ def main() -> int:
         print(__doc__)
         return 2
 
-    binary, corpus = sys.argv[1], pathlib.Path(sys.argv[2])
+    with TemporaryDirectory() as tmp:
+        corpus = copytree(sys.argv[2], pathlib.Path(tmp) / "corpus", symlinks=True)
+        return compare_corpus(sys.argv[1], corpus)
+
+
+def compare_corpus(binary, corpus):
+    observed = set()
     expected = json.loads(EXPECTED.read_text(encoding="utf-8")) if EXPECTED.exists() else {}
     agreed = 0
     out_of_profile = 0
@@ -97,9 +102,19 @@ def main() -> int:
             print(f"  {path.name:<34} reference failed: {reference}")
             continue
 
+        legacy = expected.get(path.name)
+        matched = False
+        if legacy and reference["metadata"]["facet_version"] == "2.1.3":
+            index = legacy["index"]
+            if all(len(output["messages"]) > index and output["messages"][index] ==
+                   {"role": legacy["role"], "content": legacy[profile]}
+                   for profile, output in [("hypervisor", reference), ("core", second)]):
+                second["messages"][index] = reference["messages"][index]
+                matched = True
+                observed.add(path.name)
         problems = compare(reference, second)
-        if problems and path.name in expected:
-            print(f"  {path.name:<34} diverges as documented: {expected[path.name]}")
+        if matched and not problems:
+            print(f"  {path.name:<34} matches the historical profile difference")
         elif problems:
             divergences.append((path.name, problems))
             print(f"  {path.name:<34} DIVERGES")
@@ -109,9 +124,13 @@ def main() -> int:
             agreed += 1
             print(f"  {path.name:<34} agrees (document_hash + messages)")
 
+    for name in sorted(expected.keys() - observed):
+        if (corpus / name).exists():
+            divergences.append((name, ["historical difference not reproduced"]))
+            print(f"  {name}: historical difference not reproduced")
     print(
         f"\n{agreed} agreed, {len(divergences)} undocumented divergence(s), "
-        f"{len(expected)} documented, {out_of_profile} out of Core profile"
+        f"{len(observed)} documented, {out_of_profile} out of Core profile"
     )
     if divergences:
         print(

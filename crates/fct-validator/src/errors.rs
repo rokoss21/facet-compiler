@@ -13,6 +13,9 @@ pub type ValidationResult<T> = Result<T, ValidationError>;
 /// including type errors, import issues, and semantic validation failures.
 #[derive(Error, Debug)]
 pub enum ValidationError {
+    #[error("F405: Invalid variable path (missing field): {path}")]
+    InvalidVariablePath { path: String },
+
     /// F401: Variable reference could not be resolved in the current scope.
     ///
     /// This error occurs when a variable is referenced but never declared,

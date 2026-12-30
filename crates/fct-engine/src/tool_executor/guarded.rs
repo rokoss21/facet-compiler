@@ -137,7 +137,9 @@ impl GuardedTool {
     ) -> EngineResult<Self> {
         let schema = contract.input_schema();
         let payment = contract.effect() == "payment";
-        if contract.facet_version() != fct_ast::PREVIEW_VERSION
+        let edition = Edition::from_version(contract.facet_version())
+            .ok_or(EngineError::InvalidOperationContext)?;
+        if !matches!(edition, Edition::Alpha9 | Edition::Preview)
             || Guard::compile(&predicate, schema, &types).is_none()
             || payment != currency.is_some()
             || payment
@@ -148,7 +150,7 @@ impl GuardedTool {
             return Err(EngineError::InvalidOperationContext);
         }
         let name = contract.name().to_owned();
-        let mut executor = ToolExecutor::for_edition(Edition::Preview);
+        let mut executor = ToolExecutor::for_edition(edition);
         executor.register_contract(contract, String::new())?;
         executor.register_bounded_handler(name.clone(), limits.clone(), handler)?;
         Ok(Self {

@@ -317,6 +317,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha6
                 | fct_ast::Edition::Alpha7
                 | fct_ast::Edition::Alpha8
+                | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Preview
         ) || self.contract(&name).is_none()
             || downstream.service.trim().is_empty()
@@ -531,6 +532,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha6
                 | fct_ast::Edition::Alpha7
                 | fct_ast::Edition::Alpha8
+                | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Preview
         ) || contract.effect() != "read"
         {
@@ -571,6 +573,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha6
                 | fct_ast::Edition::Alpha7
                 | fct_ast::Edition::Alpha8
+                | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
@@ -605,6 +608,7 @@ impl ToolExecutor {
             fct_ast::Edition::Alpha6
                 | fct_ast::Edition::Alpha7
                 | fct_ast::Edition::Alpha8
+                | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Preview
         ) || context.mode != crate::ExecutionMode::Exec
         {
@@ -640,6 +644,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha6
                 | fct_ast::Edition::Alpha7
                 | fct_ast::Edition::Alpha8
+                | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
@@ -715,6 +720,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha6
                 | fct_ast::Edition::Alpha7
                 | fct_ast::Edition::Alpha8
+                | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
