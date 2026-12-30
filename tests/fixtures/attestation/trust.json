@@ -1,0 +1,14 @@
+{
+  "version": "fct.appendix-f-trust/1",
+  "facet_version": "2.1.3",
+  "host_profile_id": "local.default.v1",
+  "not_before": 0,
+  "expires_at": 4102444800,
+  "keys": [
+    {
+      "key_id": "test-audit-1",
+      "public_key": "SBO1LrpPbyTQIIfMt5pfY84kI8lP-E86YDHfhEFFRXE",
+      "revoked": false
+    }
+  ]
+}

@@ -98,9 +98,10 @@ pin `attestation` to explicit JSON null. The [offline verifier tests](../../test
 also compare legacy bytes, require an external execution context and
 check altered records against a retained head. Accepting the format of a
 signature is not authenticating it. Draft RFC 0005 lifecycle behavior does
-not count toward the language coverage report. F.5 signing and key discovery are
-conditional, **unmapped**, not waived. Before emitting signatures, remove the
-two conditional IDs from `ATTESTATION_ONLY` and add their own tests. The §16.6.3
+not count toward the language coverage report. Both F.5 requirements are blocking
+for [standalone signed artifacts](../06-cli.md#verify-an-appendix-f-signature).
+The verifier checks an independent Ed25519 vector and operator-supplied
+key discovery, not private signing or external key distribution. The §16.6.3
 recommendation to deny tool exposure by default is also open. Do not confuse
 exposing a schema with granting permission to invoke it.
 
@@ -129,7 +130,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **163** mapped statements. `--baseline`
+or identical critical pairs and fewer than **165** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

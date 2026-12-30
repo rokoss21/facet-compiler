@@ -22,6 +22,8 @@ pub mod policy;
 pub mod run;
 pub mod test;
 pub use checkpoint::report;
+#[cfg(not(target_family = "wasm"))]
+mod trust;
 pub mod verify;
 
 /// Only validated outcome categories, never the private input or chain head (§13.12).
@@ -200,7 +202,7 @@ pub enum Commands {
         expected_head: Option<String>,
     },
 
-    /// Check an offline evidence chain, not its signature or actual execution
+    /// Check an offline evidence chain and optionally require an Appendix F signature
     Verify {
         /// Appendix F artifact or facet.evidence/2 or /3 receipt
         #[arg(long)]
@@ -217,6 +219,10 @@ pub enum Commands {
         /// Independently retained sha256:... head to compare against
         #[arg(long)]
         expected_head: Option<String>,
+
+        /// Require Ed25519 verification using a separate local Appendix F trust file
+        #[arg(long)]
+        trust_policy: Option<PathBuf>,
     },
 
     /// Drive a contract through the host execution loop against a recorded script

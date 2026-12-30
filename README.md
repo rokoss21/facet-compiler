@@ -15,6 +15,8 @@ with [typed outcomes](./docs/19-agent-loop.md#tool-outcomes),
 and an opt-in [SQLite ledger for native Rust hosts](./docs/conformance/offline-review.md#durable-operation-ledger).
 Native hosts can [require signed one-use human approval](./docs/conformance/offline-review.md#one-use-human-approval)
 before a protected call. A model cannot supply this permission.
+[Verify a signed guard log](./docs/06-cli.md#verify-an-appendix-f-signature) with a separate
+local trust policy. A valid signature does not prove a tool ran.
 [Retry safety](./docs/conformance/offline-review.md#retry-safety) adds a shared budget
 and a fresh authorization check for each bounded retry. A lost reply is not a retry signal.
 [Replay a recorded attempt](./docs/06-cli.md#offline-replay) without a model, tool credentials or a running database.
@@ -24,7 +26,7 @@ Native Rust hosts can [bind a call to verified state](./docs/conformance/offline
 and reserve the validated amount against a shared budget. This requires explicit
 host setup; a document or model response cannot enable it.
 [Render Core messages](./docs/06-cli.md#portable-core) with literal variables and no execution graph.
-The review compiler still accepts all nine earlier preview selectors.
+The review compiler still accepts all ten earlier preview selectors.
 [Offline summaries](./docs/06-cli.md#private-evidence) omit result bodies and private hashes.
 Use `agent --artifact <new-file>` to retain evidence. Without it the agent writes no files.
 Upgrading does not change your source or create a database.

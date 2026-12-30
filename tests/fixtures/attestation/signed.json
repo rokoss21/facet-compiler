@@ -1,0 +1,62 @@
+{
+  "attestation": {
+    "algo": "ed25519",
+    "key_id": "test-audit-1",
+    "sig": "tHDBOQgil9gQTfWUOEXVMXTN5_OoOqwZLsAGFhgSOjDiaXIVI5ZhM0Rw_aEB1_wjo1hZJyHGADzot_7kHPtUDQ"
+  },
+  "metadata": {
+    "document_hash": "sha256:bb43b5aa6892c7dccb83c32fa9ac09c665f74c8c63b86646b481e7b94a161e6e",
+    "facet_version": "2.1.3",
+    "host_profile_id": "local.default.v1",
+    "policy_hash": "sha256:00b3fdce5d22157b7da97798190d94d182244e093f0bfa5004933364da81a09e",
+    "policy_version": "1"
+  },
+  "provenance": {
+    "events": [
+      {
+        "decision": "allowed",
+        "effect_class": null,
+        "input_hash": "sha256:e950976482bcebf642c3e6a0c59e592e1e2ee1e181e8ac001ca6a3e716a7f06e",
+        "mode": "exec",
+        "name": "system#1",
+        "op": "message_emit",
+        "policy_rule_id": null,
+        "seq": 1
+      },
+      {
+        "decision": "allowed",
+        "effect_class": null,
+        "input_hash": "sha256:afbca92c15fd4967a1ae107ff917b64a2ddbd103923c642efe6cc0f46d0fa40f",
+        "mode": "exec",
+        "name": "user#1",
+        "op": "message_emit",
+        "policy_rule_id": null,
+        "seq": 2
+      },
+      {
+        "decision": "allowed",
+        "effect_class": "read",
+        "input_hash": "sha256:2109676f838e10de0ad3bb25f69d7178a170ea6a5daed4deff1045efbe7453e6",
+        "mode": "exec",
+        "name": "WeatherAPI.get_current",
+        "op": "tool_expose",
+        "policy_rule_id": "allow-expose-weather",
+        "seq": 3
+      },
+      {
+        "decision": "allowed",
+        "effect_class": "read",
+        "input_hash": "sha256:82ff86589bb88341e6587b1f1ff39a18c6922bb7267d5c7299bd475576717054",
+        "mode": "exec",
+        "name": "WeatherAPI.get_current",
+        "op": "tool_call",
+        "policy_rule_id": "allow-call-weather",
+        "seq": 4
+      }
+    ],
+    "hash_chain": {
+      "algo": "sha256",
+      "head": "sha256:a085aaf2db420c66a3eb08cc00a2ce71c966e9372602e89a06e516953c77d047"
+    }
+  }
+}

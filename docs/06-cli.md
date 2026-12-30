@@ -188,7 +188,7 @@ or retained, not the bytes checked by the verifier.
 | --- | --- | --- |
 | `agent` | Stop category, counts, typed diagnostics, `has_final_text` and `outcome_hash` | No files unless you supply a fresh `--artifact` path. No final text or chain head on stdout. |
 | `report` | Verified progress, return statuses and stop if present | `--private` adds the reconstructed Appendix F object and journal head. |
-| `verify` | Consistency and optional reference comparison | The checked head is not echoed. |
+| `verify` | Consistency, optional reference and signature checks | The checked head is not echoed. |
 | `replay` | Recorded decision, state and event count | Success requires a matching separate result; it is not printed by default. |
 
 `outcome_hash` identifies a **category**, not a particular execution.
@@ -223,10 +223,9 @@ The command reads bounded JSON and checks version, fields, event sequence,
 JCS hash chain and optional reference. It does not run the contract, call
 tools or write files. A failure exits nonzero with a diagnostic on stderr.
 On success, stdout is one JSON object: `hash_consistent: true`,
-`matches_expected_head: true` (or `null` without a reference). Signature
-**format** is checked if present, but `signature_verified` and
-`execution_attested` are always false. Use a trusted external source to
-authenticate evidence.
+`matches_expected_head: true` (or `null` without a reference). By default only the signature
+**format** is checked when present: `signature_verified` stays false.
+`execution_attested` is always false, including for a valid signed head.
 
 The same command accepts a [draft RFC 0005](https://github.com/rokoss21/facet-standard/tree/d11cebeda9e7837722d7057a230551e646ab4ed8/rfcs/0005-operation-evidence)
 `facet.evidence/2` receipt without external profile or mode. It checks the
@@ -235,6 +234,53 @@ valid report of an uncertain outcome, not permission to retry. Legacy
 artifacts return `recorded_state: null`. The reviewed agent still emits
 Appendix F only. Run `cargo test --test artifact_verify_tests` for golden
 and negative examples of both formats.
+
+### Verify an Appendix F signature
+
+Native review build only. From the repository root, check the synthetic
+[artifact](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/tests/fixtures/attestation/signed.json)
+with its [public test policy](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/tests/fixtures/attestation/trust.json):
+
+```bash
+./target/debug/facet-fct verify \
+  --artifact tests/fixtures/attestation/signed.json \
+  --profile hypervisor --mode exec \
+  --trust-policy tests/fixtures/attestation/trust.json
+```
+
+Expect `hash_consistent: true`, `signature_verified: true` and
+`execution_attested: false`. Change the key, revoke it, or provide an
+unsigned file and the command fails without a success report. Supply
+`--expected-head` as well to require **both** checks. A signature does not
+establish freshness, completeness, handler entry, or a downstream outcome.
+
+**Key discovery (F.5).** The operator obtains the issuer's public keys
+through an authenticated channel outside the agent, pins them in a local
+file protected against modification, and passes that file explicitly.
+The verifier matches `key_id` exactly in that file only. No network lookup,
+embedded key, default trust store or model input is used. Do not trust the
+test file for real evidence or a policy delivered alongside untrusted data.
+
+- Use the closed local format `fct.appendix-f-trust/1`. Pin `facet_version`
+  and `host_profile_id` to the expected issuer context. Set `not_before`
+  (inclusive) and `expires_at` (exclusive) in Unix seconds. The host clock
+  is checked at verification time, not a claimed signing time.
+- `keys` contains 1 to 128 objects, each with a unique nonblank `key_id`,
+  a unique 32-byte Ed25519 `public_key` in unpadded base64url and a required
+  boolean `revoked`. Rotate with a new ID and new key. Mark the old key
+  revoked or remove it. Distribute updates out of band and prevent rollback:
+  verification is offline and cannot detect a stale but unexpired policy.
+- Use a dedicated signing key for this domain only. An external signer
+  signs the exact UTF-8 `sha256:...` head, including its prefix, without
+  a newline. It sets `attestation` to an object with `algo: "ed25519"`,
+  `key_id` and the 64-byte signature in unpadded base64url as `sig`.
+  Neither the key ID nor the trust file is signed by F.5. Do not share
+  keys with human approvals or another protocol. The CLI never needs a
+  private key and does not sign artifacts.
+
+This option requires a standalone Appendix F artifact. It rejects
+`facet.evidence/2` and `/3` rather than treating a nested guard as a
+signature over the entire receipt.
 
 ## Offline replay
 

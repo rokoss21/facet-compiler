@@ -47,10 +47,12 @@ fn main() -> anyhow::Result<()> {
             profile,
             mode,
             expected_head,
+            trust_policy,
         } => commands::verify::execute_verify(
             &artifact,
             profile.as_deref().zip(mode.as_deref()),
             expected_head.as_deref(),
+            trust_policy.as_deref(),
         ),
         Commands::Build { input } => {
             commands::build::execute_build(input, cli.verbose, cli.no_progress, &rate_limiter)

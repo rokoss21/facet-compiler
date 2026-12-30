@@ -13,6 +13,7 @@ pub fn execute_verify(
     path: &Path,
     context: Option<(&str, &str)>,
     expected: Option<&str>,
+    trust_policy: Option<&Path>,
 ) -> Result<()> {
     let artifact = read_bounded_json(path)
         .map_err(|_| anyhow::anyhow!("cannot read bounded, unambiguous artifact JSON"))?;
@@ -46,6 +47,19 @@ pub fn execute_verify(
     if let Some(anchor) = expected {
         ensure!(head == anchor, "expected head mismatch");
     }
+    if let Some(path) = trust_policy {
+        ensure!(
+            artifact.get("version").is_none(),
+            "trust policy requires standalone Appendix F"
+        );
+        #[cfg(not(target_family = "wasm"))]
+        super::trust::verify(path, &artifact, &head)?;
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = path;
+            bail!("signature verification requires a native build");
+        }
+    }
     let log = &artifact["provenance"];
     println!(
         "{}",
@@ -53,7 +67,7 @@ pub fn execute_verify(
             "format":format, "hash_consistent":true,
             "matches_expected_head":expected.map(|_| true),
             "signature_present":!artifact["attestation"].is_null(),
-            "signature_verified":false, "execution_attested":false,
+            "signature_verified":trust_policy.is_some(), "execution_attested":false,
             "event_count":log["events"].as_array().map(Vec::len),
             "recorded_state":state,
         })

@@ -316,6 +316,162 @@ fn matching_a_reference_is_stronger_than_self_consistency_but_not_authentication
     verify(&v, &[], false);
 }
 
+const OTHER_PUBLIC_KEY: &str = "HioTfH_iJ5-dfwZEAwoOnAtF94Hc5xrkUZwPQ4QDFlQ";
+
+fn signed_fixture() -> (Value, Value) {
+    (
+        serde_json::from_str(include_str!("fixtures/attestation/signed.json")).unwrap(),
+        serde_json::from_str(include_str!("fixtures/attestation/trust.json")).unwrap(),
+    )
+}
+
+fn trusted(artifact: &Value, policy: &Value, flags: &[&str], ok: bool) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("trust.json");
+    let bytes = serde_json::to_vec(policy).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let mut args = CONTEXT.to_vec();
+    args.extend(["--trust-policy", path.to_str().unwrap()]);
+    args.extend_from_slice(flags);
+    let result = verify(artifact, &args, ok);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    result
+}
+
+#[test]
+fn appendix_f_signature_authenticates_only_the_checked_head() {
+    // Independent Node crypto Ed25519 vector over the RFC 0005 guard's UTF-8 head.
+    let (artifact, policy) = signed_fixture();
+    let head = artifact["provenance"]["hash_chain"]["head"]
+        .as_str()
+        .unwrap();
+    let report = trusted(&artifact, &policy, &["--expected-head", head], true);
+    for field in [
+        "signature_present",
+        "signature_verified",
+        "hash_consistent",
+        "matches_expected_head",
+    ] {
+        assert_eq!(report[field], true);
+    }
+    assert_eq!(report["execution_attested"], false);
+    assert!(!report.to_string().contains("test-audit-1"));
+    assert_eq!(
+        verify(&artifact, CONTEXT, true)["signature_verified"],
+        false
+    );
+    trusted(
+        &artifact,
+        &policy,
+        &["--expected-head", &digest(&json!("other"))],
+        false,
+    );
+}
+
+#[test]
+fn missing_forged_and_resealed_artifacts_cannot_downgrade_signature_verification() {
+    let (artifact, policy) = signed_fixture();
+    for case in ["unsigned", "forged", "algorithm", "resealed"] {
+        let mut bad = artifact.clone();
+        match case {
+            "unsigned" => bad["attestation"] = Value::Null,
+            "forged" => bad["attestation"]["sig"] = json!("A".repeat(86)),
+            "algorithm" => bad["attestation"]["algo"] = json!("x.host.ed25519"),
+            _ => {
+                bad["metadata"]["document_hash"] = digest(&json!("different")).into();
+                reseal_guard(&mut bad);
+            }
+        }
+        assert_eq!(verify(&bad, CONTEXT, true)["hash_consistent"], true);
+        trusted(&bad, &policy, &[], false);
+    }
+    let attempt = serde_json::from_str(include_str!("../examples/replay/attempt.json")).unwrap();
+    for valid in [receipt("success"), attempt] {
+        verify(&valid, CONTEXT, true);
+        trusted(&valid, &policy, &[], false);
+    }
+    let mut nested = receipt("success");
+    nested["guard"] = artifact;
+    verify(&nested, CONTEXT, false);
+    trusted(&nested, &policy, &[], false);
+}
+
+#[test]
+fn local_trust_selects_the_exact_key_during_rotation() {
+    let (artifact, mut policy) = signed_fixture();
+    let key = json!({"key_id":"old","public_key":OTHER_PUBLIC_KEY,"revoked":true});
+    policy["keys"].as_array_mut().unwrap().insert(0, key);
+    let report = trusted(&artifact, &policy, &[], true);
+    assert_eq!(report["signature_verified"], true);
+    assert_eq!(report["matches_expected_head"], Value::Null);
+    policy["keys"][1]["revoked"] = json!(true);
+    trusted(&artifact, &policy, &[], false);
+}
+
+#[test]
+fn untrusted_ambiguous_expired_and_cross_domain_keys_fail_closed() {
+    let (artifact, policy) = signed_fixture();
+    for case in [
+        "revoked",
+        "unknown",
+        "wrong",
+        "duplicate",
+        "alias",
+        "expired",
+        "future",
+        "edition",
+        "host",
+        "domain",
+        "extra",
+        "key_length",
+        "missing",
+    ] {
+        let mut bad = policy.clone();
+        let mut signed = artifact.clone();
+        match case {
+            "revoked" => bad["keys"][0]["revoked"] = json!(true),
+            "unknown" => signed["attestation"]["key_id"] = json!("SENSITIVE_SENTINEL"),
+            "wrong" => bad["keys"][0]["public_key"] = json!(OTHER_PUBLIC_KEY),
+            "duplicate" | "alias" => {
+                let mut other = bad["keys"][0].clone();
+                other["revoked"] = json!(true);
+                if case == "alias" {
+                    other["key_id"] = json!("old");
+                } else {
+                    other["public_key"] = json!(OTHER_PUBLIC_KEY);
+                }
+                bad["keys"].as_array_mut().unwrap().push(other);
+            }
+            "expired" => bad["expires_at"] = json!(1),
+            "future" => bad["not_before"] = json!(4_102_444_799u64),
+            "edition" => bad["facet_version"] = json!("2.2.0-alpha.11"),
+            "host" => bad["host_profile_id"] = json!("other"),
+            "domain" => bad["version"] = json!("facet.human-approval/1"),
+            "extra" => bad["secret"] = json!("SENSITIVE_SENTINEL"),
+            "key_length" => bad["keys"][0]["public_key"] = json!("YQ"),
+            _ => bad["keys"] = json!([]),
+        }
+        trusted(&signed, &bad, &[], false);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("policy.json");
+    let args = [
+        "--profile",
+        "hypervisor",
+        "--mode",
+        "exec",
+        "--trust-policy",
+        file.to_str().unwrap(),
+    ];
+    verify(&artifact, &args, false);
+    let duplicate =
+        policy
+            .to_string()
+            .replacen("\"revoked\":false", "\"revoked\":true,\"revoked\":false", 1);
+    fs::write(file.as_path(), duplicate).unwrap();
+    verify(&artifact, &args, false);
+}
+
 #[test]
 fn malformed_signature_envelopes_fail_and_well_formed_is_not_verified() {
     let mut v = vectors()["guards"]["allow"].clone();

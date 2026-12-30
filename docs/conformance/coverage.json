@@ -1,4 +1,23 @@
 {
+  "560efd3b725b6046": {
+    "tests": [
+      "artifact_verify_tests::appendix_f_signature_authenticates_only_the_checked_head",
+      "artifact_verify_tests::missing_forged_and_resealed_artifacts_cannot_downgrade_signature_verification",
+      "artifact_verify_tests::malformed_signature_envelopes_fail_and_well_formed_is_not_verified"
+    ],
+    "positive": "artifact_verify_tests::appendix_f_signature_authenticates_only_the_checked_head",
+    "negative": "artifact_verify_tests::missing_forged_and_resealed_artifacts_cannot_downgrade_signature_verification",
+    "note": "Appendix F.5 standalone Ed25519 vector and altered evidence; no automatic signing."
+  },
+  "2782554ab62437f5": {
+    "tests": [
+      "artifact_verify_tests::local_trust_selects_the_exact_key_during_rotation",
+      "artifact_verify_tests::untrusted_ambiguous_expired_and_cross_domain_keys_fail_closed"
+    ],
+    "positive": "artifact_verify_tests::local_trust_selects_the_exact_key_during_rotation",
+    "negative": "artifact_verify_tests::untrusted_ambiguous_expired_and_cross_domain_keys_fail_closed",
+    "note": "Operator-supplied offline discovery only, documented in docs/06-cli.md. Distribution is external."
+  },
   "abf39222a564b890": {
     "tests": [
       "guarded_dispatch_tests::signed_approval_matches_rfc_0017_and_only_enters_once",

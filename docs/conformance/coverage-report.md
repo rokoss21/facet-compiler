@@ -2,14 +2,14 @@
 
 FACET 2.2.0-alpha.11 ([pinned edition](edition.json)).
 
-163 of 264 extracted statements map to named tests (61%); 0 waived.
+165 of 264 extracted statements map to named tests (62%); 0 waived.
 Mapping is not a conformance verdict. See [scope and verification](README.md).
 
-All 42 applicable guard, I/O and evidence MUST / MUST NOT statements in §13.13, §13.14, §16.6, §17 and Appendix F have distinct named positive and negative cases. Conditional signing requirements (F.5) remain in the backlog, not waived.
+All 44 applicable guard, I/O and evidence MUST / MUST NOT statements in §13.13, §13.14, §16.6, §17 and Appendix F have distinct named positive and negative cases. F.5 covers external Ed25519 signatures and local key discovery, not signing or key distribution.
 
 | Risk class | Total | Mapped | Waived | Unmapped |
 |---|---:|---:|---:|---:|
-| safety | 174 | 128 | 0 | 46 |
+| safety | 174 | 130 | 0 | 44 |
 | interoperability | 80 | 35 | 0 | 45 |
 | other | 10 | 0 | 0 | 10 |
 
@@ -37,4 +37,4 @@ All 42 applicable guard, I/O and evidence MUST / MUST NOT statements in §13.13,
 | Appendix A | 1 | 0 | 0 | 1 |
 | Appendix C | 2 | 1 | 0 | 1 |
 | Appendix D | 2 | 2 | 0 | 0 |
-| Appendix F | 10 | 8 | 0 | 2 |
+| Appendix F | 10 | 10 | 0 | 0 |

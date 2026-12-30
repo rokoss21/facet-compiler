@@ -82,7 +82,7 @@ fct-wasm = { path = "crates/fct-wasm" }
 
 tempfile = "3"
 
-[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 ring = "0.17.14"
 
 [dev-dependencies]

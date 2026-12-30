@@ -193,11 +193,14 @@ class SpecSyncTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("[safety] 501451e774d14f4c", result.stdout)
         self.assertIn("default SHOULD be DENY.", result.stdout)
-        self.assertIn("[safety] 560efd3b725b6046", result.stdout)
-        self.assertIn("[safety] 2782554ab62437f5", result.stdout)
+        self.assertNotIn("560efd3b725b6046", result.stdout)
+        self.assertNotIn("2782554ab62437f5", result.stdout)
         self.assertIn("interoperability", result.stdout)
         self.assertIn("not covered", result.stdout)
         self.assertNotIn("316cae5a787dd2dc", result.stdout)
+
+    def test_signed_artifact_discovery_requires_a_negative_case(self):
+        self.check_mapping(lambda m: m["2782554ab62437f5"].pop("negative"), "Missing negative case")
 
     def test_floor_cannot_be_disabled_by_a_lower_argument(self):
         self.check_mapping(lambda m: m.pop("065b6b45f0c48598"), "Coverage regressed")
