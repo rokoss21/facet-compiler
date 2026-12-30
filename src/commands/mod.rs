@@ -244,6 +244,9 @@ pub enum Commands {
         #[arg(long, default_value = "8")]
         max_turns: usize,
 
+        #[command(flatten)]
+        bounds: agent::RunBounds,
+
         /// Replay recorded responses through a provider adapter (openai-compat, anthropic-messages)
         #[arg(long)]
         provider: Option<String>,

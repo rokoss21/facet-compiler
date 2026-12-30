@@ -5,6 +5,10 @@
 // Supports multiple LLM providers: OpenAI, Anthropic, Llama
 
 #[cfg(not(target_family = "wasm"))]
+mod bounds;
+#[cfg(not(target_family = "wasm"))]
+pub use bounds::{ActionLimits, Cancellation};
+#[cfg(not(target_family = "wasm"))]
 mod guarded;
 #[cfg(not(target_family = "wasm"))]
 pub use guarded::{
@@ -81,6 +85,8 @@ type DurableHandler =
 
 enum Handler {
     Plain(ToolHandler),
+    #[cfg(not(target_family = "wasm"))]
+    Bounded(std::sync::Arc<bounds::BoundedHandler>),
     #[cfg(not(target_family = "wasm"))]
     Durable(Downstream, DurableHandler),
 }
@@ -257,19 +263,40 @@ impl ToolExecutor {
         self.contracts.get(name)
     }
 
+    /// Bound the wait and result size of a host handler. The caller checks
+    /// turn count and payload before submitting any calls for authorization.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn register_bounded_handler(
+        &mut self,
+        tool_name: String,
+        limits: ActionLimits,
+        handler: impl Fn(&ToolInvocation) -> EngineResult<ValueNode> + Send + Sync + 'static,
+    ) -> EngineResult<()> {
+        self.insert_handler(
+            tool_name,
+            Handler::Bounded(std::sync::Arc::new(bounds::BoundedHandler::new(
+                limits,
+                Box::new(handler),
+            ))),
+        )
+    }
+
     /// Register a tool handler (runtime implementation)
     pub fn register_handler<F>(&mut self, tool_name: String, handler: F) -> EngineResult<()>
     where
         F: Fn(&ToolInvocation) -> EngineResult<ValueNode> + Send + Sync + 'static,
     {
+        self.insert_handler(tool_name, Handler::Plain(Box::new(handler)))
+    }
+
+    fn insert_handler(&mut self, tool_name: String, handler: Handler) -> EngineResult<()> {
         if !self.tools.contains_key(&tool_name) {
             return Err(EngineError::ExecutionError {
                 message: format!("Tool '{}' is not registered", tool_name),
             });
         }
 
-        self.handlers
-            .insert(tool_name, Handler::Plain(Box::new(handler)));
+        self.handlers.insert(tool_name, handler);
         Ok(())
     }
 
@@ -771,6 +798,8 @@ impl ToolExecutor {
         // Handler errors may contain secrets or impersonate a pre-dispatch denial.
         let result = match handler {
             Handler::Plain(call) => call(&invocation),
+            #[cfg(not(target_family = "wasm"))]
+            Handler::Bounded(call) => Ok(call.invoke(&invocation)?),
             #[cfg(not(target_family = "wasm"))]
             Handler::Durable(config, call) => {
                 let key = _key.ok_or(EngineError::InvalidOperationContext)?;

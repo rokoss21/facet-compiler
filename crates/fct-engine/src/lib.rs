@@ -102,7 +102,7 @@ mod tool_schemas;
 
 // Re-export public API for convenient use
 pub use box_model::{AllocatedSection, AllocationResult, Section, TokenBoxModel};
-pub use errors::{EngineError, EngineResult};
+pub use errors::{ActionLimit, EngineError, EngineResult};
 pub use evidence::{execution_chain_head, execution_provenance};
 #[cfg(not(target_family = "wasm"))]
 pub use ledger::{
@@ -124,8 +124,8 @@ pub use tokenizer::{
 };
 #[cfg(not(target_family = "wasm"))]
 pub use tool_executor::{
-    execute_guarded_turn, GuardBinding, GuardedAttempt, GuardedReservation, GuardedTool,
-    ReservedOperation,
+    execute_guarded_turn, ActionLimits, Cancellation, GuardBinding, GuardedAttempt,
+    GuardedReservation, GuardedTool, ReservedOperation,
 };
 pub use tool_executor::{
     value_node_map_to_json, value_node_to_json, ToolDefinition, ToolExecutor, ToolHandler,

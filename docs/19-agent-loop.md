@@ -18,7 +18,7 @@ single compile-and-stop invocation, which is why the loop lives here.
 
 ```rust
 pub trait ModelClient {
-    fn complete(&mut self, turn: usize, request: &CanonicalPayload) -> Result<ModelTurn, ClientError>;
+    fn complete(&mut self, turn: usize, request: &CanonicalPayload, limits: &ActionLimits) -> Result<ModelTurn, ClientError>;
     fn finish(&mut self, replies: &[ToolReply]) -> Result<(), AdapterError>;
 }
 ```
@@ -75,6 +75,35 @@ the run with `io_prohibited` (F801), a denied event and zero handler entries.
 Use `--exec` for offline tool replays. This does not enable a live provider.
 An in-memory decision is not a durable receipt: the CLI writes a requested artifact
 after the loop, not transactionally with each handler.
+
+## Run bounds
+
+These are review host settings, not FACET syntax. For example, limit the
+script above to one call per turn and a 1 KiB result:
+
+```bash
+facet-fct agent --input contract.facet --script turns.json --exec \
+  --max-calls-per-turn 1 --max-result-bytes 1024
+```
+
+| Option | Default | What it bounds |
+| --- | ---: | --- |
+| `--max-turns` | 8 | Loop iterations. An unfinished run stops at `max_turns`. |
+| `--context-budget` | 10000 | Reactive compute gas, not context length. |
+| `--budget` | 4096 | FACET Units for layout unless the source sets the budget. |
+| `--max-calls-per-turn` | 32 | Entire call list, checked before the first tool guard. |
+| `--max-payload-bytes` | 1048576 | Each compact JSON request (canonical for scripts, native for adapters), raw provider response and normalized answer separately. |
+| `--max-result-bytes` | 262144 | Each compact JSON result including quotes and escapes. |
+| `--action-timeout-ms` | 30000 | Wait per handler. Zero prevents dispatch. |
+| `--cancel-after-calls` | off | Offline cancellation before the next step after N entries. Zero cancels before the first turn. |
+
+A host limit stops the run without a retry. The summary's `limit_error`
+identifies `calls_per_turn`, `payload_bytes`, `result_bytes`, `action_timeout`,
+`cancelled` or `handler_busy`. Before authorization the journal stops at
+`host_failure`. After an allowed dispatch an uncertain return is recorded
+as `unknown`, then `handler_failed`. Prior validated results remain recorded.
+Compile errors such as gas exhaustion (F902) precede the run journal.
+These limits do not change provider token counts or the on-disk script cap.
 
 ## Interface checks in the review build
 

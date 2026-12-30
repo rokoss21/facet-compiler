@@ -421,6 +421,26 @@ reservation losing a race after ALLOW is instead cancelled for insufficient
 budget. Neither case rolls back earlier entries. An unconfirmed result keeps
 its reservation and prevents the rest of the turn. See the [batch tests](../../tests/guarded_dispatch_tests.rs).
 
+**Native host limits.** `GuardedTool::new_with_limits` takes `ActionLimits`;
+`new` uses the [agent defaults](../19-agent-loop.md#run-bounds). An
+`execute_guarded_turn` batch must fit the strictest registration's call count
+and byte cap before preparation. Count the sum of compact JSON objects
+with keys `id`, `name`, `arguments`. A direct reservation checks one call.
+Share a clone of `limits.cancellation` across registrations for run-wide
+cancellation. The host still bounds raw input, snapshots, its own callbacks
+and total turns. The plain and durable executor APIs do not inherit these
+limits automatically.
+
+Calling `cancel()` before dispatch releases an unused reservation when
+dispatch checks the token. After the durable dispatch transition, timeout,
+cancellation or an oversized result leaves the attempt unknown and funds
+reserved. Match `EngineError::ActionLimit` separately from a policy denial.
+The worker cannot confirm an outcome. Stopping the wait does not kill a
+Rust closure or roll back a downstream effect: late replies are discarded
+and that registration stays busy until the worker returns. Use cooperative
+deadlines or isolation for blocking downstream clients. Never infer that an
+unknown attempt is safe to retry.
+
 ### Predicate fixtures
 
 [RFC 0003](https://github.com/rokoss21/facet-standard/tree/be5f05cee84f18f9d3a9c510a83c7277106619e2/rfcs/0003-trusted-guard)

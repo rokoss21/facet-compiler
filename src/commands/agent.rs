@@ -17,7 +17,8 @@ use fct_adapter::{
     ToolReply, ToolSession,
 };
 use fct_engine::{
-    EngineError, ExecutionGuardDecision, ExecutionMode, ToolExecutor, ToolInvocation,
+    ActionLimit, ActionLimits, EngineError, ExecutionGuardDecision, ExecutionMode, ToolExecutor,
+    ToolInvocation,
 };
 use fct_render::{CanonicalPayload, GuardDecision};
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,43 @@ use crate::commands::artifact::build_execution_artifact;
 use crate::commands::canonical::canonicalize_json;
 use crate::commands::mode_profile::resolve_execution_mode;
 use crate::commands::run::{compile_contract, json_to_value_node, read_bounded_json};
+
+#[derive(Debug, clap::Args, Default)]
+pub struct RunBounds {
+    /// Maximum number of calls in one answer (default: 32)
+    #[arg(long)]
+    max_calls_per_turn: Option<usize>,
+    /// Maximum compact JSON bytes per request, response or turn (default: 1048576)
+    #[arg(long)]
+    max_payload_bytes: Option<usize>,
+    /// Maximum compact JSON bytes per tool result (default: 262144)
+    #[arg(long)]
+    max_result_bytes: Option<usize>,
+    /// Maximum wait per handler in milliseconds (default: 30000)
+    #[arg(long)]
+    action_timeout_ms: Option<u64>,
+    /// Simulate host cancellation after N handler entries, before the next step
+    #[arg(long)]
+    cancel_after_calls: Option<usize>,
+}
+
+impl RunBounds {
+    fn limits(&self) -> ActionLimits {
+        let defaults = ActionLimits::default();
+        ActionLimits {
+            max_calls_per_turn: self
+                .max_calls_per_turn
+                .unwrap_or(defaults.max_calls_per_turn),
+            max_payload_bytes: self.max_payload_bytes.unwrap_or(defaults.max_payload_bytes),
+            max_result_bytes: self.max_result_bytes.unwrap_or(defaults.max_result_bytes),
+            action_timeout: self
+                .action_timeout_ms
+                .map(std::time::Duration::from_millis)
+                .unwrap_or(defaults.action_timeout),
+            ..defaults
+        }
+    }
+}
 
 /// One tool call the model asked for.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -57,6 +95,8 @@ pub struct ModelTurn {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
+    #[error(transparent)]
+    Limit(#[from] ActionLimit),
     #[error("recording exhausted")]
     RecordingExhausted,
     #[error("recorded transport failure")]
@@ -73,6 +113,7 @@ pub trait ModelClient {
         &mut self,
         turn: usize,
         request: &CanonicalPayload,
+        limits: &ActionLimits,
     ) -> Result<ModelTurn, ClientError>;
 
     fn finish(&mut self, replies: &[ToolReply]) -> Result<(), AdapterError>;
@@ -136,6 +177,7 @@ impl ModelClient for RecordedProviderClient {
         &mut self,
         turn: usize,
         request: &CanonicalPayload,
+        limits: &ActionLimits,
     ) -> Result<ModelTurn, ClientError> {
         if let Some(adapter) = self.adapter.take() {
             self.session = Some(ToolSession::new(adapter, request).map_err(ClientError::Render)?);
@@ -146,7 +188,7 @@ impl ModelClient for RecordedProviderClient {
             ))
         })?;
         // An offline recording stands in for transport of this native request.
-        session.request().map_err(ClientError::Render)?;
+        limits.check_payload(session.request().map_err(ClientError::Render)?)?;
         if self.transport_failure_at == Some(turn + 1) {
             return Err(ClientError::TransportFailed);
         }
@@ -155,6 +197,7 @@ impl ModelClient for RecordedProviderClient {
             .get(turn)
             .ok_or(ClientError::RecordingExhausted)?;
 
+        limits.check_payload(raw)?;
         let parsed = session.accept(raw)?;
 
         Ok(ModelTurn {
@@ -191,8 +234,10 @@ impl ModelClient for ScriptedClient {
     fn complete(
         &mut self,
         turn: usize,
-        _request: &CanonicalPayload,
+        request: &CanonicalPayload,
+        limits: &ActionLimits,
     ) -> Result<ModelTurn, ClientError> {
+        limits.check_payload(request)?;
         self.turns
             .get(turn)
             .cloned()
@@ -281,6 +326,10 @@ pub enum AgentStop {
         name: String,
     },
     HostFailure,
+    Limited {
+        limit: ActionLimit,
+        after_allow: bool,
+    },
     /// The turn limit was reached first.
     MaxTurns,
 }
@@ -316,9 +365,19 @@ pub struct AgentOutcome {
     artifact: Option<fs::File>,
 }
 
+impl From<ActionLimit> for AgentStop {
+    fn from(limit: ActionLimit) -> Self {
+        Self::Limited {
+            limit,
+            after_allow: false,
+        }
+    }
+}
+
 impl From<ClientError> for AgentStop {
     fn from(error: ClientError) -> Self {
         let (stage, reason) = match &error {
+            ClientError::Limit(limit) => return (*limit).into(),
             ClientError::RecordingExhausted => return Self::RecordingExhausted,
             ClientError::TransportFailed => (ProviderStage::Transport, "transport_failed"),
             ClientError::Render(e) => (ProviderStage::Request, e.public_reason()),
@@ -426,6 +485,7 @@ pub fn drive(
     tool_results: &HashMap<String, serde_json::Value>,
     tool_errors: &[String],
     max_turns: usize,
+    bounds: &RunBounds,
     target_provider_id: &str,
     destinations: Option<(&Path, Option<&Path>)>,
 ) -> Result<AgentOutcome> {
@@ -444,6 +504,7 @@ pub fn drive(
     )
     .map_err(public_compile_error)?;
 
+    let limits = bounds.limits();
     let payload = compiled.payload;
     let mut decisions = compiled.guard_decisions;
     let policy = compiled.effective_policy;
@@ -482,7 +543,7 @@ pub fn drive(
         };
         let counter = Arc::clone(&dispatch_count);
         executor
-            .register_handler(name.clone(), move |_| {
+            .register_bounded_handler(name.clone(), limits.clone(), move |_| {
                 counter.fetch_add(1, Ordering::Relaxed);
                 value.clone().ok_or_else(|| EngineError::ExecutionError {
                     message: "recorded failure".into(),
@@ -507,7 +568,11 @@ pub fn drive(
     let mut call_ids = HashSet::new();
 
     while turn < max_turns {
-        let next = client.complete(turn, &payload);
+        if bounds.cancel_after_calls == Some(dispatch_count.load(Ordering::Acquire)) {
+            stop = ActionLimit::Cancelled.into();
+            break;
+        }
+        let next = client.complete(turn, &payload, &limits);
         turn += 1;
         let answer = match next {
             Ok(answer) => answer,
@@ -517,6 +582,13 @@ pub fn drive(
             }
         };
 
+        if let Err(limit) = limits
+            .check_count(answer.tool_calls.len())
+            .and_then(|_| limits.check_payload(&answer))
+        {
+            stop = limit.into();
+            break;
+        }
         if answer.tool_calls.is_empty() {
             if answer.text.as_deref().is_none_or(str::is_empty) {
                 stop = AgentStop::ProviderRejected {
@@ -539,6 +611,13 @@ pub fn drive(
         };
         let mut replies = Vec::with_capacity(prepared.len());
         for invocation in prepared {
+            if bounds.cancel_after_calls == Some(dispatch_count.load(Ordering::Acquire)) {
+                limits.cancellation.cancel();
+            }
+            if let Err(limit) = limits.check_start() {
+                stop = limit.into();
+                break;
+            }
             let name = invocation.tool_name.clone();
             let effect = executor.contract(&name).map(|contract| contract.effect());
 
@@ -567,8 +646,15 @@ pub fn drive(
             if let Some(error) = checkpoint_failure {
                 return Err(error.context("cannot persist tool guard"));
             }
-            // Only the handler counter proves entry. An ALLOW alone is not dispatch.
-            if dispatch_count.load(Ordering::Relaxed) > before {
+            // An ALLOW with no observed return is uncertain even if the worker
+            // failed to start. Never count permission as a handler entry.
+            let entered = dispatch_count.load(Ordering::Acquire) > before;
+            if entered
+                || matches!(
+                    execution,
+                    Err(EngineError::ActionLimit(_) | EngineError::HandlerFailed { .. })
+                )
+            {
                 let status = if execution.is_ok() {
                     EntryStatus::ValidatedResult
                 } else {
@@ -577,13 +663,22 @@ pub fn drive(
                 if let Some(journal) = &mut journal {
                     journal.append(serde_json::json!({"kind":"return","status":status}))?;
                 }
-                handler_entries.push(HandlerEntry {
-                    tool: name.clone(),
-                    status,
-                });
+                if entered {
+                    handler_entries.push(HandlerEntry {
+                        tool: name.clone(),
+                        status,
+                    });
+                }
             }
             let result = match execution {
                 Ok((result, _)) => result,
+                Err(EngineError::ActionLimit(limit)) => {
+                    stop = AgentStop::Limited {
+                        limit,
+                        after_allow: true,
+                    };
+                    break;
+                }
                 Err(EngineError::HandlerFailed { name }) => {
                     stop = AgentStop::HandlerFailed { name };
                     break;
@@ -642,7 +737,7 @@ pub fn drive(
 
     Ok(AgentOutcome {
         turns: turn,
-        dispatch_count: dispatch_count.load(Ordering::Relaxed),
+        dispatch_count: handler_entries.len(),
         handler_entries,
         has_final_text,
         guard_decisions: decisions,
@@ -664,6 +759,7 @@ pub fn execute_agent(
     budget: usize,
     context_budget: usize,
     max_turns: usize,
+    bounds: RunBounds,
     provider: Option<String>,
     model: Option<String>,
     pure: bool,
@@ -739,6 +835,7 @@ pub fn execute_agent(
         &script.tool_results,
         &script.tool_errors,
         max_turns,
+        &bounds,
         &target_provider_id,
         artifact.as_deref().map(|path| (path, journal.as_deref())),
     )?;
@@ -758,7 +855,13 @@ pub fn execute_agent(
         AgentStop::InvalidArguments { .. } => "invalid_arguments".to_string(),
         AgentStop::InvalidResult { .. } => "invalid_result".to_string(),
         AgentStop::HandlerFailed { .. } => "handler_failed".to_string(),
-        AgentStop::HostFailure => "host_failure".to_string(),
+        AgentStop::HostFailure
+        | AgentStop::Limited {
+            after_allow: false, ..
+        } => "host_failure".to_string(),
+        AgentStop::Limited {
+            after_allow: true, ..
+        } => "handler_failed".to_string(),
         AgentStop::IoProhibited => "io_prohibited".to_string(),
         AgentStop::PolicyDenied { name } => format!("policy_denied:{name}"),
         AgentStop::GuardUndecidable { name } => format!("guard_undecidable:{name}"),
@@ -775,6 +878,10 @@ pub fn execute_agent(
             "dispatch_count": outcome.dispatch_count,
             "handler_entries": outcome.handler_entries,
             "stop": stop,
+            "limit_error": match &outcome.stop {
+                AgentStop::Limited { limit, .. } => Some(limit),
+                _ => None,
+            },
             "contract_error": match &outcome.stop {
                 AgentStop::InvalidArguments { name, violation } | AgentStop::InvalidResult { name, violation } =>
                     Some(serde_json::json!({
@@ -812,6 +919,7 @@ pub fn execute_agent(
             Err(anyhow::anyhow!("{stop} for {name}: {violation}"))
         }
         AgentStop::HandlerFailed { name } => Err(EngineError::HandlerFailed { name }.into()),
+        AgentStop::Limited { limit, .. } => Err(EngineError::ActionLimit(limit).into()),
         AgentStop::HostFailure => Err(anyhow::anyhow!("recorded host execution failed")),
         AgentStop::IoProhibited => Err(anyhow::anyhow!("F801: tool_call prohibited in pure mode")),
         AgentStop::MissingHandler => Err(anyhow::anyhow!("missing recorded tool handler")),
@@ -843,6 +951,7 @@ mod tests {
                 &mut self,
                 turn: usize,
                 _: &CanonicalPayload,
+                _: &ActionLimits,
             ) -> Result<ModelTurn, ClientError> {
                 assert_eq!(turn, 0, "no retry after a render error");
                 Ok(serde_json::from_value(json!({"tool_calls":[{
@@ -868,6 +977,7 @@ mod tests {
             &results,
             &[],
             3,
+            &RunBounds::default(),
             "unknown-provider",
             None,
         )
@@ -922,6 +1032,7 @@ mod tests {
                 &results,
                 &[],
                 2,
+                &RunBounds::default(),
                 provider,
                 None,
             )

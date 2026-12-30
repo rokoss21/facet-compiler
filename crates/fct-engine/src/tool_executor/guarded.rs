@@ -1,7 +1,7 @@
 //! Native §13.13. Only the trusted host creates bindings and owns revocation.
 mod predicate;
 
-use super::{ReservedOperation, ToolExecutor, ToolInvocation};
+use super::{bounds, ActionLimits, ReservedOperation, ToolExecutor, ToolInvocation};
 use crate::{
     evidence::digest, r_dag::compute_policy_hash, value_node_map_to_json, EngineError,
     EngineResult, ExecutionGuardDecision, ExecutionMode, OperationContext, OperationLedger,
@@ -60,6 +60,13 @@ pub fn execute_guarded_turn<'a>(
         &crate::ToolResult,
     ) -> Option<crate::ConfirmedOutcome>,
 ) -> EngineResult<Vec<crate::ToolResult>> {
+    let mut bytes = usize::MAX;
+    for (tool, _) in &calls {
+        tool.limits.check_count(calls.len())?;
+        tool.check_ready()?;
+        bytes = bytes.min(tool.limits.max_payload_bytes);
+    }
+    bounds::check_calls(calls.iter().map(|(_, call)| call), bytes)?;
     let mut seen = std::collections::HashSet::new();
     for (tool, call) in &calls {
         if call.tool_name != tool.name
@@ -74,6 +81,7 @@ pub fn execute_guarded_turn<'a>(
     }
     let mut results = Vec::with_capacity(calls.len());
     for (index, (tool, call)) in calls.into_iter().enumerate() {
+        tool.check_ready()?;
         let attempt = prepare(index, ledger)?;
         let reserved = tool.reserve_inner(
             call,
@@ -93,6 +101,7 @@ pub fn execute_guarded_turn<'a>(
 pub struct GuardedTool {
     registration: Arc<()>,
     executor: ToolExecutor,
+    limits: ActionLimits,
     name: String,
     types: Value,
     predicate: Value,
@@ -106,6 +115,24 @@ impl GuardedTool {
         types: Value,
         predicate: Value,
         currency: Option<String>,
+        handler: impl Fn(&ToolInvocation) -> EngineResult<ValueNode> + Send + Sync + 'static,
+    ) -> EngineResult<Self> {
+        Self::new_with_limits(
+            contract,
+            types,
+            predicate,
+            currency,
+            ActionLimits::default(),
+            handler,
+        )
+    }
+
+    pub fn new_with_limits(
+        contract: ToolContract,
+        types: Value,
+        predicate: Value,
+        currency: Option<String>,
+        limits: ActionLimits,
         handler: impl Fn(&ToolInvocation) -> EngineResult<ValueNode> + Send + Sync + 'static,
     ) -> EngineResult<Self> {
         let schema = contract.input_schema();
@@ -123,15 +150,25 @@ impl GuardedTool {
         let name = contract.name().to_owned();
         let mut executor = ToolExecutor::for_edition(Edition::Preview);
         executor.register_contract(contract, String::new())?;
-        executor.register_handler(name.clone(), handler)?;
+        executor.register_bounded_handler(name.clone(), limits.clone(), handler)?;
         Ok(Self {
             registration: Arc::new(()),
+            limits,
             executor,
             name,
             types,
             predicate,
             currency,
         })
+    }
+
+    fn check_ready(&self) -> EngineResult<()> {
+        self.limits.check_start()?;
+        if matches!(self.executor.handlers.get(&self.name), Some(super::Handler::Bounded(handler)) if handler.is_busy())
+        {
+            return Err(crate::ActionLimit::HandlerBusy.into());
+        }
+        Ok(())
     }
 
     fn undecidable(&self) -> EngineError {
@@ -248,6 +285,9 @@ impl GuardedTool {
         recording: Option<&crate::AttemptRecording<'_>>,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<GuardedReservation<'a>> {
+        self.limits.check_count(1)?;
+        self.check_ready()?;
+        bounds::check_calls(std::iter::once(&call), self.limits.max_payload_bytes)?;
         if call.tool_name != self.name {
             return Err(self.undecidable());
         }
@@ -372,6 +412,10 @@ impl GuardedReservation<'_> {
         // Revocation and the committed dispatch transition share a linearization point.
         {
             let live = self.pin.live.lock();
+            if let Err(error) = self.tool.check_ready() {
+                self.inner.cancel()?;
+                return Err(error);
+            }
             if !live.as_ref().is_ok_and(|v| **v)
                 || !self.tool.matches(
                     &self.inner.invocation,

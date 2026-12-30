@@ -6,6 +6,9 @@
       "agent_loop_tests::preview_preflights_the_whole_turn_and_checks_the_return_before_continuation",
       "guarded_dispatch_tests::whole_turn_preflight_rejects_bad_tail_before_host_authorization",
       "guarded_dispatch_tests::batch_reads_live_balance_and_keeps_the_committed_prefix",
+      "guarded_dispatch_tests::strictest_registration_bounds_the_entire_turn_before_authorization",
+      "guarded_dispatch_tests::cancellation_before_entry_releases_only_the_unused_reservation",
+      "guarded_dispatch_tests::late_returns_never_confirm_or_release_an_uncertain_attempt",
       "guarded_dispatch_tests::guarded_turn_stops_on_uncertainty_and_rejects_detached_snapshots",
       "guarded_procurement_tests::both_dialects_match_the_matrix_and_preserve_unknown_attempts"
     ],
@@ -131,6 +134,8 @@
   "6e381be2879d8849": {
     "tests": [
       "run_checkpoint_tests::agent_preserves_guards_and_returns_across_terminal_outcomes",
+      "run_checkpoint_tests::host_limits_keep_the_verified_prefix_and_stop_before_the_next_call",
+      "run_checkpoint_tests::recorded_provider_requests_and_responses_are_bounded_before_dispatch",
       "run_checkpoint_tests::provider_failures_keep_one_committed_return_and_stop_before_turn_three",
       "run_checkpoint_tests::render_failure_is_terminal_before_a_provider_call",
       "run_checkpoint_tests::a_bad_second_scripted_turn_does_not_erase_a_valid_return",

@@ -7,8 +7,23 @@ pub(crate) fn document_edition(doc: &fct_ast::FacetDocument) -> EngineResult<fct
         })
 }
 
+/// Native host diagnostics, not language or journal codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Error)]
+#[error("host action limit: {self:?}")]
+#[serde(rename_all = "snake_case")]
+pub enum ActionLimit {
+    CallsPerTurn,
+    PayloadBytes,
+    ResultBytes,
+    ActionTimeout,
+    Cancelled,
+    HandlerBusy,
+}
+
 #[derive(Error, Debug)]
 pub enum EngineError {
+    #[error(transparent)]
+    ActionLimit(#[from] ActionLimit),
     #[error("invalid logical operation context or unsupported edition")]
     InvalidOperationContext,
     #[error("duplicate operation; check the previous outcome before retrying")]

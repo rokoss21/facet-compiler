@@ -98,6 +98,137 @@ fn check(source: &str, script: Value, opts: &[&str], reason: &str, returns: Valu
 }
 
 #[test]
+fn host_limits_keep_the_verified_prefix_and_stop_before_the_next_call() {
+    let mut batch = script();
+    let mut second = batch["turns"][0]["tool_calls"][0].clone();
+    second["id"] = json!("c2");
+    batch["turns"][0]["tool_calls"]
+        .as_array_mut()
+        .unwrap()
+        .push(second);
+    for (flag, value, limit, stop, returns) in [
+        (
+            "--max-calls-per-turn",
+            "1",
+            "calls_per_turn",
+            "host_failure",
+            json!([]),
+        ),
+        (
+            "--max-payload-bytes",
+            "1",
+            "payload_bytes",
+            "host_failure",
+            json!([]),
+        ),
+        (
+            "--action-timeout-ms",
+            "0",
+            "action_timeout",
+            "host_failure",
+            json!([]),
+        ),
+        (
+            "--cancel-after-calls",
+            "0",
+            "cancelled",
+            "host_failure",
+            json!([]),
+        ),
+        (
+            "--cancel-after-calls",
+            "1",
+            "cancelled",
+            "host_failure",
+            json!(["validated_result"]),
+        ),
+        (
+            "--max-result-bytes",
+            "15",
+            "result_bytes",
+            "handler_failed",
+            json!(["unknown"]),
+        ),
+    ] {
+        let dir = tempdir().unwrap();
+        let out = run(dir.path(), SOURCE, batch.clone(), &["--exec", flag, value]);
+        assert!(!out.status.success(), "{flag}");
+        let summary: Value =
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+        let path = dir.path().join("run.jsonl");
+        let record = report(&path);
+        assert_eq!(summary["limit_error"], limit, "{flag}");
+        assert_eq!(summary["stop"], stop);
+        assert_eq!(summary["dispatch_count"], returns.as_array().unwrap().len());
+        assert_eq!(record["stop"], stop);
+        assert_eq!(record["returns"], returns);
+        assert_eq!(record["incomplete"], false);
+        assert_eq!(
+            record["artifact"],
+            serde_json::from_slice::<Value>(&fs::read(dir.path().join("result.json")).unwrap())
+                .unwrap()
+        );
+        let guards = record["artifact"]["provenance"]["events"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            guards.iter().filter(|e| e["op"] == "tool_call").count(),
+            returns.as_array().unwrap().len()
+        );
+        for bytes in [out.stdout, out.stderr, fs::read(path).unwrap()] {
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(!text.contains("private-") && !text.contains("7654321"));
+        }
+    }
+    check(
+        SOURCE,
+        batch,
+        &[
+            "--exec",
+            "--max-calls-per-turn",
+            "2",
+            "--max-result-bytes",
+            "16",
+        ],
+        "completed",
+        json!(["validated_result", "validated_result"]),
+    );
+}
+
+#[test]
+fn recorded_provider_requests_and_responses_are_bounded_before_dispatch() {
+    for (value, response) in [
+        ("1", json!({})),
+        (
+            "4096",
+            json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"x".repeat(5000)}}]}),
+        ),
+    ] {
+        let dir = tempdir().unwrap();
+        let out = run(
+            dir.path(),
+            SOURCE,
+            json!({"responses":[response]}),
+            &[
+                "--exec",
+                "--provider",
+                "openai-compat",
+                "--max-payload-bytes",
+                value,
+            ],
+        );
+        assert!(!out.status.success());
+        let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(summary["limit_error"], "payload_bytes");
+        assert_eq!(summary["dispatch_count"], 0);
+        assert_eq!(
+            report(&dir.path().join("run.jsonl"))["stop"],
+            "host_failure"
+        );
+    }
+}
+
+#[test]
 fn agent_preserves_guards_and_returns_across_terminal_outcomes() {
     check(
         SOURCE,

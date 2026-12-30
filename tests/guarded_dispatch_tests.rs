@@ -5,8 +5,9 @@ mod typed;
 
 use fct_ast::{OrderedMap, ValueNode};
 use fct_engine::{
-    execute_guarded_turn, ConfirmedOutcome::Succeeded, EngineError, EngineResult, ExecutionMode,
-    GuardedAttempt, GuardedTool, OperationContext, OperationLedger, ToolInvocation,
+    execute_guarded_turn, ActionLimit, ActionLimits, ConfirmedOutcome::Succeeded, EngineError,
+    EngineResult, ExecutionMode, GuardedAttempt, GuardedTool, OperationContext, OperationLedger,
+    ToolInvocation,
 };
 use serde_json::{json, Value};
 use std::{
@@ -418,6 +419,198 @@ fn pair<'a>(v: &Value, tool: &'a GuardedTool) -> Vec<(&'a GuardedTool, ToolInvoc
     let mut b = invocation(v);
     b.invocation_id = Some("second".into());
     vec![(tool, invocation(v)), (tool, b)]
+}
+
+fn limited_tool(
+    v: &Value,
+    limits: ActionLimits,
+    handler: impl Fn(&ToolInvocation) -> EngineResult<ValueNode> + Send + Sync + 'static,
+) -> GuardedTool {
+    GuardedTool::new_with_limits(
+        typed::contract(v["source"].as_str().unwrap()),
+        v["state_types"].clone(),
+        v["policy"].clone(),
+        v["currency"].as_str().map(str::to_owned),
+        limits,
+        handler,
+    )
+    .unwrap()
+}
+
+#[test]
+fn strictest_registration_bounds_the_entire_turn_before_authorization() {
+    let v = fixture();
+    let policy = fields(&v["base_policy"]);
+    let ctx = context(&v, &policy);
+    let mut db = OperationLedger::in_memory(ctx.scope_hash, 75000).unwrap();
+    let first = limited_tool(&v, ActionLimits::default(), |_| panic!("no entry"));
+    let bytes = |id: &str| {
+        serde_json::to_vec(&json!({
+            "id":id,"name":"Payments.submit","arguments":v["args"]
+        }))
+        .unwrap()
+        .len()
+    };
+    let total = bytes("correlation") + bytes("second");
+    for (count, size, expected) in [
+        (1, total, ActionLimit::CallsPerTurn),
+        (2, total - 1, ActionLimit::PayloadBytes),
+    ] {
+        let last = limited_tool(
+            &v,
+            ActionLimits {
+                max_calls_per_turn: count,
+                max_payload_bytes: size,
+                ..ActionLimits::default()
+            },
+            |_| panic!("no entry"),
+        );
+        let mut batch = pair(&v, &first);
+        batch[1].0 = &last;
+        let result = execute_guarded_turn(
+            batch,
+            &mut db,
+            |_, _| panic!("no preparation"),
+            |_, _| panic!("no guard"),
+            |_, _, _| panic!("no confirmation"),
+        );
+        assert!(matches!(result, Err(EngineError::ActionLimit(l)) if l == expected));
+    }
+    assert_eq!(db.available().unwrap(), 75000);
+}
+
+#[test]
+fn cancellation_before_entry_releases_only_the_unused_reservation() {
+    let v = fixture();
+    let policy = fields(&v["base_policy"]);
+    let ctx = context(&v, &policy);
+    let mut db = OperationLedger::in_memory(ctx.scope_hash, 75000).unwrap();
+    let limits = ActionLimits::default();
+    let token = limits.cancellation.clone();
+    let tool = limited_tool(&v, limits, |_| panic!("cancelled before dispatch"));
+    let pin = tool
+        .bind(&invocation(&v), &ctx, v["snapshot"].clone())
+        .unwrap();
+    let reserved = tool
+        .reserve(invocation(&v), &ctx, Some(&pin), &mut db, |_| Ok(()))
+        .unwrap();
+    token.cancel();
+    assert!(matches!(
+        reserved.dispatch(|_, _| panic!("no confirmation")),
+        Err(EngineError::ActionLimit(ActionLimit::Cancelled))
+    ));
+    assert_eq!(db.available().unwrap(), 75000);
+    assert!(matches!(
+        tool.reserve(invocation(&v), &ctx, Some(&pin), &mut db, |_| panic!(
+            "no new guard"
+        )),
+        Err(EngineError::ActionLimit(ActionLimit::Cancelled))
+    ));
+}
+
+#[test]
+fn late_returns_never_confirm_or_release_an_uncertain_attempt() {
+    let v = fixture();
+    let policy = fields(&v["base_policy"]);
+    let ctx = context(&v, &policy);
+    for expected in [
+        ActionLimit::ActionTimeout,
+        ActionLimit::Cancelled,
+        ActionLimit::ResultBytes,
+    ] {
+        let mut db = OperationLedger::in_memory(ctx.scope_hash, 75000).unwrap();
+        let limits = ActionLimits {
+            action_timeout: if expected == ActionLimit::ActionTimeout {
+                Duration::from_millis(250)
+            } else {
+                Duration::from_secs(5)
+            },
+            max_result_bytes: if expected == ActionLimit::ResultBytes {
+                3
+            } else {
+                4
+            },
+            ..ActionLimits::default()
+        };
+        let token = limits.cancellation.clone();
+        let (release, wait) = channel();
+        let wait = std::sync::Mutex::new(wait);
+        let (finished, late) = channel();
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = count.clone();
+        let tool = limited_tool(&v, limits, move |_| {
+            calls.fetch_add(1, SeqCst);
+            if expected == ActionLimit::Cancelled {
+                token.cancel();
+            }
+            if expected != ActionLimit::ResultBytes {
+                wait.lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(3))
+                    .unwrap();
+            }
+            finished.send(()).unwrap();
+            Ok(ValueNode::String("\u{e9}".into()))
+        });
+        let mut decisions = 0;
+        let result = execute_guarded_turn(
+            pair(&v, &tool),
+            &mut db,
+            |i, _| {
+                assert_eq!(i, 0, "nothing follows the uncertain call");
+                Ok(GuardedAttempt {
+                    context: context(&v, &policy),
+                    binding: Some(Arc::new(tool.bind(
+                        &invocation(&v),
+                        &ctx,
+                        v["snapshot"].clone(),
+                    )?)),
+                    recording: Some(fct_engine::AttemptRecording {
+                        run_id: "limited",
+                        turn: 1,
+                        provider_id: "mock",
+                        provider_version: "1",
+                        canonical_request: &v["base_policy"],
+                        provider_request: &v["args"],
+                        provider_response: &v["args"],
+                        verified_snapshot: &v["snapshot"],
+                    }),
+                })
+            },
+            |_, _| {
+                decisions += 1;
+                Ok(())
+            },
+            |_, _, _| panic!("no confirmation"),
+        );
+        assert!(
+            matches!(result, Err(EngineError::ActionLimit(l)) if l == expected),
+            "{result:?}"
+        );
+        assert_eq!(decisions, 1);
+        assert_eq!(count.load(SeqCst), 1);
+        let evidence = db.attempt_evidence("limited", 1, "correlation").unwrap();
+        assert_eq!(evidence["provenance"]["events"][4]["state"], "unknown");
+        if expected == ActionLimit::ActionTimeout {
+            assert!(matches!(
+                tool.reserve(invocation(&v), &ctx, None, &mut db, |_| panic!(
+                    "still running"
+                )),
+                Err(EngineError::ActionLimit(ActionLimit::HandlerBusy))
+            ));
+            assert_eq!(count.load(SeqCst), 1);
+        }
+        if expected != ActionLimit::ResultBytes {
+            assert!(late.try_recv().is_err());
+            release.send(()).unwrap();
+        }
+        late.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(db.available().unwrap(), 25000);
+        assert_eq!(
+            db.attempt_evidence("limited", 1, "correlation").unwrap(),
+            evidence
+        );
+    }
 }
 
 #[test]
