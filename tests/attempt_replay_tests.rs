@@ -107,6 +107,18 @@ fn cli(receipt: &Value, replay: Option<(&str, &str)>, result: Option<&Value>, ok
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    if let Some((anchor, snapshot)) = replay {
+        let sidecar = dir.path().join("result.json");
+        let native =
+            facet_compiler::replay(&path, anchor, snapshot, result.map(|_| sidecar.as_path()));
+        if ok {
+            let mut bytes = serde_json_canonicalizer::to_vec(&native.unwrap()).unwrap();
+            bytes.push(b'\n');
+            assert_eq!(out.stdout, bytes);
+        } else {
+            assert_eq!(native, Err(facet_compiler::RuntimeError::Evidence));
+        }
+    }
     assert_eq!(fs::read(path).unwrap(), bytes);
     assert_eq!(
         fs::read_dir(dir.path()).unwrap().count(),

@@ -1,6 +1,20 @@
 use fct_engine::ExecutionGuardDecision;
 use fct_render::GuardDecision;
 
+pub(super) fn render_decision(decision: &ExecutionGuardDecision, seq: usize) -> GuardDecision {
+    GuardDecision {
+        seq,
+        op: decision.op.clone(),
+        name: decision.name.clone(),
+        effect_class: decision.effect_class.clone(),
+        mode: decision.mode.clone(),
+        decision: decision.decision.clone(),
+        policy_rule_id: decision.policy_rule_id.clone(),
+        input_hash: decision.input_hash.clone(),
+        error_code: decision.error_code.clone(),
+    }
+}
+
 pub fn merge_guard_decisions(
     engine_decisions: &[ExecutionGuardDecision],
     render_decisions: &[GuardDecision],
@@ -8,17 +22,7 @@ pub fn merge_guard_decisions(
     let mut merged = Vec::with_capacity(engine_decisions.len() + render_decisions.len());
 
     for decision in engine_decisions {
-        merged.push(GuardDecision {
-            seq: 0,
-            op: decision.op.clone(),
-            name: decision.name.clone(),
-            effect_class: decision.effect_class.clone(),
-            mode: decision.mode.clone(),
-            decision: decision.decision.clone(),
-            policy_rule_id: decision.policy_rule_id.clone(),
-            input_hash: decision.input_hash.clone(),
-            error_code: decision.error_code.clone(),
-        });
+        merged.push(render_decision(decision, merged.len() + 1));
     }
     merged.extend(render_decisions.iter().cloned());
 

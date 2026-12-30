@@ -20,6 +20,7 @@ pub mod inspect;
 pub mod mode_profile;
 pub mod policy;
 pub mod run;
+pub(crate) mod runtime;
 pub mod test;
 pub use checkpoint::report;
 #[cfg(not(target_family = "wasm"))]

@@ -17,8 +17,7 @@ use fct_adapter::{
     ToolReply, ToolSession,
 };
 use fct_engine::{
-    ActionLimit, ActionLimits, EngineError, ExecutionGuardDecision, ExecutionMode, ToolExecutor,
-    ToolInvocation,
+    ActionLimit, ActionLimits, EngineError, ExecutionMode, ToolExecutor, ToolInvocation,
 };
 use fct_render::{CanonicalPayload, GuardDecision};
 use serde::{Deserialize, Serialize};
@@ -413,19 +412,13 @@ fn preflight_turn(
                 reason: "unknown_tool_call".into(),
             });
         }
-        let invocation = ToolInvocation {
-            tool_name: call.name,
-            arguments: call
-                .arguments
-                .into_iter()
-                .map(|(key, value)| json_to_value_node(&value).map(|v| (key, v)))
-                .collect::<Result<_>>()
-                .map_err(|_| AgentStop::ProviderRejected {
+        let invocation =
+            super::runtime::invocation(call.name, call.arguments, call.id).map_err(|_| {
+                AgentStop::ProviderRejected {
                     stage: ProviderStage::Preflight,
                     reason: "malformed_response".into(),
-                })?,
-            invocation_id: call.id,
-        };
+                }
+            })?;
         executor
             .validate_invocation(&invocation)
             .map_err(|err| match err {
@@ -439,22 +432,8 @@ fn preflight_turn(
     Ok(prepared)
 }
 
-fn engine_decision_to_render(decision: ExecutionGuardDecision) -> GuardDecision {
-    GuardDecision {
-        seq: decision.seq,
-        op: decision.op,
-        name: decision.name,
-        effect_class: decision.effect_class,
-        mode: decision.mode,
-        decision: decision.decision,
-        policy_rule_id: decision.policy_rule_id,
-        input_hash: decision.input_hash,
-        error_code: decision.error_code,
-    }
-}
-
 // Compiler messages may quote private values. Never pass through an arbitrary X.* token.
-fn public_compile_error(error: anyhow::Error) -> anyhow::Error {
+pub(super) fn public_compile_code(error: &anyhow::Error) -> Option<&'static str> {
     let text = error.to_string();
     let category = ["Parse error: ", "Resolution error: ", "Validation error: "]
         .iter()
@@ -495,7 +474,11 @@ fn public_compile_error(error: anyhow::Error) -> anyhow::Error {
         "X.render.SERIALIZATION",
         "X.render.CONVERSION",
     ];
-    if PUBLIC_CODES.contains(&code) {
+    PUBLIC_CODES.iter().copied().find(|&item| item == code)
+}
+
+fn public_compile_error(error: anyhow::Error) -> anyhow::Error {
+    if let Some(code) = public_compile_code(&error) {
         anyhow::anyhow!("{code}: agent contract rejected")
     } else {
         anyhow::anyhow!("agent contract rejected")
@@ -521,21 +504,18 @@ pub fn drive(
     target_provider_id: &str,
     destinations: Option<(&Path, Option<&Path>)>,
 ) -> Result<AgentOutcome> {
-    let mode = match execution_mode {
-        ExecutionMode::Pure => "pure",
-        ExecutionMode::Exec => "exec",
-    };
     let compiled = compile_contract(
         input,
-        runtime_input,
-        budget,
-        context_budget,
-        execution_mode,
-        mode,
-        target_provider_id,
+        super::runtime::CompileOptions {
+            runtime_input,
+            budget,
+            gas_limit: context_budget,
+            mode: execution_mode,
+            target_provider_id,
+        },
     )
     .map_err(public_compile_error)?;
-
+    let mut executor = compiled.executor()?;
     let limits = bounds.limits();
     let payload = compiled.payload;
     let mut decisions = compiled.guard_decisions;
@@ -551,23 +531,11 @@ pub fn drive(
                     && payload.tools.iter().any(|tool| &tool.name == name)),
         "tool_errors must name unique exposed tools without a recorded result"
     );
-    let mut executor = ToolExecutor::for_edition(
-        fct_ast::Edition::from_version(&payload.metadata.facet_version)
-            .context("unsupported FACET edition in compiled request")?,
-    );
-
     // A GuardDecision records permission, not whether a handler actually ran.
     let dispatch_count = Arc::new(AtomicUsize::new(0));
     let mut handler_entries = Vec::new();
-    // The renderer filters descriptors and canonical schemas in the same pass.
-    anyhow::ensure!(
-        payload.tools.len() == compiled.tool_contracts.len(),
-        "mismatched tool count"
-    );
-    for (tool, contract) in payload.tools.iter().zip(compiled.tool_contracts) {
+    for tool in &payload.tools {
         let name = &tool.name;
-        anyhow::ensure!(name == contract.name(), "mismatched exposed tool");
-        executor.register_contract(contract, tool.description.clone())?;
         let value = match tool_results.get(name) {
             Some(value) => Some(json_to_value_node(value)?),
             None if failed.contains(name) => None,
@@ -659,12 +627,11 @@ pub fn drive(
                 invocation,
                 policy.as_ref(),
                 Some(&computed_vars),
-                mode,
+                &payload.metadata.mode,
                 &payload.metadata.host_profile_id,
                 effect,
                 |decision| {
-                    let mut event = engine_decision_to_render(decision.clone());
-                    event.seq = decisions.len() + 1;
+                    let event = super::guard::render_decision(decision, decisions.len() + 1);
                     if let Some(journal) = &mut journal {
                         if let Err(error) = journal.guard(&event) {
                             checkpoint_failure = Some(error);

@@ -15,6 +15,16 @@ pub fn execute_verify(
     expected: Option<&str>,
     trust_policy: Option<&Path>,
 ) -> Result<()> {
+    println!("{}", verify_report(path, context, expected, trust_policy)?);
+    Ok(())
+}
+
+pub(super) fn verify_report(
+    path: &Path,
+    context: Option<(&str, &str)>,
+    expected: Option<&str>,
+    trust_policy: Option<&Path>,
+) -> Result<Value> {
     let artifact = read_bounded_json(path)
         .map_err(|_| anyhow::anyhow!("cannot read bounded, unambiguous artifact JSON"))?;
     let (format, head, state) = match artifact.get("version") {
@@ -61,18 +71,14 @@ pub fn execute_verify(
         }
     }
     let log = &artifact["provenance"];
-    println!(
-        "{}",
-        json!({
-            "format":format, "hash_consistent":true,
-            "matches_expected_head":expected.map(|_| true),
-            "signature_present":!artifact["attestation"].is_null(),
-            "signature_verified":trust_policy.is_some(), "execution_attested":false,
-            "event_count":log["events"].as_array().map(Vec::len),
-            "recorded_state":state,
-        })
-    );
-    Ok(())
+    Ok(json!({
+        "format":format, "hash_consistent":true,
+        "matches_expected_head":expected.map(|_| true),
+        "signature_present":!artifact["attestation"].is_null(),
+        "signature_verified":trust_policy.is_some(), "execution_attested":false,
+        "event_count":log["events"].as_array().map(Vec::len),
+        "recorded_state":state,
+    }))
 }
 
 pub(super) fn fields(value: &Value, required: &[&str]) -> Result<()> {
@@ -330,6 +336,18 @@ pub fn execute_replay(
     result: Option<&Path>,
     show_fixture_result: bool,
 ) -> Result<()> {
+    let report = replay_report(path, expected, snapshot, result, show_fixture_result)?;
+    println!("{}", serde_json_canonicalizer::to_string(&report)?);
+    Ok(())
+}
+
+pub(super) fn replay_report(
+    path: &Path,
+    expected: &str,
+    snapshot: &str,
+    result: Option<&Path>,
+    show_fixture_result: bool,
+) -> Result<Value> {
     let artifact =
         read_bounded_json(path).map_err(|_| anyhow::anyhow!("invalid attempt recording"))?;
     let (head, state) = attempt(&artifact)?;
@@ -370,8 +388,7 @@ pub fn execute_replay(
             "unexpected result for this state"
         );
     }
-    println!("{}", serde_json_canonicalizer::to_string(&report)?);
-    Ok(())
+    Ok(report)
 }
 
 fn receipt(v: &Value) -> Result<(String, &str)> {

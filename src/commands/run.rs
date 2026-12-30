@@ -36,19 +36,47 @@ pub(crate) struct CompiledContract {
     pub effective_policy: Option<fct_ast::OrderedMap<String, fct_ast::ValueNode>>,
 }
 
+impl CompiledContract {
+    pub(super) fn executor(&self) -> Result<fct_engine::ToolExecutor> {
+        let payload = &self.payload;
+        let mut executor = fct_engine::ToolExecutor::for_edition(
+            fct_ast::Edition::from_version(&payload.metadata.facet_version)
+                .context("unsupported FACET edition in compiled request")?,
+        );
+
+        // The renderer filters descriptors and canonical schemas in the same pass.
+        anyhow::ensure!(
+            payload.tools.len() == self.tool_contracts.len(),
+            "mismatched tool count"
+        );
+        for (tool, contract) in payload.tools.iter().zip(&self.tool_contracts) {
+            let name = &tool.name;
+            anyhow::ensure!(name == contract.name(), "mismatched exposed tool");
+            executor.register_contract(contract.clone(), tool.description.clone())?;
+        }
+        Ok(executor)
+    }
+}
+
 /// Run phases 1-5 for a document: resolve, type check, compute, lay out, render.
 ///
 /// `run` and `agent` share this so a turn built by the agent loop is byte-identical
 /// to the same contract compiled by `run`.
 pub(crate) fn compile_contract(
     input: &std::path::Path,
-    runtime_input: Option<&std::path::Path>,
-    budget: usize,
-    context_budget: usize,
-    execution_mode: fct_engine::ExecutionMode,
-    mode: &str,
-    target_provider_id: &str,
+    options: super::runtime::CompileOptions<'_>,
 ) -> Result<CompiledContract> {
+    let super::runtime::CompileOptions {
+        runtime_input,
+        budget,
+        gas_limit: context_budget,
+        mode: execution_mode,
+        target_provider_id,
+    } = options;
+    let mode = match execution_mode {
+        fct_engine::ExecutionMode::Pure => "pure",
+        fct_engine::ExecutionMode::Exec => "exec",
+    };
     let source = fs::read_to_string(input)
         .with_context(|| format!("Failed to read input file: {:?}", input))?;
     let parsed = parse_document(&source).map_err(|e| anyhow::anyhow!("Parse error: {}", e))?;
@@ -233,16 +261,16 @@ pub fn execute_run(
 
     info!("Starting full pipeline");
 
-    let (execution_mode, mode) = resolve_execution_mode(pure, exec)?;
-
+    let (mode, _) = resolve_execution_mode(pure, exec)?;
     let compiled = compile_contract(
         &input,
-        runtime_input.as_deref(),
-        budget,
-        context_budget,
-        execution_mode,
-        mode,
-        "unknown-provider",
+        super::runtime::CompileOptions {
+            runtime_input: runtime_input.as_deref(),
+            budget,
+            gas_limit: context_budget,
+            mode,
+            target_provider_id: "unknown-provider",
+        },
     )?;
     let payload = compiled.payload;
     let guard_decisions = compiled.guard_decisions;

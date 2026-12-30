@@ -11,8 +11,45 @@ enter the next turn.
 
 FACET does not standardize that loop — the host owns it. What FACET standardizes
 is what must hold *while* it runs: the Runtime Guard (§16.6), effect classes
-(§16.5), and the provenance record (Appendix F). None of it is observable in a
-single compile-and-stop invocation, which is why the loop lives here.
+(§16.5), and the provenance record (Appendix F). A single `run` can record message and tool exposure
+decisions; it does not execute a model turn or invoke a tool.
+
+## Native read session
+
+The review branch also exposes the Rust library `facet_compiler`. This is a
+host API, not new FACET syntax, a published Python package or a live provider.
+Run the [offline integration test](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/tests/runtime_facade_tests.rs)
+from the compiler checkout:
+
+```bash
+cargo test --locked --test runtime_facade_tests
+```
+
+1. `compile(path, CompileOptions)` uses the same Hypervisor pipeline as
+   `run`. Select the mode explicitly for comparisons: the library defaults to
+   Pure, the CLI to Exec. `request_bytes()` returns compact Canonical JSON
+   without the CLI newline. No artifact file is written.
+2. For the current alpha.12 preview, `bind_read` consumes the compiled
+   snapshot and binds one **exposed** observational callback, host limits
+   and a trusted scope, actor and intent. The host authenticates those
+   commitments and must ensure that the callback really is read-only.
+   A digest alone does not authenticate its source.
+3. `guarded_invoke` consumes the attempt, even on rejection. It checks the
+   bound name, bounded JSON arguments and FTS contract before a decision.
+   The recorder must acknowledge the event before dispatch. Pure mode
+   prohibits the call (F801); policy denial (F454) or recording failure
+   (F455) also means zero callback entries. A callback result must pass
+   the contract before it is returned.
+4. Inspect `execution_bytes()` even on denial. An allow event is permission,
+   not proof of execution. A timeout stops waiting, not necessarily the worker.
+   This session cannot dispatch mutations, process a batch or retry. Use the
+   [ledger path](conformance/offline-review.md#durable-operation-ledger)
+   for tracked effects, not a callback labelled as a read.
+
+`verify` requires an expected head and the correct context for Appendix F.
+`replay` checks an offline attempt against the head and snapshot supplied by
+the host, plus the recorded result for success. Neither dispatches tools.
+Keep the anchors independently of the untrusted artifact.
 
 ## The model is behind a trait
 
@@ -23,7 +60,7 @@ pub trait ModelClient {
 }
 ```
 
-This keeps the compiler a runtime rather than a vendor wrapper. `ScriptedClient`
+This trait is internal to the CLI, not a public provider API. `ScriptedClient`
 replays canonical turns. `RecordedProviderClient` renders the request and
 parses recorded responses through a provider adapter. Both clients run offline.
 
