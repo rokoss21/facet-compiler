@@ -80,4 +80,8 @@ Hypervisor run/test may emit Execution Artifact with:
 - hash-chain head seeded with document/policy/profile/mode/policy_version
 - optional attestation envelope
 
-Use artifact data for auditability and reproducible policy enforcement analysis.
+Artifacts are private. A hash of a short input may reveal its value by
+comparison. Do not publish the original chain or input digests as telemetry.
+Use [redacted summaries](06-cli.md#private-evidence) for offline reporting.
+Only trusted contract names belong in diagnostics; keep credentials out of
+source, fixtures and identifiers. Local files are not encrypted by the CLI.

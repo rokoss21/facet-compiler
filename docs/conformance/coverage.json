@@ -1,4 +1,40 @@
 {
+  "a5d75514a0dfc03e": {
+    "tests": [
+      "evidence_privacy_tests::private_inputs_change_evidence_not_public_outcomes",
+      "evidence_privacy_tests::failures_keep_categories_without_payloads_or_telemetry_leaks"
+    ],
+    "positive": "evidence_privacy_tests::private_inputs_change_evidence_not_public_outcomes",
+    "negative": "evidence_privacy_tests::failures_keep_categories_without_payloads_or_telemetry_leaks",
+    "note": "Check public summaries, JSON telemetry, provider and handler failures, and private artifacts for synthetic sensitive values."
+  },
+  "ec1e2fb121b7f7e0": {
+    "tests": [
+      "evidence_privacy_tests::private_inputs_change_evidence_not_public_outcomes",
+      "evidence_privacy_tests::even_a_consistent_private_receipt_cannot_opt_itself_in"
+    ],
+    "positive": "evidence_privacy_tests::private_inputs_change_evidence_not_public_outcomes",
+    "negative": "evidence_privacy_tests::even_a_consistent_private_receipt_cannot_opt_itself_in",
+    "note": "Compare category-only digests to RFC 0014 independently of secret values or private receipt identifiers."
+  },
+  "3e7e65801c21b804": {
+    "tests": [
+      "evidence_privacy_tests::agent_retention_is_explicit_and_cannot_overwrite_evidence",
+      "run_checkpoint_tests::incompatible_editions_and_existing_files_fail_before_dispatch"
+    ],
+    "positive": "evidence_privacy_tests::agent_retention_is_explicit_and_cannot_overwrite_evidence",
+    "negative": "run_checkpoint_tests::incompatible_editions_and_existing_files_fail_before_dispatch",
+    "note": "Keep no agent output files by default. Reject unavailable or inconsistent retention destinations before entry."
+  },
+  "d34ef67667db84ca": {
+    "tests": [
+      "evidence_privacy_tests::only_explicit_pinned_replay_displays_a_result",
+      "evidence_privacy_tests::even_a_consistent_private_receipt_cannot_opt_itself_in"
+    ],
+    "positive": "evidence_privacy_tests::only_explicit_pinned_replay_displays_a_result",
+    "negative": "evidence_privacy_tests::even_a_consistent_private_receipt_cannot_opt_itself_in",
+    "note": "Permit explicit raw display for the sanitized pinned stock result only. Even independently rehashed private recordings remain redacted."
+  },
   "09eff777a89c3163": {
     "tests": [
       "ledger_capacity_tests::full_store_blocks_free_calls_and_never_evicts_a_prior_claim",
@@ -1091,7 +1127,7 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "ecde8ba87b291477": {
+  "8c25b7e103a67f2b": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
@@ -1099,7 +1135,7 @@
     ],
     "note": "Pin policy_version to string 1 for all supported editions and verify consistency between canonical metadata and evidence."
   },
-  "18a29d564ca88b15": {
+  "a3e50ea95de051ef": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"

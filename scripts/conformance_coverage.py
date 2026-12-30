@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "conformance"
-BASELINE = 144
+BASELINE = 148
 CATEGORIES = ("safety", "interoperability", "other")
 # F.5 applies only to non-null attestations. Keep both visible in the backlog.
 ATTESTATION_ONLY = {"560efd3b725b6046", "2782554ab62437f5"}

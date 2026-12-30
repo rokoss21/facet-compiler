@@ -62,7 +62,7 @@ fn read(path: &Path, extra: &[&str]) -> Output {
 }
 
 fn report(path: &Path) -> Value {
-    let output = read(path, &[]);
+    let output = read(path, &["--private"]);
     assert!(output.status.success(), "{:?}", output);
     serde_json::from_slice(&output.stdout).unwrap()
 }
@@ -83,10 +83,8 @@ fn check(source: &str, script: Value, opts: &[&str], reason: &str, returns: Valu
         result["artifact"],
         serde_json::from_slice::<Value>(&fs::read(root.join("result.json")).unwrap()).unwrap()
     );
-    assert_eq!(
-        result["artifact"]["provenance"]["hash_chain"]["head"],
-        summary["hash_chain_head"]
-    );
+    assert!(summary.get("hash_chain_head").is_none());
+    assert_eq!(result["outcome_hash"], summary["outcome_hash"]);
     let raw = fs::read_to_string(&path).unwrap();
     assert!(!raw.contains("private-") && !raw.contains("7654321"));
     assert!(read(

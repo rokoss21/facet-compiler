@@ -24,10 +24,18 @@ pub mod test;
 pub use checkpoint::report;
 pub mod verify;
 
+/// Only validated outcome categories, never the private input or chain head (§13.12).
+fn outcome_hash(reason: &str) -> anyhow::Result<String> {
+    Ok(fct_engine::execution_chain_head(
+        &serde_json::json!({"domain":"facet.outcome/1","reason":reason}),
+        &[],
+    )?)
+}
+
 /// Main CLI structure using clap for argument parsing
 #[derive(Parser)]
 #[command(name = "fct")]
-#[command(about = "FACET compiler: 2.1.3 by default, 2.2.0-alpha.7, alpha.6, alpha.5, alpha.4, alpha.3, alpha.2 or alpha.1 by explicit @meta.facet_version", long_about = None)]
+#[command(about = "FACET compiler: 2.1.3 by default, 2.2.0-alpha.8, alpha.7, alpha.6, alpha.5, alpha.4, alpha.3, alpha.2 or alpha.1 by explicit @meta.facet_version", long_about = None)]
 #[command(version)]
 pub struct Cli {
     /// Enable verbose output
@@ -166,12 +174,18 @@ pub enum Commands {
         /// Sanitized recorded JSON value (only for a successful result)
         #[arg(long)]
         result: Option<PathBuf>,
+        /// Print the result of the pinned, synthetic stock example only
+        #[arg(long, requires = "result")]
+        show_fixture_result: bool,
     },
 
     /// Reconstruct Appendix F from an offline run journal without dispatching
     Report {
         #[arg(long)]
         journal: PathBuf,
+        /// Include the verified private Appendix F artifact and journal head
+        #[arg(long)]
+        private: bool,
         /// Independently retained journal head (not the Appendix F head)
         #[arg(long)]
         expected_head: Option<String>,
@@ -210,12 +224,12 @@ pub enum Commands {
         #[arg(long)]
         script: PathBuf,
 
-        /// Where to write the execution artifact
+        /// Retain private evidence in a new file (default: memory only)
         #[arg(long)]
         artifact: Option<PathBuf>,
 
-        /// Durable run checkpoints (alpha.7 exec; journal and artifact must be new)
-        #[arg(long)]
+        /// Durable checkpoints (alpha.7 or alpha.8 exec; both paths must be new)
+        #[arg(long, requires = "artifact")]
         journal: Option<PathBuf>,
 
         /// Layout budget when the document does not set one

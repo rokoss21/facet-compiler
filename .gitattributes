@@ -12,5 +12,7 @@
 /tests/fixtures/attempt_replay.json -text
 /FACET-v2.2.0-alpha.7-Language-Specification.md -text whitespace=-blank-at-eol
 /tests/fixtures/run_checkpoints.json -text
+/FACET-v2.2.0-alpha.8-Language-Specification.md -text whitespace=-blank-at-eol
+/tests/fixtures/public_outcomes.json -text
 /tests/fixtures/interface_constraints.json -text
 /tests/fixtures/tool_outcomes.json -text

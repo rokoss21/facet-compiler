@@ -244,11 +244,12 @@ pub struct AgentOutcome {
     pub turns: usize,
     pub dispatch_count: usize,
     handler_entries: Vec<HandlerEntry>,
-    pub final_text: Option<String>,
+    pub has_final_text: bool,
     pub guard_decisions: Vec<GuardDecision>,
     pub payload: CanonicalPayload,
     pub stop: AgentStop,
-    checkpoints: Option<(Journal, fs::File)>,
+    journal: Option<Journal>,
+    artifact: Option<fs::File>,
 }
 
 fn preflight_turn(
@@ -311,6 +312,23 @@ fn engine_decision_to_render(decision: ExecutionGuardDecision) -> GuardDecision 
     }
 }
 
+// Compiler messages may quote source tokens or input values. Preserve only
+// the standard category at this diagnostic boundary.
+fn public_compile_error(error: anyhow::Error) -> anyhow::Error {
+    let text = error.to_string();
+    let category = ["Parse error: ", "Resolution error: ", "Validation error: "]
+        .iter()
+        .find_map(|p| text.strip_prefix(p))
+        .unwrap_or(&text);
+    let code = category.split([':', ' ']).next().unwrap_or_default();
+    match code {
+        "F001" | "F002" | "F003" | "F401" | "F402" | "F405" | "F451" | "F452" | "F453" | "F454"
+        | "F455" | "F456" | "F505" | "F601" | "F602" | "F801" | "F802" | "F803" | "F901"
+        | "F902" => anyhow::anyhow!("{code}: agent contract rejected"),
+        _ => anyhow::anyhow!("agent contract rejected"),
+    }
+}
+
 /// Drive a contract through as many turns as the model asks for.
 ///
 /// Every guarded operation across every turn lands in one decision list, so the
@@ -327,7 +345,7 @@ pub fn drive(
     tool_errors: &[String],
     max_turns: usize,
     target_provider_id: &str,
-    destinations: Option<(&Path, &Path)>,
+    destinations: Option<(&Path, Option<&Path>)>,
 ) -> Result<AgentOutcome> {
     let mode = match execution_mode {
         ExecutionMode::Pure => "pure",
@@ -341,7 +359,8 @@ pub fn drive(
         execution_mode,
         mode,
         target_provider_id,
-    )?;
+    )
+    .map_err(public_compile_error)?;
 
     let payload = compiled.payload;
     let mut decisions = compiled.guard_decisions;
@@ -390,15 +409,17 @@ pub fn drive(
             .map_err(|e| anyhow::anyhow!("failed to register tool result for {}: {}", name, e))?;
     }
 
-    let mut checkpoints = match destinations {
-        Some((journal, artifact)) => Some((
-            Journal::start(journal, &payload, &decisions)?,
-            fresh(artifact)?,
-        )),
-        None => None,
+    let (artifact, mut journal) = match destinations {
+        Some((artifact, journal)) => {
+            let journal = journal
+                .map(|path| Journal::start(path, &payload, &decisions))
+                .transpose()?;
+            (Some(fresh(artifact)?), journal)
+        }
+        None => (None, None),
     };
 
-    let mut final_text = None;
+    let mut has_final_text = false;
     let mut turn = 0;
     let mut stop = AgentStop::MaxTurns;
     let mut call_ids = HashSet::new();
@@ -421,7 +442,7 @@ pub fn drive(
         };
 
         if answer.tool_calls.is_empty() {
-            final_text = answer.text;
+            has_final_text = answer.text.is_some();
             stop = AgentStop::Completed;
             break;
         }
@@ -450,7 +471,7 @@ pub fn drive(
                 |decision| {
                     let mut event = engine_decision_to_render(decision.clone());
                     event.seq = decisions.len() + 1;
-                    if let Some((journal, _)) = &mut checkpoints {
+                    if let Some(journal) = &mut journal {
                         if let Err(error) = journal.guard(&event) {
                             checkpoint_failure = Some(error);
                             return Err(EngineError::LedgerUnavailable);
@@ -470,7 +491,7 @@ pub fn drive(
                 } else {
                     EntryStatus::Unknown
                 };
-                if let Some((journal, _)) = &mut checkpoints {
+                if let Some(journal) = &mut journal {
                     journal.append(serde_json::json!({"kind":"return","status":status}))?;
                 }
                 handler_entries.push(HandlerEntry {
@@ -517,7 +538,11 @@ pub fn drive(
                 id,
                 outcome: ToolOutcome::ToolResult { value },
             });
-            info!("turn {}: {} -> ok", turn, name);
+            info!(
+                turn,
+                status = "validated_result",
+                "recorded handler returned"
+            );
         }
 
         if stop != AgentStop::MaxTurns {
@@ -535,11 +560,12 @@ pub fn drive(
         turns: turn,
         dispatch_count: dispatch_count.load(Ordering::Relaxed),
         handler_entries,
-        final_text,
+        has_final_text,
         guard_decisions: decisions,
         payload,
         stop,
-        checkpoints,
+        journal,
+        artifact,
     })
 }
 
@@ -603,15 +629,13 @@ pub fn execute_agent(
                 provider_id,
             )
         }
-        Some(other) => {
-            return Err(anyhow::anyhow!(
-                "unknown provider '{}'; available: openai-compat, anthropic-messages",
-                other
-            ))
-        }
+        Some(_) => anyhow::bail!("unknown provider; available: openai-compat, anthropic-messages"),
     };
 
-    let artifact_path = artifact.unwrap_or_else(|| input.with_file_name("execution.json"));
+    anyhow::ensure!(
+        journal.is_none() || artifact.is_some(),
+        "--journal requires --artifact"
+    );
     let mut outcome = drive(
         &input,
         runtime_input.as_deref(),
@@ -623,25 +647,14 @@ pub fn execute_agent(
         &script.tool_errors,
         max_turns,
         &target_provider_id,
-        journal
-            .as_deref()
-            .map(|path| (path, artifact_path.as_path())),
+        artifact.as_deref().map(|path| (path, journal.as_deref())),
     )?;
 
-    let execution_artifact = build_execution_artifact(&outcome.payload, &outcome.guard_decisions)?;
-    let bytes = canonicalize_json(&execution_artifact)?;
-    if let Some((_, file)) = &mut outcome.checkpoints {
-        file.write_all(bytes.as_bytes())?;
+    if let Some(file) = &mut outcome.artifact {
+        let artifact = build_execution_artifact(&outcome.payload, &outcome.guard_decisions)?;
+        file.write_all(canonicalize_json(&artifact)?.as_bytes())?;
         file.sync_all()?;
-    } else {
-        fs::write(&artifact_path, bytes)
-            .with_context(|| format!("Failed to write execution artifact: {:?}", artifact_path))?;
     }
-
-    let head = execution_artifact
-        .pointer("/provenance/hash_chain/head")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
 
     let stop = match &outcome.stop {
         AgentStop::Completed => "completed".to_string(),
@@ -658,8 +671,8 @@ pub fn execute_agent(
         AgentStop::GuardUndecidable { name } => format!("guard_undecidable:{name}"),
     };
 
-    if let Some((journal, _)) = &mut outcome.checkpoints {
-        let reason = stop.split(':').next().unwrap_or(&stop);
+    let reason = stop.split(':').next().unwrap_or(&stop);
+    if let Some(journal) = &mut outcome.journal {
         journal.append(serde_json::json!({"kind":"stop","reason":reason,"turns":outcome.turns}))?;
     }
     println!(
@@ -685,14 +698,14 @@ pub fn execute_agent(
                 AgentStop::ProviderRejected { reason } => Some(reason),
                 _ => None,
             },
-            "final_text": outcome.final_text,
+            "has_final_text": outcome.has_final_text,
             "target_provider_id": outcome.payload.metadata.target_provider_id,
             "guard_events": outcome.guard_decisions.len(),
-            "hash_chain_head": head,
+            "outcome_hash": super::outcome_hash(reason)?,
         }))?
     );
 
-    // The artifact is written first: a denied run is exactly the case where the
+    // Retained artifacts are written first: a denied run is exactly the case where the
     // provenance record matters most.
     match outcome.stop {
         AgentStop::InvalidArguments { name, violation }

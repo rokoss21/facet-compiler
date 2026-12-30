@@ -32,7 +32,8 @@ ALPHA3_VERSION = "2.2.0-alpha.3"
 ALPHA4_VERSION = "2.2.0-alpha.4"
 ALPHA5_VERSION = "2.2.0-alpha.5"
 ALPHA6_VERSION = "2.2.0-alpha.6"
-PREVIEW_VERSION = "2.2.0-alpha.7"
+ALPHA7_VERSION = "2.2.0-alpha.7"
+PREVIEW_VERSION = "2.2.0-alpha.8"
 POLICY_VERSION = "1"
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -424,7 +425,7 @@ def parse_document(source: str, base_dir: Path) -> tuple[list[Block], str]:
         index += 1
         body, index = parse_body(lines, index, 2, meta=name == "meta")
         if name == "meta" and isinstance(body, dict) and "facet_version" in body:
-            if selected or body["facet_version"] not in (FACET_VERSION, ALPHA1_VERSION, ALPHA2_VERSION, ALPHA3_VERSION, ALPHA4_VERSION, ALPHA5_VERSION, ALPHA6_VERSION, PREVIEW_VERSION):
+            if selected or body["facet_version"] not in (FACET_VERSION, ALPHA1_VERSION, ALPHA2_VERSION, ALPHA3_VERSION, ALPHA4_VERSION, ALPHA5_VERSION, ALPHA6_VERSION, ALPHA7_VERSION, PREVIEW_VERSION):
                 raise FacetError("F452", "duplicate or unsupported edition selector")
             selected = True
         blocks.append(Block(name=name, attributes=attributes, body=body))

@@ -5,8 +5,8 @@ title: CLI Reference
 
 # 06. CLI Reference (`facet-fct`)
 
-Review build: **fct 0.2.0-alpha.7**. The default language is **FACET 2.1.3**.
-The [2.2.0-alpha.7 preview](04-type-system.html#preview-constrained-interfaces)
+Review build: **fct 0.2.0-alpha.8**. The default language is **FACET 2.1.3**.
+The [2.2.0-alpha.8 preview](04-type-system.html#preview-constrained-interfaces)
 is selected in the entry document, not with a CLI flag. The tracked-call (§13.7) and native ledger (§§13.8–13.9) APIs are for Rust hosts. Selecting the edition does not give separate CLI invocations a shared operation store.
 
 ## Install from the default branch
@@ -28,7 +28,7 @@ alias fct=facet-fct
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
   --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.7
+# fct 0.2.0-alpha.8
 ```
 
 Use the full path above instead of `facet-fct` to test the preview without
@@ -48,6 +48,7 @@ Commands:
 - `run` — full pipeline
 - `test` — run `@test` blocks
 - [`agent`](19-agent-loop.md) replays recorded turns with synthetic handlers
+- [`report`](#run-journals) recovers a verified journal prefix without invoking handlers
 - `verify` checks a recorded artifact offline (review build only)
 - [`replay`](#offline-replay) reads one anchored attempt without dispatch (review build only)
 - `codegen` — generate SDK from interfaces
@@ -133,6 +134,29 @@ has neither resolved source hash nor chain. Use `run_resolved_test` with
 the resolved source digest for full evidence. A hash chain does not attest
 to downstream effects.
 
+## Private evidence
+
+**Migration to fct 0.2.0-alpha.8 (§13.12).** These host defaults apply even
+when processing an older source or recording. They change what is printed
+or retained, not the bytes checked by the verifier.
+
+| Command | Default output | Private data |
+| --- | --- | --- |
+| `agent` | Stop category, counts, typed diagnostics, `has_final_text` and `outcome_hash` | No files unless you supply a fresh `--artifact` path. No final text or chain head on stdout. |
+| `report` | Verified progress, return statuses and stop if present | `--private` adds the reconstructed Appendix F object and journal head. |
+| `verify` | Consistency and optional reference comparison | The checked head is not echoed. |
+| `replay` | Recorded decision, state and event count | Success requires a matching separate result; it is not printed by default. |
+
+`outcome_hash` identifies a **category**, not a particular execution.
+Two runs with different inputs can have the same value. Never pass it as
+`--expected-head`. Keep independent reference heads outside public logs.
+
+`run` still prints the actual request and replaces the adjacent
+`execution.json`. Treat both as private. Source, scripts, `inspect` and
+full test output can contain application data. Use a restricted local
+directory. Files persist until their owner removes them; there is no
+automatic cleanup of user evidence or durable operation claims.
+
 ## `verify` (review build)
 
 Build from this checkout. The published binary does not include this
@@ -170,9 +194,9 @@ and negative examples of both formats.
 
 ## Offline replay
 
-The review build reads **one** `facet.evidence/3` receipt (FACET 2.2.0-alpha.6 or alpha.7, §13.10).
+The review build reads **one** `facet.evidence/3` receipt (FACET 2.2.0-alpha.6 through alpha.8, §13.10).
 Use `verify` to check its structure and chain. Use `replay` to recover the recorded
-decision, events and, for a confirmed success, the matching recorded result.
+decision and state, and to check the supplied result on success.
 Unlike `agent`, neither command executes handlers. Neither command recovers a live store.
 
 From the review repository root, try the sanitized stock reservation:
@@ -188,8 +212,10 @@ bin=./target/release/facet-fct
 ```
 
 Expect `"decision":"allowed"`, `"recorded_state":"succeeded"` and
-`"result":"reserved"`. The result file contains one JSON value, not an envelope.
-Treat stdout like that input: a successful replay prints the supplied value.
+`"result_verified":true`. The result file contains one JSON value, not an envelope.
+For **this bundled synthetic fixture only**, add `--show-fixture-result` to
+display `"result":"reserved"`. The binary checks the pinned example head as
+well as the result. Supplying different anchors does not enable raw output.
 
 - In your own system, retain the head and expected snapshot digest separately.
   The public example values are test expectations, not trust anchors for real calls.
@@ -205,7 +231,7 @@ Treat stdout like that input: a successful replay prints the supplied value.
 
 ## Run journals
 
-In an **alpha.7 Hypervisor exec** document, `agent --journal` saves the
+In an **alpha.7 or alpha.8 Hypervisor exec** document, `agent --journal` saves the
 guard prefix before dispatch. Use new paths for both files. Given a contract
 and a recorded script (see [working example](19-agent-loop.html#run-checkpoints)):
 

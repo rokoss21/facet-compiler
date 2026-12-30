@@ -24,7 +24,7 @@ use fct_validator::TypeChecker;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use tracing::info;
 
 /// The compiled result of one contract: everything the host needs for a turn.
@@ -140,7 +140,7 @@ pub fn execute_run(
         std::process::exit(1);
     }
 
-    info!("Starting full pipeline for file: {:?}", input);
+    info!("Starting full pipeline");
 
     let (execution_mode, mode) = resolve_execution_mode(pure, exec)?;
 
@@ -167,8 +167,17 @@ pub fn execute_run(
         .parent()
         .map(|p| p.join("execution.json"))
         .unwrap_or_else(|| std::path::PathBuf::from("execution.json"));
-    fs::write(&execution_path, execution_json)
-        .with_context(|| format!("Failed to write execution artifact: {:?}", execution_path))?;
+    // Replace a previous artifact without reusing its permissions or following its symlink.
+    let dir = execution_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let mut private = tempfile::NamedTempFile::new_in(dir)?;
+    private.write_all(execution_json.as_bytes())?;
+    private
+        .persist(&execution_path)
+        .map_err(|err| err.error)
+        .context("Failed to retain private execution artifact")?;
 
     match format.as_str() {
         "json" => println!("{}", to_json_compact(&payload)?),

@@ -1,6 +1,6 @@
 [package]
 name = "facet-compiler"
-version = "0.2.0-alpha.7"
+version = "0.2.0-alpha.8"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -80,8 +80,9 @@ fct-adapter = { path = "crates/fct-adapter" }
 fct-std = { path = "crates/fct-std" }
 fct-wasm = { path = "crates/fct-wasm" }
 
-[dev-dependencies]
 tempfile = "3"
+
+[dev-dependencies]
 wasm-pack = "0.12"
 wasm-bindgen-test = "0.3"
 fct-parser = { path = "crates/fct-parser" }

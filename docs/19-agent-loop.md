@@ -29,6 +29,12 @@ parses recorded responses through a provider adapter. Both clients run offline.
 
 ## Running a scripted conversation
 
+By default the review CLI keeps decisions in memory and prints a
+[redacted summary](06-cli.md#private-evidence). It reports `has_final_text`
+rather than the model text. To retain Appendix F as in the example below,
+choose a **new** `--artifact` path for every run, including reruns.
+Omit this option to avoid writing a file.
+
 ```bash
 facet-fct agent --input contract.facet --script turns.json --artifact execution.json --exec
 ```
@@ -67,7 +73,7 @@ does not undo calls already authorized and executed.
 In `--pure`, even a tool with effect `read` and a matching allow rule stops
 the run with `io_prohibited` (F801), a denied event and zero handler entries.
 Use `--exec` for offline tool replays. This does not enable a live provider.
-An in-memory decision is not a durable receipt: the CLI writes the artifact
+An in-memory decision is not a durable receipt: the CLI writes a requested artifact
 after the loop, not transactionally with each handler.
 
 ## Interface checks in the review build
@@ -149,8 +155,8 @@ Remove the `tool_call` rule from `@policy` and the same script produces:
 seq=4 tool_call     WeatherAPI.get_current   denied
 ```
 
-The run stops with `F454` and the tool never executes — **and the artifact is
-still written**. A refused run is exactly the case where the provenance record
+The run stops with `F454` before the handler runs. If requested, the artifact
+is still written. A refused run is exactly the case where the provenance record
 matters, so the denial is recorded before the error is reported (§18.1.3).
 
 If the next recorded turn is missing, the CLI exits nonzero with
@@ -169,14 +175,14 @@ handlers again. Consistency alone does not authenticate who recorded it.
 
 ## Run checkpoints
 
-**Review build, FACET 2.2.0-alpha.7, Hypervisor exec only (§13.11).**
+**Review build, FACET 2.2.0-alpha.7 or alpha.8, Hypervisor exec only (§13.11).**
 Use this when a process can exit before writing its final artifact. From
 the repository root with the review binary built and the `turns.json`
 above, try the weather example in a fresh directory:
 
 ```bash
 run=$(mktemp -d)
-sed 's/version: "2.1.3"/facet_version: "2.2.0-alpha.7"/' \
+sed 's/version: "2.1.3"/facet_version: "2.2.0-alpha.8"/' \
   examples/spec/06_interfaces_policy.facet > "$run/contract.facet"
 bin=./target/release/facet-fct
 "$bin" agent --exec --input "$run/contract.facet" --script turns.json \
@@ -184,8 +190,7 @@ bin=./target/release/facet-fct
 "$bin" report --journal "$run/run.jsonl"
 ```
 
-Both output paths must be new. Without `--journal`, the original artifact
-workflow is unchanged. A journal is limited to 8 MiB, with at most 1 MiB
+Both output paths must be new. A journal requires `--artifact`. A journal is limited to 8 MiB, with at most 1 MiB
 per canonical JSON line including LF. Setup failures before a complete
 start have no recoverable artifact. A checkpoint failure stops the run;
 do not dispatch a later call or treat a partially written artifact as final.
@@ -197,15 +202,17 @@ do not dispatch a later call or treat a partially written artifact as final.
 | Stop | The agent synced the artifact before recording this outcome. Only `completed` is normal completion. |
 
 `report` verifies the sequence, transitions and chain and reconstructs
-`artifact` from the recorded guards, including denials. A missing stop
+Appendix F from the recorded guards, including denials. For a **private**
+inspection, add `--private` to the last command. The default report omits
+the artifact and journal head. A missing stop
 sets `incomplete: true`; only an unterminated final fragment before stop
 can be ignored, with `truncated: true`. Malformed complete lines or bytes
 after stop fail verification. The reader never resumes work or edits files.
 
 The journal records no prompts, arguments, result bodies or provider errors.
 Protect metadata and rule names nevertheless. A chain alone cannot prove
-authenticity or detect a removed suffix. Compare `journal_head` with an
-independent anchor using [report](06-cli.md#run-journals). Never use a
+authenticity or detect a removed suffix. Check an independent anchor with
+[`report --expected-head`](06-cli.md#run-journals). Never use a
 journal as a retry permit or a substitute for the operation ledger.
 
 ## Current limits

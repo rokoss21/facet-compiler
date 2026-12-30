@@ -306,7 +306,8 @@ fn replay_is_anchored_deterministic_and_never_dispatches() {
         assert_eq!(bytes, cli(&receipt, anchor, sidecar, true));
         let report: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(report["incomplete"], state == "reserved");
-        assert_eq!(report.get("result"), sidecar);
+        assert!(report.get("result").is_none());
+        assert_eq!(report["result_verified"].as_bool(), sidecar.map(|_| true));
         assert_eq!(report["recorded_state"], state);
         assert_eq!(report["decision"], receipt["guard"]["decision"]);
     }
@@ -351,7 +352,8 @@ fn replay_rejects_wrong_state_head_and_result_including_missing_and_extra() {
         true,
     ))
     .unwrap();
-    assert_eq!(report.get("result"), Some(&Value::Null));
+    assert!(report.get("result").is_none());
+    assert_eq!(report["result_verified"], true);
 }
 
 #[test]

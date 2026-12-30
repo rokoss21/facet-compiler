@@ -272,7 +272,10 @@ impl ToolExecutor {
     {
         if !matches!(
             self.edition,
-            fct_ast::Edition::Alpha5 | fct_ast::Edition::Alpha6 | fct_ast::Edition::Preview
+            fct_ast::Edition::Alpha5
+                | fct_ast::Edition::Alpha6
+                | fct_ast::Edition::Alpha7
+                | fct_ast::Edition::Preview
         ) || self.contract(&name).is_none()
             || downstream.service.trim().is_empty()
             || downstream.limit() == 0
@@ -482,7 +485,10 @@ impl ToolExecutor {
         let contract = self.operation_contract(&invocation)?;
         if !matches!(
             self.edition,
-            fct_ast::Edition::Alpha5 | fct_ast::Edition::Alpha6 | fct_ast::Edition::Preview
+            fct_ast::Edition::Alpha5
+                | fct_ast::Edition::Alpha6
+                | fct_ast::Edition::Alpha7
+                | fct_ast::Edition::Preview
         ) || contract.effect() != "read"
         {
             return Err(EngineError::InvalidOperationContext);
@@ -518,7 +524,10 @@ impl ToolExecutor {
     ) -> EngineResult<ReservedOperation<'a>> {
         if !matches!(
             self.edition,
-            fct_ast::Edition::Alpha5 | fct_ast::Edition::Alpha6 | fct_ast::Edition::Preview
+            fct_ast::Edition::Alpha5
+                | fct_ast::Edition::Alpha6
+                | fct_ast::Edition::Alpha7
+                | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
         }
@@ -549,7 +558,7 @@ impl ToolExecutor {
     ) -> EngineResult<ReservedOperation<'a>> {
         if !matches!(
             self.edition,
-            fct_ast::Edition::Alpha6 | fct_ast::Edition::Preview
+            fct_ast::Edition::Alpha6 | fct_ast::Edition::Alpha7 | fct_ast::Edition::Preview
         ) || context.mode != crate::ExecutionMode::Exec
         {
             return Err(EngineError::InvalidOperationContext);
@@ -582,6 +591,7 @@ impl ToolExecutor {
             fct_ast::Edition::Alpha4
                 | fct_ast::Edition::Alpha5
                 | fct_ast::Edition::Alpha6
+                | fct_ast::Edition::Alpha7
                 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
@@ -655,6 +665,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha4
                 | fct_ast::Edition::Alpha5
                 | fct_ast::Edition::Alpha6
+                | fct_ast::Edition::Alpha7
                 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);

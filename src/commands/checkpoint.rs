@@ -74,10 +74,12 @@ impl Cursor {
                 verify::fields(record, &["seq", "kind", "metadata"])?;
                 let m = &record["metadata"];
                 ensure!(
-                    m["facet_version"] == "2.2.0-alpha.7"
-                        && m["profile"] == "hypervisor"
+                    matches!(
+                        m["facet_version"].as_str(),
+                        Some(fct_ast::ALPHA7_VERSION | fct_ast::PREVIEW_VERSION)
+                    ) && m["profile"] == "hypervisor"
                         && m["mode"] == "exec",
-                    "journal requires FACET 2.2.0-alpha.7 hypervisor exec"
+                    "journal requires FACET alpha.7 or alpha.8 hypervisor exec"
                 );
                 Prefix
             }
@@ -253,11 +255,20 @@ fn recover(path: &Path, expected: Option<&str>) -> Result<Value> {
     )
 }
 
-pub fn report(path: &Path, expected: Option<&str>) -> Result<()> {
-    println!(
-        "{}",
-        serde_json_canonicalizer::to_string(&recover(path, expected)?)?
-    );
+pub fn report(path: &Path, expected: Option<&str>, private: bool) -> Result<()> {
+    let verified = recover(path, expected)?;
+    let reason = verified["stop"].as_str().unwrap_or("incomplete");
+    let mut summary = json!({
+        "format": FORMAT, "records":verified["records"], "incomplete":verified["incomplete"],
+        "truncated":verified["truncated"], "turns":verified["turns"], "stop":verified["stop"],
+        "returns":verified["returns"], "outcome_hash":super::outcome_hash(reason)?,
+        "matches_expected_head":expected.map(|_|true), "execution_attested":false
+    });
+    if private {
+        summary["journal_head"] = verified["journal_head"].clone();
+        summary["artifact"] = verified["artifact"].clone();
+    }
+    println!("{}", serde_json_canonicalizer::to_string(&summary)?);
     Ok(())
 }
 

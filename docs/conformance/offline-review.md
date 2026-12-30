@@ -33,13 +33,13 @@ an OS sandbox. The following are required controls, not all implemented.
 
 ## Version decision
 
-The [current pin](edition.json) pairs **fct 0.2.0-alpha.7** with
-[FACET 2.2.0-alpha.7](https://github.com/rokoss21/facet-standard/blob/495d8bfcee44aaa8a1a8f99ee872fe0fca6b2353/SPECIFICATION.md). This is a review build, not an RC or production release.
+The [current pin](edition.json) pairs **fct 0.2.0-alpha.8** with
+[FACET 2.2.0-alpha.8](https://github.com/rokoss21/facet-standard/blob/63587b6d6325bd706ef882ba711f8260f6ed11cc/SPECIFICATION.md). This is a review build, not an RC or production release.
 The selector and constrained signatures add syntax; they cannot be a
 silent 2.1.3 patch. Dropping the selector does not translate a constrained
 signature to a legacy one. Remove the new syntax too or expect F452.
 
-The alpha.1, alpha.2, alpha.3, alpha.4, alpha.5 and alpha.6 selectors remain valid. Alpha.2 specifies the distinction
+The alpha.1, alpha.2, alpha.3, alpha.4, alpha.5, alpha.6 and alpha.7 selectors remain valid. Alpha.2 specifies the distinction
 between a returned value and a tool error, including what to report after
 an unconfirmed outcome (§13.6). The [RFC 0008 corpus](../../tests/fixtures/tool_outcomes.json)
 runs through the [offline agent tests](../../tests/agent_loop_tests.rs).
@@ -279,14 +279,14 @@ the downstream authority before considering a new call. See
 
 The [agent run journal](../19-agent-loop.md#run-checkpoints) is a separate,
 bounded diagnostic stream, not a substitute for this database.
-[RFC 0013](https://github.com/rokoss21/facet-standard/tree/495d8bfcee44aaa8a1a8f99ee872fe0fca6b2353/rfcs/0013-run-checkpoints)
+[RFC 0013](https://github.com/rokoss21/facet-standard/tree/63587b6d6325bd706ef882ba711f8260f6ed11cc/rfcs/0013-run-checkpoints)
 defines the framing and [six reference heads](../../tests/fixtures/run_checkpoints.json).
 
 ## Attempt evidence
 
 **Native Rust hosts, §13.10, introduced in FACET 2.2.0-alpha.6.** This is a separate
 opt-in receipt, not a new field in §18 or a rewrite of Appendix F.
-See [RFC 0012](https://github.com/rokoss21/facet-standard/tree/495d8bfcee44aaa8a1a8f99ee872fe0fca6b2353/rfcs/0012-offline-replay)
+See [RFC 0012](https://github.com/rokoss21/facet-standard/tree/63587b6d6325bd706ef882ba711f8260f6ed11cc/rfcs/0012-offline-replay)
 and [the working host tests](../../tests/attempt_replay_tests.rs).
 
 1. Validate the complete turn. The host authenticates the current state and
@@ -316,6 +316,27 @@ terminal report delivery are outside this API. Result digests bind validated
 JSON. Error digests distinguish outcome categories, not secret exception text.
 Snapshot verification and credential handling are host responsibilities.
 A consistent chain is not a signature. Avoid disclosing low-entropy commitments.
+
+## Redacted summaries
+
+[§13.12 and RFC 0014](https://github.com/rokoss21/facet-standard/tree/63587b6d6325bd706ef882ba711f8260f6ed11cc/rfcs/0014-private-evidence)
+separate public diagnostics from private verification. Keep full receipts,
+recordings, anchors and journals local and access-controlled. After verifying
+the private chain, project only approved fields. A public category hash is
+`H({domain:"facet.outcome/1",reason})`, never a digest of the underlying
+prompt, operation ID, secret or chain. It is not an integrity check for a run.
+
+The [CLI retention table](../06-cli.md#private-evidence) describes the
+migration. Private agent files use exclusive creation and owner-only Unix
+permissions. Use a private directory with suitable ACLs on other platforms.
+The owner decides when to dispose of evidence. Do not remove a live ledger
+or outstanding claim to implement a retention policy.
+
+[Regression tests](../../tests/evidence_privacy_tests.rs) compare different
+inputs with identical public outcomes against [reference hashes](../../tests/fixtures/public_outcomes.json).
+Only the pinned synthetic stock result can be displayed on explicit request.
+Contract authors must keep tool names and diagnostic field names public.
+No general secret scanner or signature verification is implied.
 
 ## RFC 0003: offline guard-context experiment
 

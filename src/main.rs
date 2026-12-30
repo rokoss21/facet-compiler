@@ -29,16 +29,19 @@ fn main() -> anyhow::Result<()> {
             expected_head,
             expected_snapshot,
             result,
+            show_fixture_result,
         } => commands::verify::execute_replay(
             &artifact,
             &expected_head,
             &expected_snapshot,
             result.as_deref(),
+            show_fixture_result,
         ),
         Commands::Report {
             journal,
+            private,
             expected_head,
-        } => commands::report(&journal, expected_head.as_deref()),
+        } => commands::report(&journal, expected_head.as_deref(), private),
         Commands::Verify {
             artifact,
             profile,

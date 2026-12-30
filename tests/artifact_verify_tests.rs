@@ -123,14 +123,14 @@ fn recorded_agent_reproduces_both_unmodified_baseline_artifacts() {
                 "--script",
                 "script.json",
                 "--artifact",
-                "execution.json",
+                key,
             ])
             .output()
             .unwrap();
         assert_eq!(result.status.success(), ok);
         let summary: Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(summary["dispatch_count"], usize::from(ok));
-        let bytes = fs::read(dir.join("execution.json")).unwrap();
+        let bytes = fs::read(dir.join(key)).unwrap();
         let expected = &v["guards"][key];
         assert_eq!(bytes, serde_json::to_vec(expected).unwrap());
         invoke(
@@ -344,7 +344,21 @@ fn historical_decisions_need_the_external_seed_and_are_not_execution_receipts() 
     for key in ["allow", "deny"] {
         let artifact = &v["guards"][key];
         let result = verify(artifact, CONTEXT, true);
-        assert_eq!(result["head"], artifact["provenance"]["hash_chain"]["head"]);
+        assert!(result.get("head").is_none());
+        verify(
+            artifact,
+            &[
+                "--profile",
+                "hypervisor",
+                "--mode",
+                "exec",
+                "--expected-head",
+                artifact["provenance"]["hash_chain"]["head"]
+                    .as_str()
+                    .unwrap(),
+            ],
+            true,
+        );
         assert_eq!(result["event_count"], 4);
         assert_eq!(result["hash_consistent"], true);
         assert_eq!(result.get("matches_expected_head"), Some(&Value::Null));

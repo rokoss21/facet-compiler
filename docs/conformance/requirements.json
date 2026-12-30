@@ -71,11 +71,11 @@
       "text": "A host MAY include a secondary legacy code in auxiliary diagnostics, but the primary error identifier MUST be namespaced."
     },
     {
-      "id": "18a29d564ca88b15",
+      "id": "a3e50ea95de051ef",
       "section": "2.3",
       "section_title": "Edition selection (Normative)",
       "strength": "MUST",
-      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.7\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"`, `\"2.2.0-alpha.3\"`, `\"2.2.0-alpha.4\"`, `\"2.2.0-alpha.5\"` and `\"2.2.0-alpha.6\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
+      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.8\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"`, `\"2.2.0-alpha.3\"`, `\"2.2.0-alpha.4\"`, `\"2.2.0-alpha.5\"`, `\"2.2.0-alpha.6\"` and `\"2.2.0-alpha.7\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
     },
     {
       "id": "2050ef539e91b275",
@@ -911,6 +911,34 @@
       "text": "Recovery MUST verify framing, schema, ordering, hashes and guard semantics before reporting the recorded prefix. Reject malformed complete records or data after stop. Ignore only a final unterminated fragment before stop and flag truncation. Without a committed stop report incomplete, never completed, even if the last return was valid. A missing complete start cannot yield an artifact. Reconstruct Appendix F from the recorded seed and guards only. The reader never dispatches, mutates a ledger or repairs the journal. A consistent prefix cannot prove authenticity or detect an omitted suffix without a trusted reference."
     },
     {
+      "id": "a5d75514a0dfc03e",
+      "section": "13.12",
+      "section_title": "Private evidence and redacted summaries (Normative when used)",
+      "strength": "MUST",
+      "text": "Public summaries and telemetry MUST use an allowlist of validated categories, counts, booleans, trusted contract diagnostics (§13.6) and fixed format or adapter labels. Never copy prompt or model text, arguments, results, provider or handler error bodies, credentials, headers, untrusted keys, correlation IDs, rule IDs or arbitrary metadata. Private evidence includes the chain heads and all input-dependent digests: do not expose them in public summaries, even indirectly by hashing them again. A digest of a guessable value is not redaction."
+    },
+    {
+      "id": "ec1e2fb121b7f7e0",
+      "section": "13.12",
+      "section_title": "Private evidence and redacted summaries (Normative when used)",
+      "strength": "MUST",
+      "text": "For a run or attempt summary the public `outcome_hash` MUST equal H({domain:\"facet.outcome/1\",reason}) using §13.7. The reason is the §13.11 stop category without any tool suffix (or \"io_prohibited\" for a Pure rejection), \"incomplete\" for a run without a committed stop, or the verified terminal or prefix state for a §13.10 attempt. This digest identifies a category, not a run, permission, proof of execution or signature. A verifier may report whether a private reference matched. Redaction occurs after verification, not instead of it."
+    },
+    {
+      "id": "3e7e65801c21b804",
+      "section": "13.12",
+      "section_title": "Private evidence and redacted summaries (Normative when used)",
+      "strength": "MUST",
+      "text": "Offline agents MUST default to no retained evidence files. A trusted host may explicitly select private local retention. Document ownership and lifetime, use fresh restricted files for agent outputs, and reject conflicting retention settings before dispatch. An enabled §13.11 journal requires a retained guard artifact. Failure to persist it is not a successful stop. Never erase outstanding claims or alter private evidence to implement summary redaction."
+    },
+    {
+      "id": "d34ef67667db84ca",
+      "section": "13.12",
+      "section_title": "Private evidence and redacted summaries (Normative when used)",
+      "strength": "MUST",
+      "text": "Raw capture or display in this profile MUST be disabled by default and limited to an explicitly requested, independently pinned sanitized offline fixture. Caller-supplied labels, source attributes and provider content cannot authorize this exception. No raw capture in journals, telemetry or guard artifacts. A deliberate local read of verified private evidence is not a public summary."
+    },
+    {
       "id": "efcede82f2a66d10",
       "section": "14.1",
       "section_title": "`@vars` (Normative)",
@@ -995,11 +1023,11 @@
       "text": "Any dependency cycle MUST raise `F505`."
     },
     {
-      "id": "a55a52dc1414147d",
+      "id": "c2287440afbea7b3",
       "section": "14.8",
       "section_title": "Variable path traversal (Normative)",
       "strength": "MUST",
-      "text": "list indexing is not standardized in v2.2.0-alpha.7; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
+      "text": "list indexing is not standardized in v2.2.0-alpha.8; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
     },
     {
       "id": "0534e54f2886bf3f",
@@ -1520,11 +1548,11 @@
       "text": "Phase 5 MUST produce a provider-agnostic Canonical JSON object with:"
     },
     {
-      "id": "ecde8ba87b291477",
+      "id": "8c25b7e103a67f2b",
       "section": "18.1",
       "section_title": "Canonical JSON model (Normative)",
       "strength": "MUST",
-      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.7. MUST be incremented by the FACET standard if policy semantics change in a future version."
+      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.8. MUST be incremented by the FACET standard if policy semantics change in a future version."
     },
     {
       "id": "ff2962f25dcd294b",

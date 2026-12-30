@@ -37,7 +37,7 @@ fn full_store_blocks_free_calls_and_never_evicts_a_prior_claim() {
     let mut db = OperationLedger::create_bounded(&path, ctx.scope_hash, 10, CAP).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let mut exec = ToolExecutor::for_edition(Edition::Preview);
+    let mut exec = ToolExecutor::for_edition(Edition::Alpha7);
     exec.register_contract(
         typed::contract(v["source"].as_str().unwrap()),
         String::new(),

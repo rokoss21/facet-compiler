@@ -1,8 +1,8 @@
 {
-  "compiler_version": "0.2.0-alpha.7",
-  "spec_version": "2.2.0-alpha.7",
-  "spec_sha": "495d8bfcee44aaa8a1a8f99ee872fe0fca6b2353",
-  "spec_sha256": "92db2bf76544968e77f56ac676a427a3886dc8fcab0199f43276a1f91bf3b723",
+  "compiler_version": "0.2.0-alpha.8",
+  "spec_version": "2.2.0-alpha.8",
+  "spec_sha": "63587b6d6325bd706ef882ba711f8260f6ed11cc",
+  "spec_sha256": "9e170a1ec7b1ed52c674efabf2dcf56d0b0bb1fd767202141f31904eef46d399",
   "policy_version": "1",
   "vectors_sha256": "9d355583d5b3bfbf109f386d6297d1ddba2a63175964f9dc782623a4607a90d6",
   "outcomes_sha256": "882b833183aab45e7efd6e8103c1decb08b20fc9d0d5fe6dc450b3a835edfd95",
@@ -34,5 +34,10 @@
   "alpha6": {
     "spec_version": "2.2.0-alpha.6",
     "spec_sha256": "54f57e300ee81d7a07e4502803ccb8773ef56fe20a1174b6eb1fffcc1ddf3172"
-  }
+  },
+  "alpha7": {
+    "spec_version": "2.2.0-alpha.7",
+    "spec_sha256": "92db2bf76544968e77f56ac676a427a3886dc8fcab0199f43276a1f91bf3b723"
+  },
+  "outcomes_public_sha256": "5e7ff2bdaa0c8cd212033e889eaf54167c1331873b5c28c896c4236ed8976778"
 }

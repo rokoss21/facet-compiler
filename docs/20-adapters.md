@@ -99,7 +99,8 @@ provider errors are rejected as well. In the recorded profiles, an explicit
 `status` must be `completed`, and non-null `incomplete_details` rejects the
 turn even when the native stop reason looks successful. This extra check
 does not replace the required native stop reason.
-The CLI writes prior guard events and returns a nonzero exit with
+With a fresh `--artifact` destination the CLI preserves earlier guard events.
+It returns a nonzero exit with
 `stop: provider_rejected` and `provider_error` in its JSON summary; it records
 no tool_call event for a rejected turn. The CLI reports a fixed reason label,
 not the raw provider error. The summary is not a provenance event.

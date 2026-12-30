@@ -148,7 +148,11 @@ fn allowed_tool_call_is_executed_and_recorded() {
         serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["dispatch_count"],
         1
     );
-    assert!(stdout.contains("It is raining in Minsk."));
+    assert!(!stdout.contains("It is raining in Minsk."));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["has_final_text"],
+        true
+    );
 
     let calls: Vec<_> = events(&artifact)
         .into_iter()
@@ -541,7 +545,7 @@ fn typed_outcomes_match_rfc_0008_without_null_sentinels() {
         assert_eq!(report["stop"], row["stop"], "{output}");
         assert_eq!(ok, row["stop"] == "completed");
         assert_eq!(report["turns"], if ok { 2 } else { 1 });
-        assert_eq!(report["final_text"].is_null(), !ok);
+        assert_eq!(report["has_final_text"], ok);
         let entries: Vec<_> = row["entries"]
             .as_array()
             .unwrap()
@@ -618,7 +622,7 @@ fn failed_second_call_stops_without_erasing_previous_entries_or_retrying() {
             2
         );
         assert!(!stdout.contains("SENSITIVE"));
-        assert!(report["final_text"].is_null());
+        assert_eq!(report["has_final_text"], false);
     }
 }
 
@@ -994,7 +998,11 @@ fn a_provider_response_is_translated_back_into_canonical_terms() {
         output.status.success(),
         "adapter run must succeed: {stdout}"
     );
-    assert!(stdout.contains("It is raining in Minsk."));
+    assert!(!stdout.contains("It is raining in Minsk."));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["has_final_text"],
+        true
+    );
     assert!(
         stdout.contains("openai-compat.v1"),
         "the payload must record which boundary it was rendered for: {stdout}"
@@ -1109,7 +1117,7 @@ fn failed_provider_turns_do_not_reach_guard_or_handler() {
         assert_eq!(summary["dispatch_count"], 0);
         assert!(summary["provider_error"].as_str().unwrap().contains(reason));
         assert_eq!(summary["turns"], 1);
-        assert!(summary["final_text"].is_null());
+        assert_eq!(summary["has_final_text"], false);
         assert_eq!(
             events(&artifact)
                 .into_iter()
@@ -1337,8 +1345,8 @@ fn exhausted_recording_preserves_the_exact_guard_history() {
         assert_eq!(summary["stop"], "recording_exhausted");
         assert_eq!(summary["dispatch_count"], 1);
         assert_eq!(summary["turns"], 2);
-        assert!(summary["final_text"].is_null());
-        assert_eq!(summary["hash_chain_head"], head(&expected));
+        assert_eq!(summary["has_final_text"], false);
+        assert!(summary.get("hash_chain_head").is_none());
         assert_eq!(artifact, expected);
         assert_eq!(
             events(&artifact)
@@ -1493,7 +1501,7 @@ fn rfc_0002_vectors_reach_only_valid_recorded_handlers() {
             }
             if !ok {
                 assert_eq!(summary["turns"], 1);
-                assert!(summary["final_text"].is_null());
+                assert_eq!(summary["has_final_text"], false);
             }
         }
     }
@@ -1727,7 +1735,9 @@ fn recorded_vendors_produce_equivalent_guarded_operation() {
     assert!(a_ok && b_ok);
     assert_eq!(a_summary["dispatch_count"], 1);
     assert_eq!(b_summary["dispatch_count"], 1);
-    assert_eq!(a_summary["final_text"], b_summary["final_text"]);
+    assert_eq!(a_summary["has_final_text"], true);
+    assert_eq!(b_summary["has_final_text"], true);
+    assert_eq!(a_summary["outcome_hash"], b_summary["outcome_hash"]);
     let a_calls: Vec<_> = events(&a)
         .into_iter()
         .filter(|e| e["op"] == "tool_call")

@@ -50,7 +50,7 @@ pub fn execute_verify(
     println!(
         "{}",
         json!({
-            "format":format, "head":head, "hash_consistent":true,
+            "format":format, "hash_consistent":true,
             "matches_expected_head":expected.map(|_| true),
             "signature_present":!artifact["attestation"].is_null(),
             "signature_verified":false, "execution_attested":false,
@@ -245,7 +245,7 @@ fn attempt(v: &Value) -> Result<(String, &str)> {
     ensure!(
         matches!(
             m["facet_version"].as_str(),
-            Some("2.2.0-alpha.6" | "2.2.0-alpha.7")
+            Some(fct_ast::ALPHA6_VERSION | fct_ast::ALPHA7_VERSION | fct_ast::PREVIEW_VERSION)
         ) && m["policy_version"] == "1"
             && m["profile"] == "hypervisor"
             && m["mode"] == "exec",
@@ -306,6 +306,7 @@ pub fn execute_replay(
     expected: &str,
     snapshot: &str,
     result: Option<&Path>,
+    show_fixture_result: bool,
 ) -> Result<()> {
     let artifact =
         read_bounded_json(path).map_err(|_| anyhow::anyhow!("invalid attempt recording"))?;
@@ -314,10 +315,10 @@ pub fn execute_replay(
     let m = &artifact["metadata"];
     ensure!(m["snapshot_hash"] == snapshot, "snapshot mismatch");
     let events = &artifact["provenance"]["events"];
-    let mut report = json!({"format":ATTEMPT,"head":head,"operation_id":m["operation_id"],
-        "run_id":m["run_id"],"turn":m["turn"],"call_id":m["call_id"],"decision":artifact["guard"]["decision"],
+    let mut report = json!({"format":ATTEMPT,"decision":artifact["guard"]["decision"],
         "recorded_state":state,"incomplete":matches!(state,"reserved"|"dispatching"),
-        "events":events,"execution_attested":false});
+        "event_count":events.as_array().context("missing events")?.len(),
+        "outcome_hash":super::outcome_hash(state)?,"execution_attested":false});
     if state == "succeeded" {
         let path = result.context("recorded success requires --result")?;
         let value =
@@ -330,9 +331,22 @@ pub fn execute_replay(
             last["result_hash"] == execution_chain_head(&value, &[])?,
             "result mismatch"
         );
-        report["result"] = value;
+        report["result_verified"] = true.into();
+        if show_fixture_result {
+            // Caller-supplied anchors prove consistency, not that a fixture is public.
+            const STOCK_HEAD: &str =
+                "sha256:27785d0be8b91fa5c59417ff46c8639afd4eb5923e1d8b894283e9c8d37e74c6";
+            ensure!(
+                head == STOCK_HEAD && value == "reserved",
+                "only the bundled stock fixture may display its result"
+            );
+            report["result"] = value;
+        }
     } else {
-        ensure!(result.is_none(), "unexpected result for this state");
+        ensure!(
+            result.is_none() && !show_fixture_result,
+            "unexpected result for this state"
+        );
     }
     println!("{}", serde_json_canonicalizer::to_string(&report)?);
     Ok(())
