@@ -106,6 +106,11 @@ Options:
 - `--gas-limit <int>`
 - `--pure` / `--exec`
 
+Test mocks are recorded values, not shell commands or host callbacks. The
+report leaves `metadata.environment` null even if the process has `FACET_ENV`.
+Use synthetic inputs: rendered content and assertion details can appear in
+the report. Keep credentials outside FACET documents, mocks and fixtures.
+
 In the review build, `--output json` writes a single suite report to stdout,
 including an empty test list if nothing matches. Each test's `execution`
 field is a JSON **string**. Decode it once to inspect the same metadata,

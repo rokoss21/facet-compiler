@@ -438,6 +438,93 @@ fn limited_tool(
 }
 
 #[test]
+fn scoped_host_tools_reject_unapproved_targets_and_credential_injection() {
+    for (effect, approved, unapproved) in [
+        ("filesystem", "catalog", "../private"),
+        ("network", "inventory", "https://other.invalid"),
+        ("external", "status", "shell"),
+    ] {
+        let mut v = fixture();
+        let source = format!(
+            "@meta\n  facet_version: \"{}\"\n@interface Host\n  fn access(resource: string) -> string (effect=\"{effect}\")\n@policy\n  allow: [{{op: \"tool_expose\", name: \"Host.access\"}}, {{op: \"tool_call\", name: \"Host.access\", effect: \"{effect}\"}}]\n",
+            fct_ast::PREVIEW_VERSION
+        );
+        v["source"] = json!(source);
+        v["currency"] = Value::Null;
+        v["state_types"] = json!({"resources":"list<string>"});
+        v["policy"] = json!({"in":[{"ref":"args.resource"},{"ref":"state.resources"}]});
+        v["snapshot"]["state"] = json!({"resources":[approved]});
+        let policy =
+            fields(&json!({"allow":[{"op":"tool_call","name":"Host.access","effect":effect}]}));
+        let ctx = context(&v, &policy);
+        let mut db = OperationLedger::in_memory(ctx.scope_hash, 75000).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let resources = std::collections::HashMap::from([(approved, "synthetic-handler-only")]);
+        let tool = limited_tool(&v, ActionLimits::default(), move |request| {
+            counter.fetch_add(1, SeqCst);
+            assert_eq!(
+                request.arguments["resource"],
+                ValueNode::String(approved.into())
+            );
+            assert_eq!(request.arguments.len(), 1);
+            assert_eq!(resources[approved], "synthetic-handler-only");
+            Ok(ValueNode::String("fixture".into()))
+        });
+        let call = |target: &str| ToolInvocation {
+            tool_name: "Host.access".into(),
+            invocation_id: Some("c1".into()),
+            arguments: fields(&json!({"resource":target})).into_iter().collect(),
+        };
+        let mut forged = call(approved);
+        forged
+            .arguments
+            .insert("credential".into(), ValueNode::String("fake".into()));
+        assert!(tool.bind(&forged, &ctx, v["snapshot"].clone()).is_err());
+
+        let bad = call(unapproved);
+        let pin = tool.bind(&bad, &ctx, v["snapshot"].clone()).unwrap();
+        let mut seen = vec![];
+        assert!(matches!(
+            tool.reserve(bad, &ctx, Some(&pin), &mut db, |decision| {
+                seen.push(decision.error_code.clone());
+                Ok(())
+            }),
+            Err(EngineError::PolicyDenied { .. })
+        ));
+        assert_eq!(seen, [Some("F454".to_owned())]);
+        let good = call(approved);
+        let pin = tool.bind(&good, &ctx, v["snapshot"].clone()).unwrap();
+        assert!(matches!(
+            tool.reserve(call(unapproved), &ctx, Some(&pin), &mut db, |event| {
+                assert_eq!(event.error_code.as_deref(), Some("F455"));
+                Ok(())
+            }),
+            Err(EngineError::GuardUndecidable { .. })
+        ));
+        let mut pure = context(&v, &policy);
+        pure.mode = ExecutionMode::Pure;
+        assert!(matches!(
+            tool.reserve(good.clone(), &pure, Some(&pin), &mut db, |_| Ok(())),
+            Err(EngineError::ToolIoProhibited { .. })
+        ));
+        assert_eq!(calls.load(SeqCst), 0);
+        let returned = tool
+            .reserve(good, &ctx, Some(&pin), &mut db, |decision| {
+                assert_eq!(decision.decision, "allowed");
+                assert!(!format!("{decision:?}").contains("synthetic-handler-only"));
+                assert_eq!(calls.load(SeqCst), 0);
+                Ok(())
+            })
+            .unwrap()
+            .dispatch(|_, _| Some(Succeeded))
+            .unwrap();
+        assert_eq!(returned.result, ValueNode::String("fixture".into()));
+        assert_eq!(calls.load(SeqCst), 1);
+    }
+}
+
+#[test]
 fn strictest_registration_bounds_the_entire_turn_before_authorization() {
     let v = fixture();
     let policy = fields(&v["base_policy"]);

@@ -5,6 +5,50 @@ use fct_ast::{
 };
 use fct_engine::{TestRunner, TestTelemetry};
 
+#[test]
+fn offline_mock_reports_never_include_ambient_configuration() {
+    use std::{fs, process::Command};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.facet");
+    fs::write(
+        &path,
+        r#"@interface Host
+  fn inspect() -> string (effect="network")
+@policy
+  allow: [{op: "tool_call", name: "Host.inspect", effect: "network"}]
+@test "synthetic"
+  mock:
+    Host.inspect: "fixture"
+"#,
+    )
+    .unwrap();
+
+    for (mode, allowed) in [("--exec", true), ("--pure", false)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("FACET_ENV", "synthetic-private-marker")
+            .env("HOST_TOOL_CREDENTIAL", "synthetic-private-marker")
+            .args(["test", "--input", "fixture.facet", "--output", "json", mode])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), allowed, "{output:?}");
+        let report: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+        assert_eq!(report["tests"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            report["metadata"].get("environment"),
+            Some(&serde_json::Value::Null)
+        );
+        if !allowed {
+            assert!(report.to_string().contains("F801"));
+        }
+        for bytes in [output.stdout, output.stderr] {
+            assert!(!String::from_utf8_lossy(&bytes).contains("synthetic-private-marker"));
+        }
+    }
+}
+
 fn span() -> Span {
     Span {
         start: 0,

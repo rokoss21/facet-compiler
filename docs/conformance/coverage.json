@@ -533,6 +533,8 @@
   },
   "8ee3ad91f1c1d9e8": {
     "tests": [
+      "guarded_dispatch_tests::scoped_host_tools_reject_unapproved_targets_and_credential_injection",
+      "test_runner_tests::offline_mock_reports_never_include_ambient_configuration",
       "agent_loop_tests::pure_agent_does_not_invoke_a_handler_even_for_a_matching_rule",
       "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials",
       "guard_defaults_tests::guarded_arguments_use_materialized_values_for_hash_cache_and_gas",

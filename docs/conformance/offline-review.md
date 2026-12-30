@@ -421,6 +421,22 @@ reservation losing a race after ALLOW is instead cancelled for insufficient
 budget. Neither case rolls back earlier entries. An unconfirmed result keeps
 its reservation and prevents the rest of the turn. See the [batch tests](../../tests/guarded_dispatch_tests.rs).
 
+**Scoped host resources.** Register each operation with its actual effect.
+Use an opaque resource ID in the schema, not a path, shell command, URL or
+credential. A host predicate such as
+`{"in":[{"ref":"args.resource"},{"ref":"state.resources"}]}`
+checks membership in a trusted `list<string>` before dispatch. The handler
+maps an allowed ID to a fixed local capability. Keep the mapping and any
+credentials private to the worker, never in the snapshot, schema, provider
+payload or returned data. Invalidate bindings before changing the mapping.
+
+The [offline tests](../../tests/guarded_dispatch_tests.rs) use synthetic
+resources only. They reject unapproved targets, a changed argument after
+binding, an injected credential field and every Pure call. No command,
+filesystem operation or network transport implements a test tool.
+A Rust callback is trusted code, not an OS sandbox. Restrict its process
+permissions separately; do not load untrusted callbacks into the host.
+
 **Native host limits.** `GuardedTool::new_with_limits` takes `ActionLimits`;
 `new` uses the [agent defaults](../19-agent-loop.md#run-bounds). An
 `execute_guarded_turn` batch must fit the strictest registration's call count

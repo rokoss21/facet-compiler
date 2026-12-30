@@ -32,7 +32,7 @@ pub struct ReportMetadata {
     pub facet_version: String,
     /// Test runner version
     pub runner_version: String,
-    /// Environment info
+    /// Reserved for compatibility; the test runner does not read host configuration.
     pub environment: Option<String>,
 }
 
@@ -169,7 +169,7 @@ impl TestReporter {
             timestamp: format_timestamp(SystemTime::now()),
             facet_version: edition.version().to_owned(),
             runner_version: env!("CARGO_PKG_VERSION").to_string(),
-            environment: std::env::var("FACET_ENV").ok(),
+            environment: None,
         };
 
         let tests: Vec<TestReportEntry> = results
