@@ -139,7 +139,12 @@ facet-fct run \
 facet-fct inspect --input file.facet --ast ast.json --dag dag.json --layout layout.json --policy policy.json
 ```
 
-Useful for deterministic debugging and CI artifacts.
+The review compiler uses the same message evaluation and section defaults
+as `run`, including `when`, nested local lenses and layout strategies.
+For the same preview size, pass the contract's effective layout budget to
+`inspect --budget` (default 4096). Inspection does not accept runtime input
+files and uses a fixed 10000 gas limit. It does not execute external tools.
+Treat exported views as private: they can contain contract data.
 
 ## `test`
 

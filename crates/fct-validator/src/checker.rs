@@ -547,16 +547,17 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
 
     /// Check that all lens references exist in the registry - F802
     fn check_lens_existence(&self, doc: &FacetDocument) -> ValidationResult<()> {
+        let edition = crate::document_edition(doc)?;
         for block in &doc.blocks {
             match block {
                 FacetNode::Vars(vars_block) => {
-                    self.check_lens_in_block(&vars_block.body)?;
+                    self.check_lens_in_block(&vars_block.body, edition)?;
                 }
                 FacetNode::Meta(facet)
                 | FacetNode::System(facet)
                 | FacetNode::User(facet)
                 | FacetNode::Assistant(facet) => {
-                    self.check_lens_in_block(&facet.body)?;
+                    self.check_lens_in_block(&facet.body, edition)?;
                 }
                 _ => {}
             }
@@ -564,29 +565,37 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         Ok(())
     }
 
-    fn check_lens_in_block(&self, body: &[BodyNode]) -> ValidationResult<()> {
+    fn check_lens_in_block(
+        &self,
+        body: &[BodyNode],
+        edition: fct_ast::Edition,
+    ) -> ValidationResult<()> {
         for body_node in body {
             if let BodyNode::KeyValue(kv) = body_node {
-                self.check_lens_in_value(&kv.value)?;
+                self.check_lens_in_value(&kv.value, edition)?;
             }
         }
         Ok(())
     }
 
-    fn check_lens_in_value(&self, value: &ValueNode) -> ValidationResult<()> {
+    fn check_lens_in_value(
+        &self,
+        value: &ValueNode,
+        edition: fct_ast::Edition,
+    ) -> ValidationResult<()> {
         match value {
             ValueNode::List(items) => {
                 for item in items {
-                    self.check_lens_in_value(item)?;
+                    self.check_lens_in_value(item, edition)?;
                 }
             }
             ValueNode::Map(map) => {
                 for (_, val) in map {
-                    self.check_lens_in_value(val)?;
+                    self.check_lens_in_value(val, edition)?;
                 }
             }
             ValueNode::Pipeline(pipeline) => {
-                self.check_lens_in_value(&pipeline.initial)?;
+                self.check_lens_in_value(&pipeline.initial, edition)?;
                 for lens in &pipeline.lenses {
                     // Check if lens exists - F802
                     if !self._lens_provider.has_lens(&lens.name) {
@@ -595,8 +604,13 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                         });
                     }
 
+                    if edition == fct_ast::Edition::Preview && lens.name == "replace" {
+                        fct_std::validate_replace_call(lens).map_err(|_| {
+                            Self::policy_err("Invalid replace arguments or pattern", "replace")
+                        })?;
+                    }
                     for arg in lens.args.iter().chain(lens.kwargs.values()) {
-                        self.check_lens_in_value(arg)?;
+                        self.check_lens_in_value(arg, edition)?;
                     }
                 }
             }

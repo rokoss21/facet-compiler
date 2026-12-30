@@ -82,3 +82,47 @@ When a lens pipeline is used as a section `strategy`:
 ## Regex safety
 
 Any regex-capable lens must use linear-time safe regex behavior (RE2-class or proven subset) to qualify as Level-0.
+
+### Replacement in the review compiler
+
+The built-in lens is selected by the entry document, not by Pure vs Exec.
+These are **fct implementation choices** for Appendix A, not a new language
+edition or a change to interface constraints.
+
+| Entry edition | Lens version | `"id=123" \|> replace("[0-9]+", "X")` |
+|---|---|---|
+| Unversioned, 2.1.3 or alpha.1 through alpha.10 | 1 (literal search) | `id=123` |
+| 2.2.0-alpha.11 | 2 (restricted regex) | `id=X` |
+
+```facet
+@meta
+  facet_version: "2.2.0-alpha.11"
+@vars
+  label: "A12 / B34" |> replace(pattern="[0-9]+", replacement="X")
+@user
+  content: $label
+```
+
+The message is `AX / BX`. Matches are case-sensitive, left-to-right and non-overlapping.
+Replacement text is literal, including `$1`. For a literal dot use
+`replace("\\.", "-")` in FACET source: the string escape supplies one
+backslash to the pattern. A bare dot matches one character except LF.
+
+Version 2 accepts a nonempty sequence of ordinary characters, escaped
+regex punctuation, dots and simple positive ASCII classes (letters, digits,
+spaces, underscores, hyphens and ascending ranges). Only the last atom
+may have a `+` quantifier. No groups, flags, anchors, alternation, lookaround,
+backreferences, class subtraction or empty matches. This is not the
+`@interface` constraint grammar.
+
+The pattern is limited to 256 UTF-8 bytes and the Rust regex builder has
+a 256 KiB size limit. Each call permits up to 1 MiB of cumulative positive
+growth across matches, not a 1 MiB input cap. Invalid patterns, malformed
+arguments or excessive growth return `F452`; no fallback to literal search.
+Literal patterns are checked at build time and computed patterns at use.
+The limits are local to this lens, not a request-wide memory or time bound.
+
+When upgrading an existing alpha.11 contract, check for literal punctuation,
+compare the resulting messages and rebuild dependent requests. Retain
+historical evidence separately. The compatibility path does not provide
+regex matching.

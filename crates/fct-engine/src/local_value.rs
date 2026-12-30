@@ -71,11 +71,9 @@ pub fn resolve_message_value_with_gas(
                     .map(|(key, arg)| Ok((key.clone(), resolve_arg(arg)?)))
                     .collect::<EngineResult<_>>()?;
                 gas.consume(lens.gas_cost(&current, &args, &kwargs))?;
-                current = lens.execute(current, args, kwargs, &ctx).map_err(|e| {
-                    EngineError::LensExecutionFailed {
-                        message: format!("Local lens '{}' failed: {e}", step.name),
-                    }
-                })?;
+                current = lens
+                    .execute(current, args, kwargs, &ctx)
+                    .map_err(|e| crate::errors::lens_failure(&step.name, e))?;
             }
             Ok(current)
         }

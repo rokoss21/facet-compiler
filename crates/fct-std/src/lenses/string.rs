@@ -206,6 +206,112 @@ impl Lens for ReplaceLens {
     }
 }
 
+/// Appendix A in the review host. Only the final atom may repeat, so
+/// successive non-overlapping searches cannot repeatedly scan a long suffix.
+pub(crate) struct RegexReplaceLens;
+
+fn replace_arguments<'a>(
+    args: &'a [ValueNode],
+    named_count: usize,
+    named: impl Fn(&str) -> Option<&'a ValueNode>,
+) -> LensResult<(&'a ValueNode, &'a ValueNode)> {
+    if args.len() + named_count != 2 {
+        return Err(LensError::InvalidReplacement);
+    }
+    let get = |index, key| {
+        args.get(index)
+            .or_else(|| named(key))
+            .ok_or(LensError::InvalidReplacement)
+    };
+    Ok((get(0, "pattern")?, get(1, "replacement")?))
+}
+
+/// Check static arguments without evaluating a variable or nested expression.
+pub fn validate_replace_call(call: &fct_ast::LensCallNode) -> LensResult<()> {
+    let (pattern, replacement) =
+        replace_arguments(&call.args, call.kwargs.len(), |key| call.kwargs.get(key))?;
+    for arg in [pattern, replacement] {
+        if !matches!(
+            arg,
+            ValueNode::String(_) | ValueNode::Variable(_) | ValueNode::Pipeline(_)
+        ) {
+            return Err(LensError::InvalidReplacement);
+        }
+    }
+    if let ValueNode::String(source) = pattern {
+        RegexReplaceLens::pattern(source)?;
+    }
+    Ok(())
+}
+
+impl RegexReplaceLens {
+    fn pattern(source: &str) -> LensResult<regex::Regex> {
+        static GRAMMAR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(
+                r"^(?:[^\\\[\](){}*+?|^$]|\\[.\\\[\](){}*+?|^$-]|\[[a-zA-Z0-9_ -]+\])+\+?$",
+            )
+            .expect("fixed replacement grammar")
+        });
+        if source.len() > 256
+            || !GRAMMAR.is_match(source)
+            || source
+                .split('[')
+                .skip(1)
+                .any(|s| s.split(']').next().unwrap_or_default().contains("--"))
+        {
+            return Err(LensError::InvalidReplacement);
+        }
+        regex::RegexBuilder::new(source)
+            .size_limit(256 * 1024)
+            .build()
+            .map_err(|_| LensError::InvalidReplacement)
+    }
+}
+
+impl Lens for RegexReplaceLens {
+    fn signature(&self) -> LensSignature {
+        ReplaceLens.signature()
+    }
+
+    fn version(&self) -> &'static str {
+        "2"
+    }
+
+    fn execute(
+        &self,
+        input: ValueNode,
+        args: Vec<ValueNode>,
+        kwargs: HashMap<String, ValueNode>,
+        _ctx: &LensContext,
+    ) -> LensResult<ValueNode> {
+        let ValueNode::String(text) = input else {
+            return Err(LensError::InvalidReplacement);
+        };
+        let (ValueNode::String(source), ValueNode::String(replacement)) =
+            replace_arguments(&args, kwargs.len(), |key| kwargs.get(key))?
+        else {
+            return Err(LensError::InvalidReplacement);
+        };
+        let pattern = Self::pattern(source)?;
+        let mut out = String::new();
+        let mut offset = 0;
+        let mut growth_left = 1024 * 1024_usize;
+        for found in pattern.find_iter(&text) {
+            growth_left = growth_left
+                .checked_sub(replacement.len().saturating_sub(found.len()))
+                .ok_or(LensError::InvalidReplacement)?;
+            out.push_str(&text[offset..found.start()]);
+            out.push_str(replacement);
+            offset = found.end();
+        }
+        if offset == 0 {
+            return Ok(ValueNode::String(text));
+        }
+        out.push_str(&text[offset..]);
+        Ok(ValueNode::String(out))
+    }
+}
+
 /// indent(size) - Add indentation to each line
 pub struct IndentLens;
 

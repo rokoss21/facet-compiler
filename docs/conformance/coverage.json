@@ -1,4 +1,19 @@
 {
+  "1b21bea9c8383b4a": {
+    "tests": [
+      "replace_boundary_tests::replace_version_tracks_behavior_without_changing_archived_editions",
+      "replace_boundary_tests::edition_selection_preserves_an_explicit_host_registration"
+    ]
+  },
+  "39b9c814f6f566f2": {
+    "tests": [
+      "replace_boundary_tests::preview_replace_matches_utf8_and_never_expands_replacement_text",
+      "replace_boundary_tests::preview_replace_rejects_unsafe_patterns_and_excessive_growth",
+      "replace_boundary_tests::preview_replace_is_consistent_in_variables_messages_layout_and_tests",
+      "replace_boundary_tests::invalid_preview_patterns_fail_closed_in_all_execution_paths",
+      "replace_boundary_tests::preview_validates_known_patterns_at_build_and_runtime_values_before_use"
+    ]
+  },
   "e8dad435c26d6da3": {
     "tests": [
       "gas_boundary_tests::registered_lenses_have_signatures_versions_and_repeatable_costs",

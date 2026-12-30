@@ -85,16 +85,7 @@ pub(crate) fn compile_contract(
     engine.execute(&mut exec_ctx)?;
 
     let effective_budget = effective_layout_budget(&resolved, budget);
-    let lens_registry = LensRegistry::new();
-    let sections = doc_to_sections(
-        &resolved,
-        &exec_ctx.variables,
-        &lens_registry,
-        &mut exec_ctx.gas,
-    )?;
-    let box_model = TokenBoxModel::new(effective_budget);
-    let allocation =
-        box_model.allocate_with_gas(sections, &lens_registry, execution_mode, &mut exec_ctx.gas)?;
+    let allocation = allocate_messages(&resolved, &mut exec_ctx, effective_budget)?;
 
     let renderer = Renderer::new();
     let render_output = renderer.render_with_trace(
@@ -366,6 +357,20 @@ pub(super) fn json_to_value_node(value: &serde_json::Value) -> Result<ValueNode>
             ValueNode::Map(out)
         }
     })
+}
+
+pub(super) fn allocate_messages(
+    doc: &FacetDocument,
+    ctx: &mut ExecutionContext,
+    budget: usize,
+) -> Result<fct_engine::AllocationResult> {
+    let sections = doc_to_sections(doc, &ctx.variables, &ctx.lens_registry, &mut ctx.gas)?;
+    Ok(TokenBoxModel::new(budget).allocate_with_gas(
+        sections,
+        &ctx.lens_registry,
+        ctx.mode,
+        &mut ctx.gas,
+    )?)
 }
 
 fn doc_to_sections(

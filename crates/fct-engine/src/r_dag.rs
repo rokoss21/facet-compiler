@@ -417,8 +417,8 @@ impl RDagEngine {
 
     /// Execute graph and compute all variables
     pub fn execute(&self, ctx: &mut ExecutionContext) -> EngineResult<()> {
-        // Get topological order
         let order = self.graph.topological_sort()?;
+        ctx.lens_registry.select_edition(self.edition);
 
         // Execute nodes in order
         for node_name in order {
@@ -772,9 +772,7 @@ impl RDagEngine {
             // Execute lens
             current_value = lens
                 .execute(current_value, evaluated_args, evaluated_kwargs, &lens_ctx)
-                .map_err(|e| EngineError::LensExecutionFailed {
-                    message: format!("Lens '{}' failed: {}", lens_call.name, e),
-                })?;
+                .map_err(|e| crate::errors::lens_failure(&lens_call.name, e))?;
 
             if let Some(key) = cache_key {
                 ctx.set_lens_cache_entry(key, current_value.clone());

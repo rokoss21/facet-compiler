@@ -710,6 +710,7 @@ version = "0.1.0"
 dependencies = [
  "fct-ast",
  "md5",
+ "regex",
  "serde",
  "serde_json",
  "sha2",

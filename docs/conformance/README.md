@@ -158,6 +158,20 @@ Callers composing phases directly should pass the same `GasContext` to
 The standalone convenience methods create a fresh default meter (10000)
 per call. They do not share a request-wide budget across independent calls.
 
+[Replacement regressions](../../tests/replace_boundary_tests.rs) pair a
+behavior change with a lens version change (§9.1) and exercise the host's
+§9.9 regex boundary. The built-in `replace` uses literal v1 for 2.1.3 and
+alpha.1 through alpha.10, restricted v2 for alpha.11. See the
+[limits and migration example](../08-lenses.md). The selected registry is
+shared by reactive compute, message evaluation and layout. Native hosts
+that bypass the R-DAG should select the edition explicitly; host-registered
+implementations are not certified by testing built-ins.
+
+The version tests cover this migration, not automatic detection of future
+behavior changes. §9.8 remains open: local trust checks and specific
+compression examples are not a proof of totality or idempotence of
+arbitrary composed strategies.
+
 ## Risk and paired cases
 
 [Risk inventory](risk.json) assigns each extracted ID to exactly one group:
@@ -234,7 +248,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **231** mapped statements. `--baseline`
+or identical critical pairs and fewer than **233** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

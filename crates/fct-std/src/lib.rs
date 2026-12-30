@@ -16,6 +16,9 @@ pub enum LensError {
     #[error("Argument error: {message}")]
     ArgumentError { message: String },
 
+    #[error("invalid replace arguments, pattern or expansion limit")]
+    InvalidReplacement,
+
     #[error("Execution error: {message}")]
     ExecutionError { message: String },
 }
@@ -150,8 +153,8 @@ pub use lenses::{
     },
     map::{KeysLens, ValuesLens},
     string::{
-        CapitalizeLens, IndentLens, LowercaseLens, ReplaceLens, ReverseLens, SplitLens,
-        SubstringLens, TrimLens, UppercaseLens,
+        validate_replace_call, CapitalizeLens, IndentLens, LowercaseLens, ReplaceLens, ReverseLens,
+        SplitLens, SubstringLens, TrimLens, UppercaseLens,
     },
     utility::{
         DefaultLens, HashLens, JsonLens, JsonParseLens, TemplateLens, UrlDecodeLens, UrlEncodeLens,
@@ -165,12 +168,14 @@ pub use lenses::{
 /// Registry holding all available lenses
 pub struct LensRegistry {
     lenses: HashMap<String, Box<dyn Lens>>,
+    custom_replace: bool,
 }
 
 impl LensRegistry {
     pub fn new() -> Self {
         let mut registry = Self {
             lenses: HashMap::new(),
+            custom_replace: false,
         };
 
         // Register string lenses
@@ -178,7 +183,7 @@ impl LensRegistry {
         registry.register(Box::new(LowercaseLens));
         registry.register(Box::new(UppercaseLens));
         registry.register(Box::new(SplitLens));
-        registry.register(Box::new(ReplaceLens));
+        registry.select_edition(fct_ast::Edition::Legacy);
         registry.register(Box::new(IndentLens));
         registry.register(Box::new(CapitalizeLens));
         registry.register(Box::new(ReverseLens));
@@ -218,8 +223,22 @@ impl LensRegistry {
         registry
     }
 
+    /// Bind built-ins to the resolved entry edition, preserving host registrations.
+    pub fn select_edition(&mut self, edition: fct_ast::Edition) {
+        if !self.custom_replace {
+            let replacement: Box<dyn Lens> = match edition {
+                fct_ast::Edition::Preview => Box::new(lenses::string::RegexReplaceLens),
+                _ => Box::new(ReplaceLens),
+            };
+            self.lenses.insert("replace".into(), replacement);
+        }
+    }
+
     pub fn register(&mut self, lens: Box<dyn Lens>) {
         let sig = lens.signature();
+        if sig.name == "replace" {
+            self.custom_replace = true;
+        }
         self.lenses.insert(sig.name, lens);
     }
 

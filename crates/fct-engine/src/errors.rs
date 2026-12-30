@@ -117,4 +117,15 @@ pub enum EngineError {
     ExecutionError { message: String },
 }
 
+pub(crate) fn lens_failure(name: &str, error: fct_std::LensError) -> EngineError {
+    match error {
+        fct_std::LensError::InvalidReplacement => EngineError::ConstraintViolation {
+            message: error.to_string(),
+        },
+        _ => EngineError::LensExecutionFailed {
+            message: format!("Lens '{name}' failed: {error}"),
+        },
+    }
+}
+
 pub type EngineResult<T> = Result<T, EngineError>;

@@ -11,6 +11,7 @@ serde_json = { version = "1.0", default-features = false, features = ["std"] }
 urlencoding = "2.1"
 md5 = "0.7"
 sha2 = "0.10"
+regex = { workspace = true }
 
 [features]
 wasm = []

@@ -5,14 +5,10 @@
 
 use anyhow::{Context, Result};
 use console::style;
-use fct_ast::{BodyNode, FacetDocument, FacetNode, OrderedMap, ScalarValue, ValueNode};
-use fct_engine::{
-    count_facet_units_in_value, derive_message_section_id, AllocationResult, ExecutionContext,
-    ExecutionMode, RDagEngine, Section, TokenBoxModel,
-};
+use fct_ast::{BodyNode, FacetDocument, FacetNode, OrderedMap, ValueNode};
+use fct_engine::{AllocationResult, ExecutionContext, ExecutionMode, RDagEngine};
 use fct_render::{effective_policy_json_for_document, policy_hash_for_document};
 use fct_resolver::{Resolver, ResolverConfig};
-use fct_std::LensRegistry;
 use fct_validator::TypeChecker;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -125,13 +121,7 @@ pub fn execute_inspect(
     engine.execute(&mut exec_ctx)?;
 
     let dag_view = build_dag_view(&resolved)?;
-    let sections = doc_to_sections(&resolved, &exec_ctx.variables)?;
-    let allocation = TokenBoxModel::new(budget).allocate_with_gas(
-        sections,
-        &LensRegistry::new(),
-        mode,
-        &mut exec_ctx.gas,
-    )?;
+    let allocation = super::run::allocate_messages(&resolved, &mut exec_ctx, budget)?;
     let layout_view = build_layout_view(budget, &allocation);
 
     let ast_view = serde_json::to_value(&resolved)?;
@@ -314,204 +304,6 @@ fn dedupe_preserve_order(items: Vec<String>) -> Vec<String> {
 
 fn base_var_name(var_ref: &str) -> &str {
     var_ref.split('.').next().unwrap_or(var_ref)
-}
-
-fn doc_to_sections(
-    doc: &FacetDocument,
-    computed_vars: &HashMap<String, ValueNode>,
-) -> Result<Vec<Section>> {
-    let mut sections = Vec::new();
-    let mut system_count = 0usize;
-    let mut user_count = 0usize;
-    let mut assistant_count = 0usize;
-
-    for node in &doc.blocks {
-        let (role, ordinal, block) = match node {
-            FacetNode::System(b) => {
-                system_count += 1;
-                ("system", system_count, b)
-            }
-            FacetNode::User(b) => {
-                user_count += 1;
-                ("user", user_count, b)
-            }
-            FacetNode::Assistant(b) => {
-                assistant_count += 1;
-                ("assistant", assistant_count, b)
-            }
-            _ => continue,
-        };
-
-        if !should_emit_message_block(block, computed_vars)? {
-            continue;
-        }
-
-        let mut id = derive_message_section_id(role, ordinal);
-        let mut priority = 500;
-        let mut min = 0usize;
-        let mut grow = 0.0f64;
-        let mut shrink = 0.0f64;
-        let mut strategy = None;
-        let mut content = None;
-
-        for body in &block.body {
-            let BodyNode::KeyValue(kv) = body else {
-                continue;
-            };
-            match kv.key.as_str() {
-                "content" => content = Some(resolve_message_value(&kv.value, computed_vars)?),
-                "id" => {
-                    if let ValueNode::String(v) = &kv.value {
-                        id = v.clone();
-                    }
-                }
-                "priority" => {
-                    if let Some(v) = as_i32(&kv.value) {
-                        priority = v;
-                    }
-                }
-                "min" => {
-                    if let Some(v) = as_usize(&kv.value) {
-                        min = v;
-                    }
-                }
-                "grow" => {
-                    if let Some(v) = as_f64(&kv.value) {
-                        grow = v;
-                    }
-                }
-                "shrink" => {
-                    if let Some(v) = as_f64(&kv.value) {
-                        shrink = v;
-                    }
-                }
-                "strategy" => {
-                    if let ValueNode::Pipeline(p) = &kv.value {
-                        strategy = Some(p.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let content = content.unwrap_or_else(|| ValueNode::String(String::new()));
-        let base_size = count_facet_units_in_value(&content);
-        let mut section = Section::new(id, content, base_size)
-            .with_role(role)
-            .with_priority(priority)
-            .with_limits(min, grow, shrink);
-        if let Some(strategy_pipeline) = strategy {
-            section = section.with_strategy(strategy_pipeline);
-        }
-        sections.push(section);
-    }
-
-    Ok(sections)
-}
-
-fn as_i32(v: &ValueNode) -> Option<i32> {
-    match v {
-        ValueNode::Scalar(ScalarValue::Int(i)) => i32::try_from(*i).ok(),
-        _ => None,
-    }
-}
-
-fn as_usize(v: &ValueNode) -> Option<usize> {
-    match v {
-        ValueNode::Scalar(ScalarValue::Int(i)) if *i >= 0 => usize::try_from(*i).ok(),
-        _ => None,
-    }
-}
-
-fn as_f64(v: &ValueNode) -> Option<f64> {
-    match v {
-        ValueNode::Scalar(ScalarValue::Int(i)) => Some(*i as f64),
-        ValueNode::Scalar(ScalarValue::Float(f)) => Some(*f),
-        _ => None,
-    }
-}
-
-fn should_emit_message_block(
-    block: &fct_ast::FacetBlock,
-    computed_vars: &HashMap<String, ValueNode>,
-) -> Result<bool> {
-    let Some(when_value) = block.attributes.get("when") else {
-        return Ok(true);
-    };
-
-    match when_value {
-        ValueNode::Scalar(ScalarValue::Bool(v)) => Ok(*v),
-        ValueNode::Variable(var_ref) => match resolve_variable_ref(var_ref, computed_vars)? {
-            ValueNode::Scalar(ScalarValue::Bool(v)) => Ok(v),
-            _ => Err(anyhow::anyhow!(
-                "F451: Type mismatch: 'when' must evaluate to bool"
-            )),
-        },
-        _ => Err(anyhow::anyhow!(
-            "F451: Type mismatch: 'when' must be bool or variable reference"
-        )),
-    }
-}
-
-fn resolve_message_value(
-    value: &ValueNode,
-    computed_vars: &HashMap<String, ValueNode>,
-) -> Result<ValueNode> {
-    match value {
-        ValueNode::Variable(var_ref) => resolve_variable_ref(var_ref, computed_vars),
-        ValueNode::List(items) => {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                out.push(resolve_message_value(item, computed_vars)?);
-            }
-            Ok(ValueNode::List(out))
-        }
-        ValueNode::Map(map) => {
-            let mut out = OrderedMap::new();
-            for (k, v) in map {
-                out.insert(k.clone(), resolve_message_value(v, computed_vars)?);
-            }
-            Ok(ValueNode::Map(out))
-        }
-        ValueNode::Pipeline(_) => Err(anyhow::anyhow!(
-            "Unresolved pipeline in message content; expected computed value"
-        )),
-        ValueNode::Directive(_) => Err(anyhow::anyhow!(
-            "Unresolved directive in message content; expected computed value"
-        )),
-        _ => Ok(value.clone()),
-    }
-}
-
-fn resolve_variable_ref(
-    var_ref: &str,
-    computed_vars: &HashMap<String, ValueNode>,
-) -> Result<ValueNode> {
-    let mut parts = var_ref.split('.');
-    let base = parts.next().unwrap_or(var_ref);
-    let mut current = computed_vars
-        .get(base)
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("F401: Variable not found: {}", base))?;
-
-    for segment in parts {
-        if segment.chars().all(|c| c.is_ascii_digit()) {
-            return Err(anyhow::anyhow!(
-                "F452: Numeric indexing is not standardized in v2.1.3: {}",
-                var_ref
-            ));
-        }
-
-        current = match current {
-            ValueNode::Map(map) => map
-                .get(segment)
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("F405: Invalid variable path: {}", var_ref))?,
-            _ => return Err(anyhow::anyhow!("F405: Invalid variable path: {}", var_ref)),
-        };
-    }
-
-    Ok(current)
 }
 
 fn build_layout_view(budget: usize, allocation: &AllocationResult) -> LayoutView {
