@@ -340,6 +340,10 @@ No general secret scanner or signature verification is implied.
 
 ## Trusted dispatch
 
+Run the [guarded procurement example](../../examples/guarded-procurement/README.md)
+to compare two recorded provider dialects, a refused second reservation and a
+retry after a lost acknowledgement. The example uses no live services.
+
 **Opt-in, native Rust, FACET 2.2.0-alpha.9, Hypervisor exec.**
 [§13.13 and RFC 0015](https://github.com/rokoss21/facet-standard/tree/6563b1b9a4c426c835437dd5e8469c470823f25c/rfcs/0015-guarded-dispatch)
 add a restriction after a v1 allow. They do not add a source operator,

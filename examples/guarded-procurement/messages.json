@@ -1,0 +1,18 @@
+{
+  "type": "message",
+  "role": "assistant",
+  "stop_reason": "tool_use",
+  "content": [
+    {
+      "type": "tool_use",
+      "id": "call-1",
+      "name": "Payments__submit",
+      "input": {
+        "order_id": "demo-42",
+        "merchant": "store-1",
+        "amount_minor": 50000,
+        "currency": "USD"
+      }
+    }
+  ]
+}

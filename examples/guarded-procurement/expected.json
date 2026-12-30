@@ -1,0 +1,18 @@
+[
+  ["allow","succeeded",1,25000,["allowed"]],
+  ["wrong_type","invalid_arguments",0,75000,[]],
+  ["hidden_tool","unknown_tool_call",0,75000,[]],
+  ["wrong_merchant","F454",0,75000,["F454"]],
+  ["over_limit","F454",0,75000,["F454"]],
+  ["aggregate","insufficient_budget",1,25000,["allowed","allowed"]],
+  ["changed_amount","F455",0,75000,["F455"]],
+  ["not_granted","F454",0,75000,["F454"]],
+  ["missing_state","F455",0,75000,["F455"]],
+  ["schema_failure","invalid_result",1,25000,["allowed"]],
+  ["restart","duplicate_operation",1,25000,["allowed","allowed"]],
+  ["handler_failure","handler_failed",1,25000,["allowed"]],
+  ["invalid_tail","invalid_arguments",0,75000,[]],
+  ["unconfirmed","F454",0,75000,["F454"]],
+  ["lost_ack","unknown",1,25000,["allowed"]],
+  ["retry_unknown","duplicate_operation",1,25000,["allowed","allowed"]]
+]

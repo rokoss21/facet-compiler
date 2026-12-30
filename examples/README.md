@@ -8,6 +8,9 @@ Separate preview fixture: [attempt receipt](replay/attempt.json) and
 [sanitized result](replay/result.json) for the [offline replay walkthrough](../docs/06-cli.md#offline-replay).
 These are not FACET 2.1.3 language examples.
 
+For the 2.2.0-alpha.9 **native preview**, run [guarded procurement](guarded-procurement/README.md)
+offline against two recorded provider formats. It is separate from the stable suite.
+
 ## Quick Start
 
 ```bash

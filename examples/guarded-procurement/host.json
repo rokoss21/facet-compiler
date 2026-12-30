@@ -1,0 +1,143 @@
+{
+  "host_profile_id": "procurement.offline.v1",
+  "snapshot": {
+    "actor_id": "buyer",
+    "tenant_id": "team-a",
+    "environment": "sandbox",
+    "registry_id": "mock-v1",
+    "observed_at": 42,
+    "state_version": "v7",
+    "state": {
+      "order_id": "demo-42",
+      "owner": "buyer",
+      "tenant": "team-a",
+      "confirmed": true,
+      "merchants": [
+        "store-1",
+        "store-2"
+      ],
+      "available_minor": 75000,
+      "blocked": false
+    }
+  },
+  "state_types": {
+    "order_id": "string",
+    "owner": "string",
+    "tenant": "string",
+    "confirmed": "bool",
+    "merchants": "list<string>",
+    "available_minor": "int",
+    "blocked": "bool",
+    "optional_check": "bool"
+  },
+  "args": {
+    "order_id": "demo-42",
+    "merchant": "store-1",
+    "amount_minor": 50000,
+    "currency": "USD"
+  },
+  "policy": {
+    "all": [
+      {
+        "eq": [
+          {
+            "ref": "host.environment"
+          },
+          "sandbox"
+        ]
+      },
+      {
+        "eq": [
+          {
+            "ref": "host.actor_id"
+          },
+          {
+            "ref": "state.owner"
+          }
+        ]
+      },
+      {
+        "eq": [
+          {
+            "ref": "host.tenant_id"
+          },
+          {
+            "ref": "state.tenant"
+          }
+        ]
+      },
+      {
+        "eq": [
+          {
+            "ref": "args.order_id"
+          },
+          {
+            "ref": "state.order_id"
+          }
+        ]
+      },
+      {
+        "eq": [
+          {
+            "ref": "args.currency"
+          },
+          "USD"
+        ]
+      },
+      {
+        "lt": [
+          0,
+          {
+            "ref": "args.amount_minor"
+          }
+        ]
+      },
+      {
+        "lte": [
+          {
+            "ref": "args.amount_minor"
+          },
+          50000
+        ]
+      },
+      {
+        "lte": [
+          {
+            "ref": "args.amount_minor"
+          },
+          {
+            "ref": "state.available_minor"
+          }
+        ]
+      },
+      {
+        "in": [
+          {
+            "ref": "args.merchant"
+          },
+          {
+            "ref": "state.merchants"
+          }
+        ]
+      },
+      {
+        "not": {
+          "eq": [
+            {
+              "ref": "state.blocked"
+            },
+            true
+          ]
+        }
+      },
+      {
+        "eq": [
+          {
+            "ref": "state.confirmed"
+          },
+          true
+        ]
+      }
+    ]
+  }
+}

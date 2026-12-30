@@ -1,0 +1,21 @@
+{
+  "choices": [
+    {
+      "finish_reason": "tool_calls",
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "call-1",
+            "function": {
+              "name": "Payments__submit",
+              "arguments": "{\"order_id\":\"demo-42\",\"merchant\":\"store-1\",\"amount_minor\":50000,\"currency\":\"USD\"}"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

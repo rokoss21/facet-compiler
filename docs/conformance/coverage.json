@@ -6,7 +6,8 @@
       "agent_loop_tests::preview_preflights_the_whole_turn_and_checks_the_return_before_continuation",
       "guarded_dispatch_tests::whole_turn_preflight_rejects_bad_tail_before_host_authorization",
       "guarded_dispatch_tests::batch_reads_live_balance_and_keeps_the_committed_prefix",
-      "guarded_dispatch_tests::guarded_turn_stops_on_uncertainty_and_rejects_detached_snapshots"
+      "guarded_dispatch_tests::guarded_turn_stops_on_uncertainty_and_rejects_detached_snapshots",
+      "guarded_procurement_tests::both_dialects_match_the_matrix_and_preserve_unknown_attempts"
     ],
     "positive": "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
     "negative": "guarded_dispatch_tests::base_denial_pure_and_missing_evidence_stop_before_entry",
@@ -178,6 +179,7 @@
   },
   "fc349bec095c2242": {
     "tests": [
+      "guarded_procurement_tests::anchored_replay_shares_operation_identity_but_not_wire_evidence",
       "attempt_replay_tests::replay_is_anchored_deterministic_and_never_dispatches",
       "attempt_replay_tests::replay_rejects_wrong_state_head_and_result_including_missing_and_extra",
       "attempt_replay_tests::interrupted_dispatch_replays_only_the_prefix_then_recovery_marks_unknown"

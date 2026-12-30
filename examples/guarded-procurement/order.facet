@@ -1,0 +1,20 @@
+@meta
+  facet_version: "2.2.0-alpha.9"
+
+@interface Payments
+  fn submit(order_id: string, merchant: string, amount_minor: int, currency: string) -> string (effect="payment")
+  fn refund(order_id: string) -> string (effect="payment")
+
+@system
+  tools: [$Payments]
+  content: "Submit the confirmed fixture order only."
+
+@user
+  content: "Request the synthetic purchase."
+
+@policy
+  deny:
+    - {id: "private", op: "tool_expose", name: "Payments.refund"}
+  allow:
+    - {id: "expose", op: "tool_expose", name: "Payments.submit"}
+    - {id: "submit", op: "tool_call", name: "Payments.submit", effect: "payment"}
