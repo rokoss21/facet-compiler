@@ -124,7 +124,10 @@ pub fn execute_inspect(
     let allocation = super::run::allocate_messages(&resolved, &mut exec_ctx, budget)?;
     let layout_view = build_layout_view(budget, &allocation);
 
-    let ast_view = serde_json::to_value(&resolved)?;
+    let mut ast_view = serde_json::to_value(&resolved)?;
+    let syntax = fct_parser::parse_document_located(&phase1.resolved_source_form)
+        .map_err(anyhow::Error::msg)?;
+    ast_view["syntax"] = serde_json::to_value(syntax)?;
     let policy_view = serde_json::json!({
         "policy_hash": policy_hash_for_document(&resolved)?,
         "effective_policy": effective_policy_json_for_document(&resolved)?,

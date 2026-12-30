@@ -73,10 +73,16 @@ python3 scripts/extract_requirements.py \
 
 [Source form regressions](../../tests/source_form_tests.rs) exercise §§3–7 in
 Rust. They check normalized byte ranges, strings and scalar kinds, attribute
-atoms, ordered AST entries, repeated blocks and keyed overlays. Existing
-spans use normalized UTF-8 offsets and character columns. **Open §6 gap:**
-inline values such as scalars and variable paths are still stored without
-individual source ranges. The full AST inventory is not marked covered.
+atoms, ordered AST entries, repeated blocks and keyed overlays.
+
+[Located AST tests](../../tests/located_ast_tests.rs) check §6 against normalized
+source slices, including repeated literals, nested key kinds, policy lists,
+variable path segments, input defaults and individual lens arguments. The
+Rust API `fct_parser::parse_document_located` keeps import directives in a
+single module. [Inspect](../06-cli.md#inspect) uses that same parser on the
+expanded source for `ast.syntax`; the existing `ast.blocks` remains the
+merged execution view. The two views are tested in 2.1.3 and alpha.12.
+This is not a file-to-file source map or a record of runtime input values.
 
 The [Core comparison](../../conformance/second_impl/check_portable_core.py)
 checks the Rust CLI and independent Python Core on the same alpha.10, alpha.11 and
@@ -116,8 +122,8 @@ does not permit its invocation.
 [Policy source tests](../../tests/policy_source_tests.rs) check quoted keys
 in inline and block rules, including escaped identifiers, skipped conditions
 and both sides of import overrides. Rust checks nested entries before reducing
-them to plain ordered maps. This enforces the source restriction, not full
-§6 provenance: decoded maps supplied directly by a host carry no source spelling.
+them to plain ordered maps. Source spans apply to FACET syntax only:
+decoded maps supplied directly by a host carry no source spelling.
 
 The same suite changes locale settings, time zone, home, working directory,
 an environment flag and a local file. The request objects and Appendix F
@@ -348,7 +354,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **259** mapped statements. `--baseline`
+or identical critical pairs and fewer than **260** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

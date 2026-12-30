@@ -1,8 +1,8 @@
 use crate::error::{ParseResult, SpanInput};
+use fct_ast::source::{DirectiveNode, KeyValueNode, LensCallNode, ListItemNode, PipelineNode};
 use fct_ast::{
-    BodyNode, DirectiveNode, FacetBlock, FacetDocument, FacetNode, FunctionSignature, KeyValueNode,
-    LensCallNode, ListItemNode, MapKeyKind, OrderedMap, Parameter, PipelineNode, ScalarValue, Span,
-    TypeNode, ValueNode,
+    source as syntax, BodyNode, FacetBlock, FacetDocument, FacetNode, FunctionSignature,
+    MapKeyKind, OrderedMap, Parameter, ScalarValue, Span, TypeNode, ValueNode, VarRefNode,
 };
 use nom::{
     branch::alt,
@@ -489,7 +489,8 @@ fn parse_media_constraints(input: SpanInput, image: bool) -> ParseResult<TypeNod
 
 // --- Value Parsers ---
 
-fn variable_ref(input: SpanInput) -> ParseResult<String> {
+fn variable_ref(input: SpanInput) -> ParseResult<VarRefNode> {
+    let start = input;
     let (input, _) = char('$')(input)?;
     let (input, parts) = separated_list1(char('.'), identifier)(input)?;
     if input
@@ -506,8 +507,15 @@ fn variable_ref(input: SpanInput) -> ParseResult<String> {
             )],
         }));
     }
-    let name = parts.join(".");
-    Ok((input, name))
+    let mut parts = parts.into_iter();
+    Ok((
+        input,
+        VarRefNode {
+            name: parts.next().expect("separated_list1 requires a name"),
+            path_segments: parts.collect(),
+            span: span_between(start, input),
+        },
+    ))
 }
 
 // Directives like @input(...)
@@ -532,7 +540,10 @@ fn directive(input: SpanInput) -> ParseResult<DirectiveNode> {
 fn lens_args(
     input: SpanInput,
     depth: usize,
-) -> ParseResult<(Vec<ValueNode>, OrderedMap<String, ValueNode>)> {
+) -> ParseResult<(
+    Vec<syntax::ValueNode>,
+    OrderedMap<String, syntax::ValueNode>,
+)> {
     let (mut input, _) = space0(input)?;
     let mut positional = Vec::new();
     let mut named = OrderedMap::new();
@@ -608,7 +619,8 @@ fn inline_separator(input: SpanInput) -> ParseResult<()> {
     }))
 }
 
-fn list_literal(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
+fn list_literal(input: SpanInput, depth: usize) -> ParseResult<syntax::ValueNode> {
+    let start = input;
     let (input, _) = char('[')(input)?;
     let (input, _) = inline_space(input)?;
     let (input, items) = separated_list0(
@@ -625,10 +637,17 @@ fn list_literal(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
         }));
     }
     let (input, _) = char(']')(input)?;
-    Ok((input, ValueNode::List(items)))
+    Ok((
+        input,
+        syntax::ValueNode::List {
+            items,
+            span: span_between(start, input),
+        },
+    ))
 }
 
-fn map_literal(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
+fn map_literal(input: SpanInput, depth: usize) -> ParseResult<syntax::ValueNode> {
+    let start = input;
     let (input, _) = char('{')(input)?;
     let (input, _) = inline_space(input)?;
     let (input, entries) = separated_list0(
@@ -646,12 +665,16 @@ fn map_literal(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
     }
     let (input, _) = char('}')(input)?;
 
-    let mut map = OrderedMap::new();
-    for (key, kind, value) in entries {
-        check_nested_key(kind, input)?;
-        map.insert(key, value);
+    for entry in &entries {
+        check_nested_key(entry.key_kind, input)?;
     }
-    Ok((input, ValueNode::Map(map)))
+    Ok((
+        input,
+        syntax::ValueNode::Map {
+            entries,
+            span: span_between(start, input),
+        },
+    ))
 }
 
 fn attribute_string_literal(input: SpanInput) -> ParseResult<String> {
@@ -668,15 +691,41 @@ fn interpolation_error(input: SpanInput) -> nom::Err<nom::error::VerboseError<Sp
     })
 }
 
-fn parse_attribute_atom(input: SpanInput) -> ParseResult<ValueNode> {
+fn parse_attribute_atom(input: SpanInput) -> ParseResult<syntax::ValueNode> {
     if input.fragment().starts_with("{{") || input.fragment().starts_with("}}") {
         return Err(interpolation_error(input));
     }
-    alt((
-        map(scalar_value, ValueNode::Scalar),
-        map(attribute_string_literal, ValueNode::String),
-        map(variable_ref, ValueNode::Variable),
-    ))(input)
+    atom(input, attribute_string_literal)
+}
+
+fn atom(
+    input: SpanInput,
+    string: fn(SpanInput) -> ParseResult<String>,
+) -> ParseResult<syntax::ValueNode> {
+    let start = input;
+    match input.fragment().as_bytes().first() {
+        Some(b'$') => map(variable_ref, syntax::ValueNode::Variable)(input),
+        Some(b'"') => {
+            let (rest, value) = string(input)?;
+            Ok((
+                rest,
+                syntax::ValueNode::String {
+                    value,
+                    span: span_between(start, rest),
+                },
+            ))
+        }
+        _ => {
+            let (rest, value) = scalar_value(input)?;
+            Ok((
+                rest,
+                syntax::ValueNode::Scalar {
+                    value,
+                    span: span_between(start, rest),
+                },
+            ))
+        }
+    }
 }
 
 // Helper to match only horizontal whitespace (spaces and tabs, NOT newlines)
@@ -684,12 +733,12 @@ fn horizontal_space(input: SpanInput) -> ParseResult<SpanInput> {
     take_while(|c| c == ' ' || c == '\t')(input)
 }
 
-fn parse_value(input: SpanInput) -> ParseResult<ValueNode> {
+fn parse_value(input: SpanInput) -> ParseResult<syntax::ValueNode> {
     parse_value_at(input, 0)
 }
 
 // Bound recursive values, not the number of sequential pipeline steps.
-fn parse_value_at(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
+fn parse_value_at(input: SpanInput, depth: usize) -> ParseResult<syntax::ValueNode> {
     if depth > 24 {
         return Err(nom::Err::Failure(nom::error::VerboseError {
             errors: vec![(
@@ -702,12 +751,8 @@ fn parse_value_at(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
     let (input, base) = match input.fragment().as_bytes().first() {
         Some(b'{') => map_literal(input, depth)?,
         Some(b'[') => list_literal(input, depth)?,
-        _ => alt((
-            map(scalar_value, ValueNode::Scalar),
-            map(string_literal, ValueNode::String),
-            map(variable_ref, ValueNode::Variable),
-            map(directive, ValueNode::Directive),
-        ))(input)?,
+        Some(b'@') => map(directive, syntax::ValueNode::Directive)(input)?,
+        _ => atom(input, string_literal)?,
     };
 
     // Optionally parse a pipeline tail
@@ -722,7 +767,7 @@ fn parse_value_at(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
     } else {
         Ok((
             input,
-            ValueNode::Pipeline(PipelineNode {
+            syntax::ValueNode::Pipeline(PipelineNode {
                 initial: Box::new(base),
                 lenses,
                 span: span_between(start, input),
@@ -774,14 +819,14 @@ fn list_item(input: SpanInput) -> ParseResult<ListItemNode> {
     ))
 }
 
-fn body_line(input: SpanInput) -> ParseResult<BodyNode> {
+fn body_line(input: SpanInput) -> ParseResult<syntax::BodyNode> {
     alt((
-        map(key_value, BodyNode::KeyValue),
-        map(list_item, BodyNode::ListItem),
+        map(key_value, syntax::BodyNode::KeyValue),
+        map(list_item, syntax::BodyNode::ListItem),
     ))(input)
 }
 
-fn attributes(input: SpanInput) -> ParseResult<OrderedMap<String, ValueNode>> {
+fn attributes(input: SpanInput) -> ParseResult<OrderedMap<String, syntax::ValueNode>> {
     delimited(
         char('('),
         map(
@@ -795,7 +840,7 @@ fn attributes(input: SpanInput) -> ParseResult<OrderedMap<String, ValueNode>> {
     )(input)
 }
 
-// ValueNode::Map stores only decoded names. Check §12.1 before folding
+// The execution tree stores only decoded names. Check §12.1 before folding
 // entries, since a duplicate or a later import can erase the offending key.
 fn check_nested_key(
     kind: MapKeyKind,
@@ -812,20 +857,26 @@ fn check_nested_key(
     Ok(())
 }
 
-fn map_key_value_pair(
-    input: SpanInput,
-    depth: usize,
-) -> ParseResult<(String, MapKeyKind, ValueNode)> {
+fn map_key_value_pair(input: SpanInput, depth: usize) -> ParseResult<KeyValueNode> {
+    let start = input;
     let (input, (key, kind)) = map_key(input)?;
     let (input, _) = space0(input)?;
     let (input, _) = alt((char(':'), char('=')))(input)?;
     let (input, _) = space0(input)?;
     let (input, value) = parse_value_at(input, depth)?;
-    Ok((input, (key, kind, value)))
+    Ok((
+        input,
+        KeyValueNode {
+            key,
+            key_kind: kind,
+            value,
+            span: span_between(start, input),
+        },
+    ))
 }
 
 // Helper for attributes where key MUST be identifier
-fn attribute_key_value_pair(input: SpanInput) -> ParseResult<(String, ValueNode)> {
+fn attribute_key_value_pair(input: SpanInput) -> ParseResult<(String, syntax::ValueNode)> {
     let (input, key) = identifier(input)?;
     let (input, _) = space0(input)?;
     let (input, _) = alt((char(':'), char('=')))(input)?;
@@ -834,7 +885,7 @@ fn attribute_key_value_pair(input: SpanInput) -> ParseResult<(String, ValueNode)
     Ok((input, (key, value)))
 }
 
-fn block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNode>> {
+fn block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<syntax::BodyNode>> {
     move |input: SpanInput| block_body_at(input, level)
 }
 
@@ -843,7 +894,7 @@ fn block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNode>> 
 /// §5.1: facet bodies are maps in block form and may contain nested maps and
 /// lists. A key whose value is empty opens a nested block one level deeper,
 /// which is itself a map or a list depending on the lines it contains (§5.2).
-fn block_body_at(mut input: SpanInput, level: usize) -> ParseResult<Vec<BodyNode>> {
+fn block_body_at(mut input: SpanInput, level: usize) -> ParseResult<Vec<syntax::BodyNode>> {
     let mut nodes = Vec::new();
 
     loop {
@@ -890,7 +941,7 @@ fn block_body_at(mut input: SpanInput, level: usize) -> ParseResult<Vec<BodyNode
 
     if level > 1 {
         for node in &nodes {
-            if let BodyNode::KeyValue(kv) = node {
+            if let syntax::BodyNode::KeyValue(kv) = node {
                 check_nested_key(kv.key_kind, input)?;
             }
         }
@@ -912,13 +963,13 @@ fn line_end(input: SpanInput) -> ParseResult<SpanInput> {
 ///
 /// The first pair sits on the `-` line and the remaining pairs are indented one
 /// level deeper. Returns `None` when the line is not such an item.
-fn block_map_list_item(input: SpanInput, level: usize) -> ParseResult<Option<BodyNode>> {
+fn block_map_list_item(input: SpanInput, level: usize) -> ParseResult<Option<syntax::BodyNode>> {
     let start = input;
 
     let Ok((after_dash, _)) = list_item_dash(input) else {
         return Ok((input, None));
     };
-    let (after_pair, (key, kind, value)) = match map_key_value_pair(after_dash, 0) {
+    let (after_pair, first) = match map_key_value_pair(after_dash, 0) {
         Ok(pair) => pair,
         Err(nom::Err::Error(_)) => return Ok((input, None)),
         Err(err) => return Err(err),
@@ -926,26 +977,29 @@ fn block_map_list_item(input: SpanInput, level: usize) -> ParseResult<Option<Bod
     let Ok((after_eol, _)) = line_end(after_pair) else {
         return Ok((input, None));
     };
-    check_nested_key(kind, after_dash)?;
+    check_nested_key(first.key_kind, after_dash)?;
 
     let (after_nested, nested) = block_body_at(after_eol, level + 1)?;
 
-    let mut map = OrderedMap::new();
-    map.insert(key, value);
-    for node in &nested {
+    let mut entries = vec![first];
+    for node in nested {
         match node {
-            BodyNode::KeyValue(kv) => {
-                map.insert(kv.key.clone(), kv.value.clone());
-            }
+            syntax::BodyNode::KeyValue(kv) => entries.push(kv),
             // A bare list item cannot continue a map item.
-            BodyNode::ListItem(_) => return Ok((input, None)),
+            syntax::BodyNode::ListItem(_) => return Ok((input, None)),
         }
     }
 
     Ok((
         after_nested,
-        Some(BodyNode::ListItem(ListItemNode {
-            value: ValueNode::Map(map),
+        Some(syntax::BodyNode::ListItem(ListItemNode {
+            value: syntax::ValueNode::Map {
+                span: Span {
+                    end: entries.last().unwrap().span.end,
+                    ..span_between(after_dash, after_pair)
+                },
+                entries,
+            },
             span: span_between(start, after_nested),
         })),
     ))
@@ -963,7 +1017,7 @@ fn nested_block_header(input: SpanInput) -> ParseResult<(String, MapKeyKind)> {
 ///
 /// Returns `None` when the line is not a nested-block opener, so the caller can
 /// fall back to an ordinary inline line.
-fn nested_block_entry(input: SpanInput, level: usize) -> ParseResult<Option<BodyNode>> {
+fn nested_block_entry(input: SpanInput, level: usize) -> ParseResult<Option<syntax::BodyNode>> {
     let start = input;
 
     let Ok((after_header, (key, key_kind))) = nested_block_header(input) else {
@@ -979,57 +1033,55 @@ fn nested_block_entry(input: SpanInput, level: usize) -> ParseResult<Option<Body
 
     Ok((
         after_nested,
-        Some(BodyNode::KeyValue(KeyValueNode {
+        Some(syntax::BodyNode::KeyValue(KeyValueNode {
             key,
             key_kind,
-            value: body_nodes_to_value(&nested),
+            value: body_nodes_to_value(nested, span_between(after_header, after_nested)),
             span: span_between(start, after_nested),
         })),
     ))
 }
 
-fn body_nodes_to_value(body: &[BodyNode]) -> ValueNode {
-    let has_kv = body.iter().any(|n| matches!(n, BodyNode::KeyValue(_)));
-    let has_list = body.iter().any(|n| matches!(n, BodyNode::ListItem(_)));
-
-    match (has_kv, has_list) {
-        (true, false) => {
-            let mut map = OrderedMap::new();
-            for node in body {
-                if let BodyNode::KeyValue(kv) = node {
-                    map.insert(kv.key.clone(), kv.value.clone());
-                }
-            }
-            ValueNode::Map(map)
+fn body_nodes_to_value(body: Vec<syntax::BodyNode>, empty: Span) -> syntax::ValueNode {
+    let span = |node: &syntax::BodyNode| match node {
+        syntax::BodyNode::KeyValue(kv) => kv.span.clone(),
+        syntax::BodyNode::ListItem(item) => item.span.clone(),
+    };
+    let mut range = body.first().map(span).unwrap_or(empty);
+    if let Some(last) = body.last() {
+        range.end = span(last).end;
+    }
+    let mut entries = Vec::new();
+    let mut items = Vec::new();
+    for node in body {
+        match node {
+            syntax::BodyNode::KeyValue(kv) => entries.push(kv),
+            syntax::BodyNode::ListItem(item) => items.push(item.value),
         }
-        (false, true) => {
-            let mut items = Vec::new();
-            for node in body {
-                if let BodyNode::ListItem(item) = node {
-                    items.push(item.value.clone());
-                }
-            }
-            ValueNode::List(items)
+    }
+    if !items.is_empty() {
+        let list = syntax::ValueNode::List {
+            items,
+            span: range.clone(),
+        };
+        if entries.is_empty() {
+            return list;
         }
-        (true, true) => {
-            let mut map = OrderedMap::new();
-            let mut items = Vec::new();
-            for node in body {
-                match node {
-                    BodyNode::KeyValue(kv) => {
-                        map.insert(kv.key.clone(), kv.value.clone());
-                    }
-                    BodyNode::ListItem(item) => items.push(item.value.clone()),
-                }
-            }
-            map.insert("__items".to_string(), ValueNode::List(items));
-            ValueNode::Map(map)
-        }
-        (false, false) => ValueNode::Map(OrderedMap::new()),
+        // Preserve the existing lowering of mixed legacy bodies.
+        entries.push(KeyValueNode {
+            key: "__items".into(),
+            key_kind: MapKeyKind::Identifier,
+            value: list,
+            span: range.clone(),
+        });
+    }
+    syntax::ValueNode::Map {
+        entries,
+        span: range,
     }
 }
 
-fn test_block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNode>> {
+fn test_block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<syntax::BodyNode>> {
     move |mut input: SpanInput| {
         let mut sections = Vec::new();
 
@@ -1037,7 +1089,6 @@ fn test_block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNo
             let (after_empty, _) = empty_lines(input)?;
             input = after_empty;
 
-            let section_start = input;
             let (after_indent, _) = match indentation(level)(input) {
                 Ok(ok) => ok,
                 Err(_) => break,
@@ -1053,7 +1104,10 @@ fn test_block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNo
                     "assert" => assert_section_body(level + 1)(after_eol)?,
                     _ => block_body(level + 1)(after_eol)?,
                 };
-                (after_nested, body_nodes_to_value(&nested_body))
+                (
+                    after_nested,
+                    body_nodes_to_value(nested_body, span_between(after_eol, after_nested)),
+                )
             } else {
                 let (after_value, value) = parse_value(after_colon)?;
                 let (after_value, _) = space0(after_value)?;
@@ -1061,11 +1115,11 @@ fn test_block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNo
                 (after_value, value)
             };
 
-            sections.push(BodyNode::KeyValue(KeyValueNode {
+            sections.push(syntax::BodyNode::KeyValue(KeyValueNode {
                 key,
                 key_kind: MapKeyKind::Identifier,
                 value,
-                span: span_between(section_start, next_input),
+                span: span_between(after_indent, next_input),
             }));
             input = next_input;
         }
@@ -1085,7 +1139,7 @@ fn list_item_dash(input: SpanInput) -> ParseResult<SpanInput> {
 /// so a list item here is the raw remainder of the line rather than an atom. A
 /// quoted item is still accepted and unquoted, which keeps documents written
 /// against the stricter earlier behaviour working unchanged.
-fn assert_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNode>> {
+fn assert_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<syntax::BodyNode>> {
     move |mut input: SpanInput| {
         let mut items = Vec::new();
 
@@ -1113,16 +1167,20 @@ fn assert_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<Bo
                 }
             };
 
-            let (next_input, text) = match string_literal(after_dash) {
+            let (next_input, text, span) = match string_literal(after_dash) {
                 Ok((rest, quoted)) => {
+                    let span = span_between(after_dash, rest);
                     let (rest, _) = space0(rest)?;
                     let (rest, _) = eol(rest)?;
-                    (rest, quoted)
+                    (rest, quoted, span)
                 }
                 Err(_) => {
                     let (rest, raw) = take_while(|c| c != '\n' && c != '\r')(after_dash)?;
                     let (rest, _) = eol(rest)?;
-                    (rest, raw.fragment().trim_end().to_string())
+                    let text = raw.fragment().trim_end();
+                    let mut span = span_between(after_dash, rest);
+                    span.end = span.start + text.len();
+                    (rest, text.to_string(), span)
                 }
             };
 
@@ -1131,8 +1189,8 @@ fn assert_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<Bo
                 break;
             }
 
-            items.push(BodyNode::ListItem(ListItemNode {
-                value: ValueNode::String(text),
+            items.push(syntax::BodyNode::ListItem(ListItemNode {
+                value: syntax::ValueNode::String { value: text, span },
                 span: span_between(item_start, next_input),
             }));
             input = next_input;
@@ -1160,7 +1218,7 @@ fn mock_key(input: SpanInput) -> ParseResult<String> {
     Ok((rest, key))
 }
 
-fn mock_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNode>> {
+fn mock_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<syntax::BodyNode>> {
     move |mut input: SpanInput| {
         let mut entries = Vec::new();
 
@@ -1168,7 +1226,6 @@ fn mock_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<Body
             let (after_empty, _) = empty_lines(input)?;
             input = after_empty;
 
-            let row_start = input;
             let (after_indent, _) = match indentation(level)(input) {
                 Ok(ok) => ok,
                 Err(_) => break,
@@ -1181,11 +1238,15 @@ fn mock_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<Body
             let (after_value, _) = space0(after_value)?;
             let (next_input, _) = eol(after_value)?;
 
-            entries.push(BodyNode::KeyValue(KeyValueNode {
+            entries.push(syntax::BodyNode::KeyValue(KeyValueNode {
                 key,
-                key_kind: MapKeyKind::Identifier,
+                key_kind: if after_indent.fragment().starts_with('"') {
+                    MapKeyKind::String
+                } else {
+                    MapKeyKind::Identifier
+                },
                 value,
-                span: span_between(row_start, next_input),
+                span: span_between(after_indent, next_input),
             }));
             input = next_input;
         }
@@ -1240,7 +1301,7 @@ fn interface_fn(level: usize) -> impl Fn(SpanInput) -> ParseResult<FunctionSigna
             .as_ref()
             .and_then(|attrs| attrs.get("effect"))
             .and_then(|v| match v {
-                ValueNode::String(s) => Some(s.clone()),
+                syntax::ValueNode::String { value, .. } => Some(value.clone()),
                 _ => None,
             });
         let (input, _) = eol(input)?;
@@ -1264,7 +1325,7 @@ fn interface_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<Functio
 
 // --- Block Parsing ---
 
-fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
+fn facet_block(input: SpanInput, level: usize) -> ParseResult<syntax::FacetNode> {
     let start_pos = input;
     let (input, _) = char('@')(input)?;
     let (input, name) = facet_or_lens_name(input)?;
@@ -1279,7 +1340,7 @@ fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
 
         // Extract path string (validation happens in TypeChecker)
         let path = match path_value {
-            ValueNode::String(s) => s,
+            syntax::ValueNode::String { value, .. } => value,
             _ => {
                 // For non-string imports, use empty string and let validator catch it
                 String::new()
@@ -1287,12 +1348,12 @@ fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
         };
 
         let span = span_between(start_pos, input);
-        let node = FacetNode::Import(fct_ast::ImportNode { path, span });
+        let node = syntax::FacetNode::Import(fct_ast::ImportNode { path, span });
 
         return Ok((input, node));
     }
 
-    // Special-case @interface Name (functions parsing TBD)
+    // Special-case @interface Name
     if name == "interface" {
         let (input, iface_name) = identifier(input)?;
         let (input, _) = space0(input)?;
@@ -1300,7 +1361,7 @@ fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
         let (input, functions) = interface_body(level + 1)(input)?;
 
         let span = span_between(start_pos, input);
-        let node = FacetNode::Interface(fct_ast::InterfaceNode {
+        let node = syntax::FacetNode::Interface(fct_ast::InterfaceNode {
             name: iface_name,
             functions,
             span,
@@ -1317,7 +1378,13 @@ fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
             (next, attrs)
         } else if let Ok((next, test_name)) = string_literal(input) {
             let mut attrs = OrderedMap::new();
-            attrs.insert("name".to_string(), ValueNode::String(test_name));
+            attrs.insert(
+                "name".to_string(),
+                syntax::ValueNode::String {
+                    value: test_name,
+                    span: span_between(input, next),
+                },
+            );
             (next, attrs)
         } else {
             (input, OrderedMap::new())
@@ -1340,101 +1407,34 @@ fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
     };
 
     let span = span_between(start_pos, input);
-    let node = match name.as_str() {
-        "system" => FacetNode::System(FacetBlock {
-            name: name.clone(),
-            attributes: parsed_attributes.clone(),
-            body,
-            span,
-        }),
-        "user" => FacetNode::User(FacetBlock {
-            name: name.clone(),
-            attributes: parsed_attributes.clone(),
-            body,
-            span,
-        }),
-        "assistant" => FacetNode::Assistant(FacetBlock {
-            name: name.clone(),
-            attributes: parsed_attributes.clone(),
-            body,
-            span,
-        }),
-        "vars" => FacetNode::Vars(FacetBlock {
-            name: name.clone(),
-            attributes: parsed_attributes.clone(),
-            body,
-            span,
-        }),
-        "var_types" => FacetNode::VarTypes(FacetBlock {
-            name: name.clone(),
-            attributes: parsed_attributes.clone(),
-            body,
-            span,
-        }),
-        "context" => FacetNode::Context(FacetBlock {
-            name: name.clone(),
-            attributes: parsed_attributes.clone(),
-            body,
-            span,
-        }),
-        "policy" => FacetNode::Policy(FacetBlock {
-            name: name.clone(),
-            attributes: parsed_attributes.clone(),
-            body,
-            span,
-        }),
-        "test" => {
-            // Parse test block content
-            let test_name = parsed_attributes
-                .get("name")
-                .and_then(|v| {
-                    if let ValueNode::String(s) = v {
-                        Some(s.as_str())
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or("unnamed test");
-
-            // Parse vars section
-            let vars = parse_test_vars(&body);
-
-            // Parse input section
-            let input = parse_test_input(&body);
-
-            // Parse mock section
-            let mocks = parse_test_mocks(&body);
-
-            // Parse assert section
-            let assertions = parse_test_assertions(&body);
-
-            FacetNode::Test(fct_ast::TestBlock {
-                name: test_name.to_string(),
-                vars,
-                input,
-                mocks,
-                assertions,
-                body: Vec::new(), // Test blocks don't have regular body
-                span,
-            })
-        }
-        "meta" => FacetNode::Meta(FacetBlock {
+    if !matches!(
+        name.as_str(),
+        "system"
+            | "user"
+            | "assistant"
+            | "vars"
+            | "var_types"
+            | "context"
+            | "policy"
+            | "test"
+            | "meta"
+    ) {
+        return Err(nom::Err::Failure(nom::error::VerboseError {
+            errors: vec![(
+                start_pos,
+                nom::error::VerboseErrorKind::Context("F452: unknown facet cardinality"),
+            )],
+        }));
+    }
+    Ok((
+        input,
+        syntax::FacetNode::Block(syntax::FacetBlock {
             name,
             attributes: parsed_attributes,
             body,
             span,
         }),
-        _ => {
-            return Err(nom::Err::Failure(nom::error::VerboseError {
-                errors: vec![(
-                    start_pos,
-                    nom::error::VerboseErrorKind::Context("F452: unknown facet cardinality"),
-                )],
-            }))
-        }
-    };
-
-    Ok((input, node))
+    ))
 }
 
 pub fn normalize_source(input: &str) -> String {
@@ -1448,7 +1448,55 @@ pub fn compute_document_hash(input: &str) -> String {
     format!("{:x}", hash)
 }
 
+fn lower_block(node: syntax::FacetNode) -> FacetNode {
+    let block: FacetBlock = match node {
+        syntax::FacetNode::Import(import) => return FacetNode::Import(import),
+        syntax::FacetNode::Interface(interface) => return FacetNode::Interface(interface),
+        syntax::FacetNode::Block(block) => block.into(),
+    };
+    match block.name.as_str() {
+        "system" => FacetNode::System(block),
+        "user" => FacetNode::User(block),
+        "assistant" => FacetNode::Assistant(block),
+        "vars" => FacetNode::Vars(block),
+        "var_types" => FacetNode::VarTypes(block),
+        "context" => FacetNode::Context(block),
+        "policy" => FacetNode::Policy(block),
+        "meta" => FacetNode::Meta(block),
+        "test" => {
+            let name = match block.attributes.get("name") {
+                Some(ValueNode::String(s)) => s.clone(),
+                _ => "unnamed test".into(),
+            };
+            FacetNode::Test(fct_ast::TestBlock {
+                name,
+                vars: parse_test_vars(&block.body),
+                input: parse_test_input(&block.body),
+                mocks: parse_test_mocks(&block.body),
+                assertions: parse_test_assertions(&block.body),
+                body: Vec::new(),
+                span: block.span,
+            })
+        }
+        _ => unreachable!("facet_block rejects unknown facets"),
+    }
+}
+
 pub fn parse_document(input: &str) -> Result<FacetDocument, String> {
+    let (blocks, span) = parse_blocks(input, lower_block)?;
+    Ok(FacetDocument { blocks, span })
+}
+
+/// Return the pre-merge syntax tree with byte spans into normalize_source(input).
+pub fn parse_document_located(input: &str) -> Result<syntax::FacetDocument, String> {
+    let (blocks, span) = parse_blocks(input, std::convert::identity)?;
+    Ok(syntax::FacetDocument { blocks, span })
+}
+
+fn parse_blocks<T>(
+    input: &str,
+    project: fn(syntax::FacetNode) -> T,
+) -> Result<(Vec<T>, Span), String> {
     let normalized = normalize_source(input);
 
     // Reject tabs per spec (F002)
@@ -1479,7 +1527,7 @@ pub fn parse_document(input: &str) -> Result<FacetDocument, String> {
     let span_input = SpanInput::new(&normalized);
 
     // Top level blocks have indentation 0
-    let parser = many0(preceded(empty_lines, |i| facet_block(i, 0)));
+    let parser = many0(preceded(empty_lines, map(|i| facet_block(i, 0), project)));
 
     let (rest, blocks) =
         all_consuming(terminated(parser, empty_lines))(span_input).map_err(|e| {
@@ -1501,10 +1549,7 @@ pub fn parse_document(input: &str) -> Result<FacetDocument, String> {
             format!("F003: Unclosed delimiter: {:?}", e)
         })?;
 
-    Ok(FacetDocument {
-        blocks,
-        span: span_between(span_input, rest),
-    })
+    Ok((blocks, span_between(span_input, rest)))
 }
 
 pub fn parse_document_bytes(input: &[u8]) -> Result<FacetDocument, String> {

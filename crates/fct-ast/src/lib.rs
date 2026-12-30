@@ -406,6 +406,7 @@ impl FunctionSignature {
 
 // Export type system and lens signature system
 pub mod lens_signatures;
+pub mod source;
 pub mod types;
 
 pub use lens_signatures::{LensSignature, LensSignatureProvider, LensSignatureRegistry};

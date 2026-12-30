@@ -1,4 +1,14 @@
 {
+  "685ed2fcf30f7396": {
+    "tests": [
+      "located_ast_tests::normalized_spans_distinguish_repeated_literals_keys_and_paths",
+      "located_ast_tests::import_input_pipeline_and_each_argument_have_their_own_range",
+      "located_ast_tests::policy_lists_retain_block_and_inline_entry_order",
+      "located_ast_tests::located_parser_does_not_bypass_source_restrictions",
+      "located_ast_tests::inspect_exposes_expanded_source_without_changing_merged_blocks"
+    ],
+    "note": "The parser produces a located source tree before lowering. Inspect reports expanded pre-merge spans separately from the effective execution blocks in both editions."
+  },
   "416d6123d6968e0e": {
     "tests": [
       "evidence_tests::exposure_vectors_bind_policy_to_request_and_decision_in_both_modes",

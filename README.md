@@ -90,6 +90,7 @@ directory if you need to keep previous artifacts. See [error codes](./docs/12-er
 | Compile literal messages without running lenses or layout | [Portable Core](./docs/06-cli.md#portable-core) for alpha.10 through alpha.12 |
 | Assemble a request from retrieved excerpts | [Retrieval example](./docs/05-examples-guide.md) with typed runtime input |
 | Declare tools and control their exposure | [Interfaces and policy](./examples/spec/06_interfaces_policy.facet) |
+| Trace a value to its source before and after overrides | [Inspect the syntax tree and merged blocks](./docs/06-cli.md#inspect) |
 | Test contracts without a provider | [Isolated tests](./docs/09-testing.md) and [example suite](./examples/spec/08_test_suite.facet) |
 | Replay a recorded conversation | [Agent loop](./docs/19-agent-loop.md) and [adapter profiles](./docs/20-adapters.md) |
 | Investigate failures without retrying a tool | [Offline replay](./docs/06-cli.md#offline-replay), [checkpoints](./docs/19-agent-loop.md#run-checkpoints) and [private evidence](./docs/06-cli.md#private-evidence) |

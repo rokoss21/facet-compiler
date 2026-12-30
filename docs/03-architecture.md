@@ -58,7 +58,12 @@ Not standardized by FACET:
 ## Core Data Objects
 
 - **Resolved Source Form**: normalized, imports expanded.
-- **Resolved AST**: ordered maps/lists with spans.
+- **Source AST** (§6): ordered occurrences, including nested entries and
+  the spans of individual expressions. In [inspect](./06-cli.md#inspect)
+  these refer to the Resolved Source Form, before merging.
+- **Resolved AST** (§7): effective blocks after merging. An override replaces
+  a value without moving the original key. The compact execution tree does
+  not carry the full source tree into rendered messages or tool arguments.
 - **Effective Policy Object**: merged + validated `@policy`.
 - **Canonical JSON**: provider-agnostic request context.
 - **Execution Artifact** (Hypervisor): guard decisions + hash-chain provenance.

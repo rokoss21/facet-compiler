@@ -76,7 +76,10 @@ fn observed_order_matches_inspect_after_import_and_forward_override() {
                 String::from_utf8_lossy(&result.stderr)
             );
             let view: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-            assert_eq!(view["ast"], serde_json::to_value(&snapshot).unwrap());
+            let mut ast = view["ast"].clone();
+            let syntax = ast.as_object_mut().unwrap().remove("syntax").unwrap();
+            assert!(syntax["blocks"].is_array());
+            assert_eq!(ast, serde_json::to_value(&snapshot).unwrap());
             assert_eq!(
                 view["dag"]["nodes"],
                 serde_json::json!([

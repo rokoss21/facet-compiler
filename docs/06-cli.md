@@ -154,12 +154,27 @@ For alpha.12, inspect `metadata.policy_version` (string `"2"`) and
 facet-fct inspect --input file.facet --ast ast.json --dag dag.json --layout layout.json --policy policy.json
 ```
 
+Read the `--ast` file directly, or the `ast` object on stdout when no output
+files are requested. It has two complementary views:
+
+| Field | Question it answers |
+|---|---|
+| `syntax.blocks` | Where did each occurrence come from? Imports are expanded in place; earlier values are still visible. |
+| `blocks` | Which blocks and values survived the merge? This is the existing compact execution view. |
+
+For example, if an import defines `z` before `a` and the entry file overrides
+`z`, look for both definitions in `syntax.blocks`. In the merged `@vars` body,
+`z` still comes first and has the later value. Use **syntax** spans to slice
+the normalized (NFC, LF), import-expanded UTF-8 source: `start` is a zero-based
+byte offset and `end` is exclusive. Lines and character columns start at one.
+Do not index the entry file or a UTF-16 string with these byte offsets.
+
 The review compiler uses the same message evaluation and section defaults
 as `run`, including `when`, nested local lenses and layout strategies.
 For the same preview size, pass the contract's effective layout budget to
 `inspect --budget` (default 4096). Inspection does not accept runtime input
 files and uses a fixed 10000 gas limit. It does not execute external tools.
-Treat exported views as private: they can contain contract data.
+Treat exported views as private: they can include overridden values as well as active contract data.
 
 ## `test`
 

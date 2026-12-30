@@ -193,7 +193,8 @@ class SpecSyncTests(unittest.TestCase):
     def test_backlog_has_stable_ids_categories_and_full_text(self):
         result = self.coverage("--list-uncovered")
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("[other] 685ed2fcf30f7396  6 (MUST) Implementations MUST produce an AST with at least:", result.stdout)
+        self.assertIn("[other] 9326eb5865c36a71  20 (SHOULD) A standard implementation SHOULD provide:", result.stdout)
+        self.assertNotIn("685ed2fcf30f7396", result.stdout)
         self.assertNotIn("33695f3dfae67133", result.stdout)
         self.assertNotIn("560efd3b725b6046", result.stdout)
         self.assertNotIn("2782554ab62437f5", result.stdout)
