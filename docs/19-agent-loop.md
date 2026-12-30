@@ -186,7 +186,7 @@ summary fields:
 call preflight or continuation rendering (`request`, `transport`, `response`,
 `preflight`, `continuation`). The fixed kinds are `refused`, `incomplete`,
 `schema_failed`, `transport_failed`, `cancelled`, `provider_failed`,
-`malformed` and `unsupported`. Unknown status text is never echoed. No
+`malformed`, `context_budget` and `unsupported`. Unknown status text is never echoed. No
 contract repair, implicit retries or third turn follow a failure. A scripted
 answer with neither calls nor nonempty text is malformed, not completion.
 
@@ -256,9 +256,10 @@ journal as a retry permit or a substitute for the operation ledger.
 
 - `F455` means the guard could not decide or record the decision. A known
   policy denial is `F454`. Neither grants permission to call the handler.
-- The original Canonical JSON is unchanged. Native history is separate;
-  the host does not yet recompile or budget subsequent exchanges. The
-  Appendix F chain records guard decisions, not tool results or delivery.
+- The original Canonical JSON is unchanged. Recorded provider sessions
+  [rebuild each request within budget](20-adapters.md#continuation-budget)
+  without rerunning handlers. Scripted turns do not generate native history.
+  Appendix F records guard decisions, not tool results or delivery.
 - `ScriptedClient` and `RecordedProviderClient` are offline clients. The latter
   supports OpenAI-compatible and native Anthropic Messages recordings, but
   neither makes network calls. See [Provider adapters](20-adapters.md).

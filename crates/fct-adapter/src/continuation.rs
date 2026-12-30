@@ -1,6 +1,6 @@
 //! RFC 0004: offline continuation state. No I/O, policy decisions or tool execution.
 use crate::{AdapterError, AdapterResult, CanonicalToolCall, ProviderAdapter, ProviderTurn};
-use fct_render::CanonicalPayload;
+use fct_render::{count_facet_units, CanonicalPayload, Content, ContentItem};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -116,6 +116,43 @@ impl TurnEnvelope {
         })
     }
 }
+
+// The rendered base has already been packed. Keep it and all subsequent
+// exchanges intact; never truncate a correlation ID, signature or result.
+fn remaining_budget(base: &CanonicalPayload) -> AdapterResult<usize> {
+    let mut left = base.metadata.budget_units;
+    let mut charge = |s: &str| -> AdapterResult<()> {
+        left = left
+            .checked_sub(count_facet_units(s))
+            .ok_or(AdapterError::ContextBudget)?;
+        Ok(())
+    };
+    for message in &base.messages {
+        match &message.content {
+            Content::Text(s) => charge(s)?,
+            Content::Items(items) => {
+                for item in items {
+                    let ContentItem::Text { text } = item else {
+                        return Err(unsupported("unmapped media"));
+                    };
+                    // Same as phase 4 for {type:"text", text:<value>}.
+                    for part in ["type", "text", "text", text.as_str()] {
+                        charge(part)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(left)
+}
+
+fn charge_message(left: usize, message: &Value) -> AdapterResult<usize> {
+    let compact =
+        serde_json::to_string(message).map_err(|_| unsupported("unrepresentable continuation"))?;
+    left.checked_sub(count_facet_units(&compact))
+        .ok_or(AdapterError::ContextBudget)
+}
+
 enum State {
     Ready,
     Pending { assistant: Value, ids: Vec<String> },
@@ -128,6 +165,9 @@ pub struct ToolSession {
     adapter: Box<dyn ProviderAdapter>,
     profile: TurnProfile,
     canonical: CanonicalPayload,
+    base_request: Value,
+    history: Vec<Value>,
+    remaining: usize,
     request: Value,
     seen: HashSet<String>,
     state: State,
@@ -153,16 +193,35 @@ impl ToolSession {
             adapter,
             profile,
             canonical: base.clone(),
+            base_request: request.clone(),
+            history: vec![],
+            remaining: remaining_budget(base)?,
             request,
             seen: HashSet::new(),
             state: State::Ready,
         })
     }
 
+    fn render_base(&self) -> AdapterResult<Value> {
+        if self.adapter.turn_profile() != Some(self.profile)
+            || self.adapter.provider_id() != self.canonical.metadata.target_provider_id
+        {
+            return Err(unsupported("session provider changed"));
+        }
+        let base = self.adapter.render_request(&self.canonical)?;
+        if base != self.base_request {
+            return Err(unsupported("session model or base changed"));
+        }
+        Ok(base)
+    }
+
     /// Provider-bound content, not a loggable or portable transcript.
     pub fn request(&self) -> AdapterResult<&Value> {
         match self.state {
-            State::Ready => Ok(&self.request),
+            State::Ready => {
+                self.render_base()?;
+                Ok(&self.request)
+            }
             _ => Err(unsupported("session is not ready for a request")),
         }
     }
@@ -175,6 +234,7 @@ impl ToolSession {
         ) {
             return Err(unsupported("unexpected assistant turn"));
         }
+        self.render_base()?;
         let envelope = self.adapter.parse_turn(&self.canonical, raw)?;
         let turn = envelope.projection();
         if turn.tool_calls.is_empty() {
@@ -191,6 +251,7 @@ impl ToolSession {
             ids.push(id.to_owned());
         }
         let assistant = envelope.into_native(self.profile)?;
+        self.remaining = charge_message(self.remaining, &assistant)?;
         self.state = State::Pending { assistant, ids };
         Ok(turn)
     }
@@ -208,14 +269,22 @@ impl ToolSession {
             .iter()
             .map(|r| r.native(self.profile))
             .collect::<AdapterResult<Vec<_>>>()?;
-        let messages = self.request["messages"]
+        let mut exchange = vec![assistant];
+        match self.profile {
+            TurnProfile::Chat => exchange.extend(results),
+            TurnProfile::Messages => exchange.push(json!({"role":"user","content":results})),
+        }
+        let remaining = exchange[1..]
+            .iter()
+            .try_fold(self.remaining, charge_message)?;
+        let mut next = self.render_base()?;
+        let messages = next["messages"]
             .as_array_mut()
             .ok_or_else(|| unsupported("missing message array"))?;
-        messages.push(assistant);
-        match self.profile {
-            TurnProfile::Chat => messages.extend(results),
-            TurnProfile::Messages => messages.push(json!({"role":"user","content":results})),
-        }
+        messages.extend(self.history.iter().chain(&exchange).cloned());
+        self.history.extend(exchange);
+        self.remaining = remaining;
+        self.request = next;
         self.state = State::Ready;
         Ok(())
     }

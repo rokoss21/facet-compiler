@@ -295,6 +295,49 @@ fn a_bad_second_scripted_turn_does_not_erase_a_valid_return() {
 }
 
 #[test]
+fn oversize_history_keeps_the_committed_result_and_never_runs_the_next_turn() {
+    let call = |id: &str| {
+        json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant",
+        "tool_calls":[{"id":id,"type":"function","function":{"name":"Stock__reserve","arguments":"{\"units\":1}"}}]}}]})
+    };
+    let script = json!({"responses":[call("first"),call("second")],"tool_results":{"Stock.reserve":"x".repeat(750)}});
+    for (budget, stage, expected) in [(32, "response", 0), (512, "continuation", 1)] {
+        let source = format!("@context\n  budget: {budget}\n{SOURCE}");
+        let mut heads = vec![];
+        for _ in 0..2 {
+            let dir = tempdir().unwrap();
+            let out = run(
+                dir.path(),
+                &source,
+                script.clone(),
+                &["--exec", "--provider", "openai-compat"],
+            );
+            assert!(!out.status.success());
+            let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(summary["turns"], 1);
+            assert_eq!(summary["dispatch_count"], expected);
+            assert_eq!(summary["provider_error"], "context_budget_exceeded");
+            assert_eq!(
+                summary["provider_failure"],
+                json!({"stage":stage,"kind":"context_budget"})
+            );
+            let recovered = report(&dir.path().join("run.jsonl"));
+            assert_eq!(recovered["stop"], "provider_rejected");
+            assert_eq!(
+                recovered["returns"],
+                if expected == 1 {
+                    json!(["validated_result"])
+                } else {
+                    json!([])
+                }
+            );
+            heads.push(recovered["journal_head"].clone());
+        }
+        assert_eq!(heads[0], heads[1]);
+    }
+}
+
+#[test]
 fn invalid_transport_injection_cannot_start_a_run() {
     for (turn, options) in [
         (1, vec!["--exec"]),

@@ -52,6 +52,9 @@ pub enum AdapterError {
 
     #[error("unsupported provider request: {0}")]
     UnsupportedRequest(String),
+
+    #[error("recorded context budget exceeded")]
+    ContextBudget,
 }
 
 pub type AdapterResult<T> = Result<T, AdapterError>;
@@ -78,6 +81,7 @@ impl AdapterError {
             Self::UnknownToolCall(_) => "unknown_tool_call",
             Self::MalformedResponse(_) => "malformed_response",
             Self::UnsupportedRequest(_) => "unsupported_request",
+            Self::ContextBudget => "context_budget_exceeded",
         }
     }
 }

@@ -140,6 +140,34 @@ Protected blocks are retained unchanged, not authenticated by FACET.
 Run `cargo test --test turn_envelope_tests` to compare both next requests
 against the same two-call recording and check invalid reply batches.
 
+## Continuation budget
+
+The offline host rebuilds each next request from the unchanged §18 base
+and complete validated exchanges in chronological order. It checks the
+target, dialect and rendered base (including model) before exposing a
+request, accepting a response or committing replies. To change targets,
+start a fresh session without the old provider's protected history.
+
+The host uses `metadata.budget_units` as its ceiling. It charges the
+already packed base message content using phase 4 units. A text item in a
+list includes the `type` and `text` keys and their values. For the native
+history it charges the sum of FACET Units of each additional compact JSON
+message, including role, IDs, arguments, protected blocks and tagged
+results. Normalization is only for measurement. The actual blocks are not
+edited. Tool definitions and top-level request options are not message
+content. This conservative host rule is not a change to §11, a transport
+size cap or a model token estimate.
+
+At the exact limit the whole exchange fits. Otherwise the session stops
+with `context_budget_exceeded` rather than dropping instructions, calls or
+replies. An assistant call message that cannot fit is rejected before
+dispatch. A result that cannot fit stops the next request **after** the
+handler ran. The CLI records the earlier guard decision and, with a journal,
+the observed return status. It never retries or truncates the exchange.
+
+Run `cargo test --locked --offline --test turn_envelope_tests --test run_checkpoint_tests`
+to check both wire formats and the journal boundary.
+
 ## What is not here yet
 
 - **No HTTP or streaming.** The adapter translates; carrying bytes and
@@ -148,8 +176,8 @@ against the same two-call recording and check invalid reply batches.
   between multiple system messages. This mapping is experimental, not a
   claim of one-to-one message equivalence.
 - Both profiles cover offline client tools only. Canonical media, server
-  tools and unsupported assistant blocks are rejected. The host does not
-  yet recompile or budget the growing native history.
+  tools and unsupported assistant blocks are rejected. There is no lossy
+  history compression or cross-model conversion.
 - JSON-object parsing is not full Appendix D argument or result validation.
   The host must enforce the declared schema and side-effect policy at dispatch.
 - `target_provider_id` does not enter the provenance hash chain: Appendix F.4

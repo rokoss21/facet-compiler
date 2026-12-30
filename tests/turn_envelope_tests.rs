@@ -71,6 +71,142 @@ fn both_next_requests_match_the_entire_rfc_suffix_without_modifying_the_base() {
 }
 
 #[test]
+fn both_dialects_charge_complete_exchanges_and_close_on_overflow() {
+    let v = vectors();
+    let replies: Vec<ToolReply> = serde_json::from_value(v["results"].clone()).unwrap();
+    for client in v["clients"].as_array().unwrap() {
+        let tail = client["tail"].as_array().unwrap();
+        let base_units =
+            "Only report available stock.Keep product codes unchanged.Check A and B.".len();
+        let assistant = serde_json::to_vec(&tail[0]).unwrap().len();
+        let full = base_units
+            + tail
+                .iter()
+                .map(|m| serde_json::to_vec(m).unwrap().len())
+                .sum::<usize>();
+        let bounded = |budget| {
+            let (adapter, mut base) = setup(client);
+            base.metadata.budget_units = budget;
+            ToolSession::new(adapter, &base)
+        };
+        assert!(matches!(
+            bounded(base_units - 1),
+            Err(fct_adapter::AdapterError::ContextBudget)
+        ));
+        let mut early = bounded(base_units + assistant - 1).unwrap();
+        assert!(matches!(
+            early.accept(&client["response"]),
+            Err(fct_adapter::AdapterError::ContextBudget)
+        ));
+        assert!(early.request().is_err());
+        let mut late = bounded(full - 1).unwrap();
+        late.accept(&client["response"]).unwrap();
+        assert!(matches!(
+            late.finish(&replies),
+            Err(fct_adapter::AdapterError::ContextBudget)
+        ));
+        assert!(late.request().is_err());
+        assert!(late.finish(&replies).is_err());
+        let mut exact = bounded(full).unwrap();
+        let mut expected = exact.request().unwrap().clone();
+        expected["messages"]
+            .as_array_mut()
+            .unwrap()
+            .extend(tail.iter().cloned());
+        exact.accept(&client["response"]).unwrap();
+        exact.finish(&replies).unwrap();
+        assert_eq!(
+            serde_json::to_vec(exact.request().unwrap()).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
+        let raw = client["response"]
+            .to_string()
+            .replace("c1", "a1")
+            .replace("c2", "b2");
+        assert!(matches!(
+            exact.accept(&serde_json::from_str(&raw).unwrap()),
+            Err(fct_adapter::AdapterError::ContextBudget)
+        ));
+        assert!(exact.request().is_err());
+    }
+}
+
+#[test]
+fn normalized_text_items_charge_keys_and_values_without_changing_text() {
+    use fct_render::{Content, ContentItem};
+    for client in vectors()["clients"].as_array().unwrap() {
+        let (adapter, mut base) = setup(client);
+        base.messages.truncate(1);
+        base.messages[0].role = "user".into();
+        let text = "e\u{301}\r\n";
+        base.messages[0].content = Content::Items(vec![ContentItem::Text { text: text.into() }]);
+        base.metadata.budget_units = 15; // type + text + text + two NFC bytes and LF
+        let expected = adapter.render_request(&base).unwrap();
+        let exact = ToolSession::new(adapter, &base).unwrap();
+        assert_eq!(exact.request().unwrap(), &expected);
+        base.metadata.budget_units -= 1;
+        assert!(matches!(
+            ToolSession::new(setup(client).0, &base),
+            Err(fct_adapter::AdapterError::ContextBudget)
+        ));
+    }
+}
+
+#[test]
+fn a_changed_model_never_receives_protected_history() {
+    use fct_adapter::{AdapterResult, TurnEnvelope, TurnProfile};
+    use std::{cell::Cell, rc::Rc};
+    struct Switching {
+        adapter: Box<dyn ProviderAdapter>,
+        switched: Rc<Cell<bool>>,
+    }
+    impl ProviderAdapter for Switching {
+        fn provider_id(&self) -> &str {
+            self.adapter.provider_id()
+        }
+        fn turn_profile(&self) -> Option<TurnProfile> {
+            self.adapter.turn_profile()
+        }
+        fn render_request(&self, base: &CanonicalPayload) -> AdapterResult<Value> {
+            let mut request = self.adapter.render_request(base)?;
+            if self.switched.get() {
+                request["model"] = json!("other-model");
+            }
+            Ok(request)
+        }
+        fn parse_turn(&self, base: &CanonicalPayload, raw: &Value) -> AdapterResult<TurnEnvelope> {
+            self.adapter.parse_turn(base, raw)
+        }
+    }
+    let v = vectors();
+    let replies: Vec<ToolReply> = serde_json::from_value(v["results"].clone()).unwrap();
+    for client in v["clients"].as_array().unwrap() {
+        for before_accept in [true, false] {
+            let (adapter, base) = setup(client);
+            let switched = Rc::new(Cell::new(false));
+            let mut session = ToolSession::new(
+                Box::new(Switching {
+                    adapter,
+                    switched: switched.clone(),
+                }),
+                &base,
+            )
+            .unwrap();
+            if before_accept {
+                switched.set(true);
+                assert!(session.request().is_err());
+                assert!(session.accept(&client["response"]).is_err());
+            } else {
+                session.accept(&client["response"]).unwrap();
+                switched.set(true);
+                assert!(session.finish(&replies).is_err());
+            }
+            assert!(session.request().is_err());
+        }
+    }
+}
+
+#[test]
 fn invalid_batches_never_produce_a_partial_or_repaired_request() {
     let v = vectors();
     for client in v["clients"].as_array().unwrap() {
