@@ -16,6 +16,9 @@ categories = ["compilers", "development-tools"]
 name = "facet-fct"
 path = "src/main.rs"
 
+[features]
+streaming = ["fct-adapter/streaming"]
+
 [workspace]
 resolver = "2"
 members = [

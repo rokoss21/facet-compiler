@@ -2,6 +2,11 @@
 //!
 //! Offline Chat Completions profile, not the separate Responses protocol.
 
+#[cfg(feature = "streaming")]
+mod stream;
+#[cfg(feature = "streaming")]
+pub use stream::ChatStreamAdapter;
+
 use crate::continuation::AssistantBlock;
 use crate::{
     rejected_turn, AdapterError, AdapterResult, CanonicalToolCall, ProviderAdapter, ToolNameMap,

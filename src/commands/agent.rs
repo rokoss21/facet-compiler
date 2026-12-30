@@ -801,6 +801,21 @@ pub fn execute_agent(
                 provider_id,
             )
         }
+        #[cfg(feature = "streaming")]
+        Some("openai-chat-sse") => {
+            let adapter = fct_adapter::openai::ChatStreamAdapter::new(
+                model.context("openai-chat-sse requires the recorded model name")?,
+            );
+            let provider_id = adapter.provider_id().to_owned();
+            (
+                Box::new(RecordedProviderClient::new(
+                    Box::new(adapter),
+                    script.responses,
+                    script.transport_failure_at,
+                )),
+                provider_id,
+            )
+        }
         Some("anthropic-messages") => {
             let adapter = AnthropicMessagesAdapter::new(
                 model
@@ -818,7 +833,9 @@ pub fn execute_agent(
                 provider_id,
             )
         }
-        Some(_) => anyhow::bail!("unknown provider; available: openai-compat, anthropic-messages"),
+        #[cfg(not(feature = "streaming"))]
+        Some("openai-chat-sse") => anyhow::bail!("openai-chat-sse requires the streaming feature"),
+        Some(_) => anyhow::bail!("unknown provider; see agent --help for recorded profiles"),
     };
 
     anyhow::ensure!(

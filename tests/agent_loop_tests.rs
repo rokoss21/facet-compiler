@@ -1084,6 +1084,193 @@ fn run_provider(
     )
 }
 
+#[cfg(feature = "streaming")]
+mod streaming {
+    use super::*;
+    use serde_json::{json, Value};
+
+    const SAMPLE: &str = include_str!("../examples/agent/chat-sse.json");
+    const PROVIDER: &str = "openai-chat-sse";
+
+    fn run(id: &str, contract: &str, recording: &Value) -> (bool, Value, usize) {
+        let case = Case::new(&format!("chat_sse_{id}"), contract, &recording.to_string());
+        let (ok, summary, artifact) = run_provider(&case, PROVIDER, "execution.json");
+        let guards = events(&artifact)
+            .iter()
+            .filter(|e| e["op"] == "tool_call")
+            .count();
+        assert!(!summary.to_string().contains("SENSITIVE_SENTINEL"));
+        (ok, summary, guards)
+    }
+
+    #[test]
+    fn stream_calls_go_through_policy_and_validated_history_once() {
+        let mut script: Value = serde_json::from_str(SAMPLE).unwrap();
+        let (ok, summary, count) = run("allow", CONTRACT, &script);
+        assert!(ok, "{summary}");
+        assert_eq!(summary["dispatch_count"], 2);
+        assert_eq!(summary["target_provider_id"], "openai-chat-sse.v1");
+        assert_eq!(summary["turns"], 2);
+        assert_eq!(summary["stop"], "completed");
+        assert_eq!(count, 2);
+        let (ok, summary, count) = run("deny", CONTRACT_NO_CALL_RULE, &script);
+        assert!(!ok);
+        assert_eq!(count, 1);
+        assert_eq!(summary["dispatch_count"], 0);
+        assert_eq!(summary["stop"], "policy_denied:WeatherAPI.get_current");
+        script["responses"][1] = script["responses"][0].clone();
+        let (ok, summary, count) = run("retry", CONTRACT, &script);
+        assert!(!ok);
+        assert_eq!(summary["stop"], "provider_rejected");
+        assert_eq!(summary["dispatch_count"], 2);
+        assert_eq!(count, 2);
+    }
+
+    fn change(row: &mut Value, edit: impl FnOnce(&mut Value)) {
+        let mut chunk: Value =
+            serde_json::from_str(row["sse"].as_str().unwrap().strip_prefix("data: ").unwrap())
+                .unwrap();
+        edit(&mut chunk);
+        row["sse"] = format!("data: {chunk}\n\n").into();
+    }
+
+    #[test]
+    fn incomplete_mixed_or_ambiguous_stream_has_no_tool_event_or_entry() {
+        for id in [
+            "no_done",
+            "early_done",
+            "cut",
+            "gap",
+            "duplicate",
+            "swapped",
+            "stale",
+            "fragment",
+            "error",
+            "cancel",
+            "refuse",
+            "second_choice",
+            "bad_index",
+            "wrong_model",
+            "repeated_id",
+            "replayed_delta",
+            "unknown",
+            "bad_json",
+            "bad_schema",
+            "trailing",
+            "wrong_stop",
+            "length",
+            "raw",
+        ] {
+            let mut script: Value = serde_json::from_str(SAMPLE).unwrap();
+            let turn = &mut script["responses"][0];
+            match id {
+                "no_done" => {
+                    turn.as_array_mut().unwrap().pop();
+                }
+                "early_done" => {
+                    turn[4] = json!({"seq":5,"sse":"data: [DONE]\n\n"});
+                    turn.as_array_mut().unwrap().pop();
+                }
+                "cut" => turn[5]["sse"] = json!("data: [DONE]\n"),
+                "gap" => {
+                    turn.as_array_mut().unwrap().remove(2);
+                }
+                "duplicate" => {
+                    let copy = turn[2].clone();
+                    turn.as_array_mut().unwrap().insert(3, copy);
+                }
+                "swapped" => turn.as_array_mut().unwrap().swap(2, 3),
+                "stale" => change(&mut turn[3], |c| c["id"] = json!("new-attempt")),
+                "fragment" => change(&mut turn[2], |c| {
+                    c["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"] =
+                        json!("\"Vilnius\"")
+                }),
+                "error" => change(&mut turn[4], |c| c["error"] = json!("SENSITIVE_SENTINEL")),
+                "cancel" => change(&mut turn[4], |c| c["status"] = json!("cancelled")),
+                "refuse" => change(&mut turn[4], |c| {
+                    c["choices"][0]["delta"]["refusal"] = json!("no")
+                }),
+                "second_choice" => change(&mut turn[0], |c| {
+                    c["choices"].as_array_mut().unwrap().push(json!({}))
+                }),
+                "bad_index" => change(&mut turn[1], |c| {
+                    c["choices"][0]["delta"]["tool_calls"][0]["index"] = json!(2)
+                }),
+                "wrong_model" => change(&mut turn[1], |c| c["model"] = json!("other")),
+                "repeated_id" => change(&mut turn[1], |c| {
+                    c["choices"][0]["delta"]["tool_calls"][1]["id"] = json!("c1")
+                }),
+                "replayed_delta" => change(&mut turn[2], |c| {
+                    c["choices"][0]["delta"]["tool_calls"][0]["id"] = json!("c2")
+                }),
+                "unknown" => change(&mut turn[1], |c| {
+                    c["choices"][0]["delta"]["tool_calls"][1]["function"]["name"] =
+                        json!("SENSITIVE_SENTINEL")
+                }),
+                "bad_json" => change(&mut turn[2], |c| {
+                    c["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"] =
+                        json!("1,\"city\":\"Vilnius\"}")
+                }),
+                "bad_schema" => change(&mut turn[2], |c| {
+                    c["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"] = json!("1}")
+                }),
+                "trailing" => turn
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"seq":7,"sse":"data: [DONE]\n\n"})),
+                "wrong_stop" => change(&mut turn[4], |c| {
+                    c["choices"][0]["finish_reason"] = json!("stop")
+                }),
+                "length" => change(&mut turn[4], |c| {
+                    c["choices"][0]["finish_reason"] = json!("length")
+                }),
+                _ => {
+                    *turn = serde_json::from_str::<Value>(RECORDED_OPENAI).unwrap()["responses"][0]
+                        .clone()
+                }
+            }
+            let (ok, summary, count) = run(id, CONTRACT, &script);
+            assert!(!ok, "{id}");
+            assert_eq!(
+                summary["stop"],
+                if id == "bad_schema" {
+                    "invalid_arguments"
+                } else {
+                    "provider_rejected"
+                },
+                "{id}"
+            );
+            assert_eq!(count, 0, "{id}");
+            assert_eq!(summary["dispatch_count"], 0, "{id}");
+            assert_eq!(summary["handler_entries"], json!([]), "{id}");
+        }
+    }
+}
+
+#[cfg(not(feature = "streaming"))]
+#[test]
+fn streaming_profile_is_not_enabled_by_default() {
+    let case = Case::new("chat_sse_disabled", CONTRACT, RECORDED_OPENAI);
+    let out = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+        .arg("agent")
+        .arg("--input")
+        .arg(case.dir.join("contract.facet"))
+        .arg("--script")
+        .arg(case.dir.join("script.json"))
+        .args([
+            "--provider",
+            "openai-chat-sse",
+            "--model",
+            "fixture-model",
+            "--exec",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("requires the streaming feature"));
+    assert!(out.stdout.is_empty());
+}
+
 #[test]
 fn anthropic_recording_is_guarded_using_canonical_identity() {
     let case = Case::new("anthropic_allow", CONTRACT, RECORDED_ANTHROPIC);

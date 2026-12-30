@@ -79,6 +79,57 @@ Rendering runs even though the response is recorded — a request the adapter
 cannot render is a failure worth surfacing, not something to skip because the
 answer is already known.
 
+## Recorded Chat streaming
+
+Build with the optional `streaming` feature. The
+[synthetic recording](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/examples/agent/chat-sse.json)
+splits two calls across chunks. The second call finishes its arguments
+first. Neither call reaches the guard until the entire turn is complete.
+
+```bash
+cargo run --locked --features streaming --bin facet-fct -- agent \
+  --input examples/spec/06_interfaces_policy.facet \
+  --script examples/agent/chat-sse.json \
+  --provider openai-chat-sse --model fixture-model --exec
+```
+
+Expect `stop: completed`, two turns and two **synthetic** handler entries.
+Remove the first turn's final `[DONE]` chunk and expect a nonzero exit,
+`provider_rejected` and zero handler entries. There is no HTTP connection.
+
+**Recording format.** Each entry in `responses` is an array of
+`{"seq":1,"sse":"data: ...\n\n"}` chunks. Number chunks from 1 per
+attempt **at capture**, before buffering. This is host framing, not an
+OpenAI field. Missing, duplicated or reordered sequence numbers are errors.
+It cannot detect corruption before numbering or a rewritten recording.
+Equal fragments with different numbers can be legitimate text.
+
+**Accepted subset.** `openai-chat-sse.v1` requires one choice (index 0),
+a fixed completion ID and exact model, an initial assistant role, optional
+text before tool calls and one-line SSE data events (LF or CRLF).
+[Chat call deltas](https://developers.openai.com/api/docs/guides/function-calling)
+introduce consecutive call indexes with ID, type, name and an argument
+string (possibly empty). Later fragments append arguments by index without
+redefining the call. Finish with `stop` or `tool_calls`, the
+[terminal marker](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+and clean EOF. Refusals, provider errors, partial events, unsupported
+blocks, usage-only chunks and trailing bytes fail closed.
+
+**Rust host.** `fct_adapter::openai::ChatStreamAdapter::parse_frames`
+pulls one numbered byte slice at a time, including across UTF-8 boundaries.
+The producer must enforce its own timeouts and bounded reads. Return an
+error for cancellation or transport failure, not successful EOF.
+Each attempt has a fresh buffer: at most 1 MiB total wire bytes, 4096
+chunks, 4096 events including the marker, 64 KiB per event and 128 calls.
+The CLI also bounds the entire script and applies its own run limits
+(default 32 calls per turn). It loads an offline script, not a live socket.
+On rejection the session closes. Never splice a retry into an old prefix.
+
+Only a successful parse returns a turn. Use `ToolSession` for history and
+correlation. Argument validation, policy, reservation where applicable,
+and dispatch remain host responsibilities. This feature does not add
+automatic retries or exactly-once delivery.
+
 ## Native Anthropic Messages adapter
 
 `AnthropicMessagesAdapter::new(model, max_tokens)` targets native Messages,
@@ -170,8 +221,8 @@ to check both wire formats and the journal boundary.
 
 ## What is not here yet
 
-- **No HTTP or streaming.** The adapter translates; carrying bytes and
-  assembling complete responses are host responsibilities.
+- **No HTTP.** The optional streaming reader is limited to recorded Chat
+  Completions. It is not an Anthropic or Responses streaming transport.
 - The Anthropic system list preserves text-block order, not the boundaries
   between multiple system messages. This mapping is experimental, not a
   claim of one-to-one message equivalence.

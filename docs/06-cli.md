@@ -48,7 +48,7 @@ Commands:
 - [`core`](#portable-core) renders literal messages without execution (review build only)
 - `run` — full pipeline
 - `test` — run `@test` blocks
-- [`agent`](19-agent-loop.md) replays recorded turns with synthetic handlers
+- [`agent`](19-agent-loop.md) replays recorded turns with synthetic handlers, including [optional Chat SSE](20-adapters.md#recorded-chat-streaming)
 - [`report`](#run-journals) recovers a verified journal prefix without invoking handlers
 - `verify` checks a recorded artifact offline (review build only)
 - [`replay`](#offline-replay) reads one anchored attempt without dispatch (review build only)

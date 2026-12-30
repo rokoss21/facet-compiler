@@ -1,0 +1,51 @@
+{
+  "responses": [
+    [
+      {
+        "seq": 1,
+        "sse": "data: {\"id\":\"turn-1\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Checking.\"},\"finish_reason\":null}]}\n\n"
+      },
+      {
+        "seq": 2,
+        "sse": "data: {\"id\":\"turn-1\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"WeatherAPI__get_current\",\"arguments\":\"{\\\"city\\\":\"}},{\"index\":1,\"id\":\"c2\",\"type\":\"function\",\"function\":{\"name\":\"WeatherAPI__get_current\",\"arguments\":\"{\\\"city\\\":\"}}]},\"finish_reason\":null}]}\n\n"
+      },
+      {
+        "seq": 3,
+        "sse": "data: {\"id\":\"turn-1\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"arguments\":\"\\\"Vilnius\\\"}\"}}]},\"finish_reason\":null}]}\n\n"
+      },
+      {
+        "seq": 4,
+        "sse": "data: {\"id\":\"turn-1\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"Minsk\\\"}\"}}]},\"finish_reason\":null}]}\n\n"
+      },
+      {
+        "seq": 5,
+        "sse": "data: {\"id\":\"turn-1\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"
+      },
+      {
+        "seq": 6,
+        "sse": "data: [DONE]\n\n"
+      }
+    ],
+    [
+      {
+        "seq": 1,
+        "sse": "data: {\"id\":\"turn-2\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Both \"},\"finish_reason\":null}]}\n\n"
+      },
+      {
+        "seq": 2,
+        "sse": "data: {\"id\":\"turn-2\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"cities.\"},\"finish_reason\":null}]}\n\n"
+      },
+      {
+        "seq": 3,
+        "sse": "data: {\"id\":\"turn-2\",\"object\":\"chat.completion.chunk\",\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+      },
+      {
+        "seq": 4,
+        "sse": "data: [DONE]\n\n"
+      }
+    ]
+  ],
+  "tool_results": {
+    "WeatherAPI.get_current": "Rain"
+  }
+}

@@ -262,7 +262,7 @@ pub enum Commands {
         #[command(flatten)]
         bounds: agent::RunBounds,
 
-        /// Replay recorded responses through a provider adapter (openai-compat, anthropic-messages)
+        /// Replay recorded responses: openai-compat, anthropic-messages, or openai-chat-sse (feature: streaming)
         #[arg(long)]
         provider: Option<String>,
 
