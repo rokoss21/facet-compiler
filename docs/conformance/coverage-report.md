@@ -2,16 +2,16 @@
 
 FACET 2.2.0-alpha.11 ([pinned edition](edition.json)).
 
-228 of 264 extracted statements map to named tests (86%); 0 waived.
+231 of 264 extracted statements map to named tests (87%); 0 waived.
 Mapping is not a conformance verdict. See [scope and verification](README.md).
 
 All 44 applicable guard, I/O and evidence MUST / MUST NOT statements in §13.13, §13.14, §16.6, §17 and Appendix F have distinct named positive and negative cases. F.5 covers external Ed25519 signatures and local key discovery, not signing or key distribution.
 
 | Risk class | Total | Mapped | Waived | Unmapped |
 |---|---:|---:|---:|---:|
-| safety | 174 | 161 | 0 | 13 |
+| safety | 174 | 163 | 0 | 11 |
 | interoperability | 80 | 66 | 0 | 14 |
-| other | 10 | 1 | 0 | 9 |
+| other | 10 | 2 | 0 | 8 |
 
 | Chapter | Total | Mapped | Waived | Unmapped |
 |---|---:|---:|---:|---:|
@@ -22,7 +22,7 @@ All 44 applicable guard, I/O and evidence MUST / MUST NOT statements in §13.13,
 | §6 | 4 | 3 | 0 | 1 |
 | §7 | 15 | 15 | 0 | 0 |
 | §8 | 1 | 1 | 0 | 0 |
-| §9 | 11 | 6 | 0 | 5 |
+| §9 | 11 | 8 | 0 | 3 |
 | §10 | 7 | 0 | 0 | 7 |
 | §11 | 7 | 7 | 0 | 0 |
 | §12 | 17 | 16 | 0 | 1 |
@@ -34,7 +34,7 @@ All 44 applicable guard, I/O and evidence MUST / MUST NOT statements in §13.13,
 | §18 | 11 | 7 | 0 | 4 |
 | §19 | 1 | 0 | 0 | 1 |
 | §20 | 2 | 0 | 0 | 2 |
-| Appendix A | 1 | 0 | 0 | 1 |
+| Appendix A | 1 | 1 | 0 | 0 |
 | Appendix C | 2 | 1 | 0 | 1 |
 | Appendix D | 2 | 2 | 0 | 0 |
 | Appendix F | 10 | 10 | 0 | 0 |

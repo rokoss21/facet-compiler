@@ -126,7 +126,12 @@ pub fn execute_inspect(
 
     let dag_view = build_dag_view(&resolved)?;
     let sections = doc_to_sections(&resolved, &exec_ctx.variables)?;
-    let allocation = TokenBoxModel::new(budget).allocate(sections, &LensRegistry::new())?;
+    let allocation = TokenBoxModel::new(budget).allocate_with_gas(
+        sections,
+        &LensRegistry::new(),
+        mode,
+        &mut exec_ctx.gas,
+    )?;
     let layout_view = build_layout_view(budget, &allocation);
 
     let ast_view = serde_json::to_value(&resolved)?;

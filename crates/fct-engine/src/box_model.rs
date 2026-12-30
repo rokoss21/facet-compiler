@@ -3,7 +3,7 @@
 // ============================================================================
 
 use crate::errors::{EngineError, EngineResult};
-use crate::r_dag::ExecutionMode;
+use crate::r_dag::{ExecutionMode, GasContext};
 use crate::tokenizer::Tokenizer;
 use fct_ast::{OrderedMap, PipelineNode, ValueNode};
 use fct_std::LensRegistry;
@@ -77,15 +77,26 @@ impl Section {
         &self,
         lens_registry: &LensRegistry,
         tokenizer: &Tokenizer,
+        mode: ExecutionMode,
+    ) -> EngineResult<(ValueNode, usize)> {
+        self.apply_compression_with_gas(lens_registry, tokenizer, mode, &mut GasContext::default())
+    }
+
+    fn apply_compression_with_gas(
+        &self,
+        lens_registry: &LensRegistry,
+        tokenizer: &Tokenizer,
         _mode: ExecutionMode,
+        gas: &mut GasContext,
     ) -> EngineResult<(ValueNode, usize)> {
         if let Some(strategy) = &self.strategy {
             let mut applied = strategy.clone();
             applied.initial = Box::new(self.content.clone());
-            let current_value = crate::resolve_message_value(
+            let current_value = crate::resolve_message_value_with_gas(
                 &ValueNode::Pipeline(applied),
                 &HashMap::new(),
                 lens_registry,
+                gas,
             )?;
             // Calculate FACET Units after compression
             let size = tokenizer.count_facet_units_in_value(&current_value);
@@ -150,9 +161,20 @@ impl TokenBoxModel {
 
     pub fn allocate_with_mode(
         &self,
+        sections: Vec<Section>,
+        lens_registry: &LensRegistry,
+        mode: ExecutionMode,
+    ) -> EngineResult<AllocationResult> {
+        self.allocate_with_gas(sections, lens_registry, mode, &mut GasContext::default())
+    }
+
+    /// Use the caller's remaining gas for strategies that actually run.
+    pub fn allocate_with_gas(
+        &self,
         mut sections: Vec<Section>,
         lens_registry: &LensRegistry,
         mode: ExecutionMode,
+        gas: &mut GasContext,
     ) -> EngineResult<AllocationResult> {
         for (idx, section) in sections.iter_mut().enumerate() {
             section.source_index = idx;
@@ -191,7 +213,7 @@ impl TokenBoxModel {
         }
 
         // Step 3: Compression/drop for flexible sections (if needed)
-        let allocation_result = self.compress_sections(sections, lens_registry, mode)?;
+        let allocation_result = self.compress_sections(sections, lens_registry, mode, gas)?;
 
         Ok(allocation_result)
     }
@@ -217,6 +239,7 @@ impl TokenBoxModel {
         sections: Vec<Section>,
         lens_registry: &LensRegistry,
         mode: ExecutionMode,
+        gas: &mut GasContext,
     ) -> EngineResult<AllocationResult> {
         // Separate critical and flexible sections
         let mut critical_sections: Vec<Section> = Vec::new();
@@ -308,8 +331,12 @@ impl TokenBoxModel {
 
             // Try compression first
             if section.strategy.is_some() {
-                let (compressed_content, compressed_size) =
-                    section.apply_compression(lens_registry, &self.tokenizer, mode)?;
+                let (compressed_content, compressed_size) = section.apply_compression_with_gas(
+                    lens_registry,
+                    &self.tokenizer,
+                    mode,
+                    gas,
+                )?;
                 let size_reduction = section.current_size.saturating_sub(compressed_size);
 
                 if size_reduction > 0 {

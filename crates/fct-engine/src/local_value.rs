@@ -1,5 +1,5 @@
 //! Message and layout evaluation have no I/O guard. Never dispatch non-local lenses here.
-use crate::{EngineError, EngineResult};
+use crate::{EngineError, EngineResult, GasContext};
 use fct_ast::{OrderedMap, ValueNode};
 use fct_std::{LensContext, LensRegistry, TrustLevel};
 use std::collections::HashMap;
@@ -9,7 +9,22 @@ pub fn resolve_message_value(
     computed_vars: &HashMap<String, ValueNode>,
     lens_registry: &LensRegistry,
 ) -> EngineResult<ValueNode> {
-    let resolve = |arg| resolve_message_value(arg, computed_vars, lens_registry);
+    resolve_message_value_with_gas(
+        value,
+        computed_vars,
+        lens_registry,
+        &mut GasContext::default(),
+    )
+}
+
+/// Charge local steps to the same execution budget as reactive computation.
+pub fn resolve_message_value_with_gas(
+    value: &ValueNode,
+    computed_vars: &HashMap<String, ValueNode>,
+    lens_registry: &LensRegistry,
+    gas: &mut GasContext,
+) -> EngineResult<ValueNode> {
+    let mut resolve = |arg| resolve_message_value_with_gas(arg, computed_vars, lens_registry, gas);
     match value {
         ValueNode::Variable(name) => resolve_variable_ref(name, computed_vars),
         ValueNode::List(items) => items
@@ -43,12 +58,19 @@ pub fn resolve_message_value(
                         ),
                     });
                 }
-                let args = step.args.iter().map(resolve).collect::<EngineResult<_>>()?;
+                let mut resolve_arg =
+                    |arg| resolve_message_value_with_gas(arg, computed_vars, lens_registry, gas);
+                let args: Vec<_> = step
+                    .args
+                    .iter()
+                    .map(&mut resolve_arg)
+                    .collect::<EngineResult<_>>()?;
                 let kwargs = step
                     .kwargs
                     .iter()
-                    .map(|(key, arg)| Ok((key.clone(), resolve(arg)?)))
+                    .map(|(key, arg)| Ok((key.clone(), resolve_arg(arg)?)))
                     .collect::<EngineResult<_>>()?;
+                gas.consume(lens.gas_cost(&current, &args, &kwargs))?;
                 current = lens.execute(current, args, kwargs, &ctx).map_err(|e| {
                     EngineError::LensExecutionFailed {
                         message: format!("Local lens '{}' failed: {e}", step.name),

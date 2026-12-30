@@ -139,6 +139,25 @@ over-budget layouts, not an extra ordering guarantee for other hosts.
 Critical overflow remains `F901`; Core never packs. Rebuild affected
 requests and retain previous guard evidence separately.
 
+## Lens registry and compute limits
+
+[Gas boundary tests](../../tests/gas_boundary_tests.rs) check registration
+and Level 0 classification of all 13 Appendix A lenses, metadata and sampled
+costs of built-ins. They do not certify all possible lens inputs or prove
+that every behavioral change increments the lens version.
+
+The native CLI and test runner share a gas meter across variables, message
+content and layout. A custom lens checks both kinds of nested arguments.
+With two one-unit arguments and a seven-unit outer step, a limit of eight
+charges two, returns `F902` and never enters the outer handler. A limit of
+nine permits one entry. No charge is made for unused strategies. The meter
+rejects arithmetic overflow rather than wrapping the counter.
+
+Callers composing phases directly should pass the same `GasContext` to
+`resolve_message_value_with_gas` and `TokenBoxModel::allocate_with_gas`.
+The standalone convenience methods create a fresh default meter (10000)
+per call. They do not share a request-wide budget across independent calls.
+
 ## Risk and paired cases
 
 [Risk inventory](risk.json) assigns each extracted ID to exactly one group:
@@ -215,7 +234,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **228** mapped statements. `--baseline`
+or identical critical pairs and fewer than **231** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

@@ -1,4 +1,25 @@
 {
+  "e8dad435c26d6da3": {
+    "tests": [
+      "gas_boundary_tests::registered_lenses_have_signatures_versions_and_repeatable_costs",
+      "gas_boundary_tests::custom_cost_sees_evaluated_arguments_and_is_charged_before_entry",
+      "guard_defaults_tests::external_lenses_require_a_valid_effect_before_first_use"
+    ]
+  },
+  "f5aa7411285637a2": {
+    "tests": [
+      "gas_boundary_tests::gas_is_shared_across_phases_and_nested_arguments",
+      "gas_boundary_tests::custom_cost_sees_evaluated_arguments_and_is_charged_before_entry",
+      "gas_boundary_tests::isolated_tests_report_charged_gas_and_skip_unused_lenses",
+      "gas_boundary_tests::comparisons_do_not_silently_replace_missing_metrics_with_zero",
+      "gas_boundary_tests::gas_exhaustion_cannot_wrap_or_charge_a_refused_call"
+    ]
+  },
+  "3357d4959e38e340": {
+    "tests": [
+      "gas_boundary_tests::registered_lenses_have_signatures_versions_and_repeatable_costs"
+    ]
+  },
   "986ffd1bd958f1dc": {
     "tests": [
       "layout_boundary_tests::default_sections_are_critical_and_use_normalized_bytes_not_tokens",

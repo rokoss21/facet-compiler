@@ -9,7 +9,7 @@ use crate::{
     count_facet_units_in_value, derive_message_section_id, ExecutionContext, RDagEngine, Section,
     TokenBoxModel, ToolDefinition, ToolExecutor, ToolInvocation,
 };
-use crate::{resolve_message_value, resolve_variable_ref};
+use crate::{resolve_message_value_with_gas, resolve_variable_ref, GasContext};
 use fct_ast::{
     Assertion, AssertionKind, BodyNode, FacetBlock, FacetDocument, FacetNode, KeyValueNode,
     MockDefinition, OrderedMap, PipelineNode, ScalarValue, TestBlock, ValueNode,
@@ -144,6 +144,7 @@ impl TestRunner {
             build_execution_test_view(&ctx.execution_ctx, doc, document_hash, render_events)?;
         let execution_output = serde_json_canonicalizer::to_string(&execution)?;
         ctx.execution = Some(execution);
+        ctx.telemetry.gas_consumed = ctx.execution_ctx.gas.consumed;
         ctx.telemetry.execution_time_ms = start_time.elapsed().as_millis() as u64;
         let (rendered_output, assertions, error) = match outcome {
             Ok(output) => {
@@ -294,7 +295,6 @@ impl TestRunner {
         self.execute_mocked_interface_calls(doc, ctx)?;
 
         // Update telemetry
-        ctx.telemetry.gas_consumed = ctx.execution_ctx.gas.consumed;
         ctx.telemetry.variables_computed = ctx.execution_ctx.variables.len();
 
         // Build sections for Token Box Model
@@ -302,15 +302,17 @@ impl TestRunner {
             doc,
             &ctx.execution_ctx.variables,
             &ctx.execution_ctx.lens_registry,
+            &mut ctx.execution_ctx.gas,
         )?;
 
         // Allocate tokens
         let effective_budget = effective_layout_budget_from_doc(doc, self.token_budget);
         let model = TokenBoxModel::new(effective_budget);
-        let allocation = model.allocate_with_mode(
+        let allocation = model.allocate_with_gas(
             sections,
             &ctx.execution_ctx.lens_registry,
             ctx.execution_ctx.mode,
+            &mut ctx.execution_ctx.gas,
         )?;
 
         // Update token telemetry
@@ -498,28 +500,29 @@ impl TestRunner {
                             actual_value: Some(target_value),
                         }
                     }
-                    AssertionKind::LessThan { field, value } => {
-                        let field_value = self.get_field_value(field, ctx);
+                    AssertionKind::LessThan { field, value }
+                    | AssertionKind::GreaterThan { field, value } => {
+                        let Some(actual) = self.get_field_value(field, ctx) else {
+                            return AssertionResult {
+                                assertion: assertion.clone(),
+                                passed: false,
+                                message: format!("Unknown numeric telemetry field: {field}"),
+                                actual_value: None,
+                            };
+                        };
+                        let (passed, relation) =
+                            if matches!(assertion.kind, AssertionKind::LessThan { .. }) {
+                                (actual < *value, "less")
+                            } else {
+                                (actual > *value, "greater")
+                            };
                         AssertionResult {
                             assertion: assertion.clone(),
-                            passed: field_value < *value,
+                            passed,
                             message: format!(
-                                "Expected {} ({}) to be less than {}",
-                                field, field_value, value
+                                "Expected {field} ({actual}) to be {relation} than {value}"
                             ),
-                            actual_value: Some(field_value.to_string()),
-                        }
-                    }
-                    AssertionKind::GreaterThan { field, value } => {
-                        let field_value = self.get_field_value(field, ctx);
-                        AssertionResult {
-                            assertion: assertion.clone(),
-                            passed: field_value > *value,
-                            message: format!(
-                                "Expected {} ({}) to be greater than {}",
-                                field, field_value, value
-                            ),
-                            actual_value: Some(field_value.to_string()),
+                            actual_value: Some(actual.to_string()),
                         }
                     }
                     AssertionKind::Sentiment { target, expected } => {
@@ -638,6 +641,7 @@ impl TestRunner {
                 "cost": ctx.telemetry.estimated_cost,
                 "time_ms": ctx.telemetry.execution_time_ms,
                 "gas": ctx.telemetry.gas_consumed,
+                "gas_used": ctx.telemetry.gas_consumed,
                 "variables_computed": ctx.telemetry.variables_computed
             },
             "canonical": ctx.canonical.clone().unwrap_or(serde_json::Value::Null),
@@ -651,14 +655,14 @@ impl TestRunner {
         }
     }
 
-    /// Get numeric field value from telemetry
-    fn get_field_value(&self, field: &str, ctx: &TestContext) -> f64 {
-        match field {
-            "cost" => ctx.telemetry.estimated_cost,
-            "tokens" => ctx.telemetry.tokens_used as f64,
-            "time" => ctx.telemetry.execution_time_ms as f64,
-            "gas" => ctx.telemetry.gas_consumed as f64,
-            _ => 0.0,
+    fn get_field_value(&self, field: &str, ctx: &TestContext) -> Option<f64> {
+        match field.strip_prefix("telemetry.").unwrap_or(field) {
+            "cost" => Some(ctx.telemetry.estimated_cost),
+            "tokens" => Some(ctx.telemetry.tokens_used as f64),
+            "time" | "time_ms" => Some(ctx.telemetry.execution_time_ms as f64),
+            "gas" | "gas_used" => Some(ctx.telemetry.gas_consumed as f64),
+            "variables_computed" => Some(ctx.telemetry.variables_computed as f64),
+            _ => None,
         }
     }
 }
@@ -886,6 +890,7 @@ fn doc_to_sections(
     doc: &FacetDocument,
     computed_vars: &HashMap<String, ValueNode>,
     lens_registry: &LensRegistry,
+    gas: &mut GasContext,
 ) -> EngineResult<Vec<Section>> {
     let mut sections = Vec::new();
     let defaults = context_layout_defaults_from_doc(doc);
@@ -923,7 +928,7 @@ fn doc_to_sections(
         }
 
         let layout = resolve_section_layout(block, &defaults, &derived_id);
-        let content = extract_message_content(block, computed_vars, lens_registry)?;
+        let content = extract_message_content(block, computed_vars, lens_registry, gas)?;
         let base_size = count_facet_units_in_value(&content);
         let mut section = Section::new(layout.id, content, base_size)
             .with_role(role)
@@ -1083,6 +1088,7 @@ fn value_to_string(value: &ValueNode) -> String {
     match value {
         ValueNode::String(s) => s.clone(),
         ValueNode::Scalar(ScalarValue::Bool(b)) => b.to_string(),
+        ValueNode::Scalar(ScalarValue::Int(i)) => i.to_string(),
         ValueNode::Scalar(s) => format!("{:?}", s),
         ValueNode::List(items) => format!(
             "[{}]",
@@ -1196,11 +1202,17 @@ fn extract_message_content(
     block: &fct_ast::FacetBlock,
     computed_vars: &HashMap<String, ValueNode>,
     lens_registry: &LensRegistry,
+    gas: &mut GasContext,
 ) -> EngineResult<ValueNode> {
     for body in &block.body {
         if let BodyNode::KeyValue(kv) = body {
             if kv.key == "content" {
-                return resolve_message_value(&kv.value, computed_vars, lens_registry);
+                return resolve_message_value_with_gas(
+                    &kv.value,
+                    computed_vars,
+                    lens_registry,
+                    gas,
+                );
             }
         }
     }

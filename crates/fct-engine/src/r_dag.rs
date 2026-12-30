@@ -258,16 +258,23 @@ pub struct GasContext {
     pub consumed: usize,
 }
 
+impl Default for GasContext {
+    fn default() -> Self {
+        Self::new(10_000)
+    }
+}
+
 impl GasContext {
     pub fn new(limit: usize) -> Self {
         Self { limit, consumed: 0 }
     }
 
     pub fn consume(&mut self, amount: usize) -> EngineResult<()> {
-        self.consumed += amount;
-        if self.consumed > self.limit {
-            return Err(EngineError::GasExhausted { limit: self.limit });
-        }
+        self.consumed = self
+            .consumed
+            .checked_add(amount)
+            .filter(|total| *total <= self.limit)
+            .ok_or(EngineError::GasExhausted { limit: self.limit })?;
         Ok(())
     }
 }

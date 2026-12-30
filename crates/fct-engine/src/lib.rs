@@ -108,7 +108,9 @@ pub use evidence::{execution_chain_head, execution_provenance};
 pub use ledger::{
     Attempt, ConfirmedOutcome, Downstream, Idempotency, OperationLedger, RecoveryPlan, RetryPolicy,
 };
-pub use local_value::{resolve_message_value, resolve_variable_ref};
+pub use local_value::{
+    resolve_message_value, resolve_message_value_with_gas, resolve_variable_ref,
+};
 pub use mock_system::{EnhancedMockRegistry, MockBehavior, MockBuilder, MockDefinition};
 pub use operation::{operation_id, OperationClaims, OperationContext, OperationProposal};
 pub use r_dag::{ExecutionContext, ExecutionGuardDecision, ExecutionMode, GasContext, RDagEngine};

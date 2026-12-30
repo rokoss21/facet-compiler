@@ -124,7 +124,7 @@ pub enum Commands {
         #[arg(short, long, default_value_t = 4096)]
         budget: usize,
 
-        /// Execution context budget for R-DAG (default: 10000)
+        /// Shared gas limit for variables, message lenses and layout (default: 10000)
         #[arg(short = 'c', long, default_value_t = 10000)]
         context_budget: usize,
 
@@ -251,7 +251,7 @@ pub enum Commands {
         #[arg(long, default_value = "4096")]
         budget: usize,
 
-        /// Gas limit for the reactive compute phase
+        /// Shared gas limit for variables, message lenses and layout
         #[arg(long, default_value = "10000")]
         context_budget: usize,
 

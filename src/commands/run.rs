@@ -13,7 +13,7 @@ use fct_engine::{
     count_facet_units_in_value, derive_message_section_id, ExecutionContext,
     ExecutionGuardDecision, RDagEngine, Section, TokenBoxModel,
 };
-use fct_engine::{resolve_message_value, resolve_variable_ref};
+use fct_engine::{resolve_message_value_with_gas, resolve_variable_ref, GasContext};
 use fct_parser::parse_document;
 use fct_render::{
     to_json_compact, to_json_string, CanonicalPayload, GuardDecision, RenderContext, Renderer,
@@ -86,9 +86,15 @@ pub(crate) fn compile_contract(
 
     let effective_budget = effective_layout_budget(&resolved, budget);
     let lens_registry = LensRegistry::new();
-    let sections = doc_to_sections(&resolved, &exec_ctx.variables, &lens_registry)?;
+    let sections = doc_to_sections(
+        &resolved,
+        &exec_ctx.variables,
+        &lens_registry,
+        &mut exec_ctx.gas,
+    )?;
     let box_model = TokenBoxModel::new(effective_budget);
-    let allocation = box_model.allocate_with_mode(sections, &lens_registry, execution_mode)?;
+    let allocation =
+        box_model.allocate_with_gas(sections, &lens_registry, execution_mode, &mut exec_ctx.gas)?;
 
     let renderer = Renderer::new();
     let render_output = renderer.render_with_trace(
@@ -366,6 +372,7 @@ fn doc_to_sections(
     doc: &FacetDocument,
     computed_vars: &HashMap<String, ValueNode>,
     lens_registry: &LensRegistry,
+    gas: &mut GasContext,
 ) -> Result<Vec<Section>> {
     let mut sections = Vec::new();
     let defaults = context_layout_defaults_from_doc(doc);
@@ -403,7 +410,7 @@ fn doc_to_sections(
         }
 
         let layout = resolve_section_layout(body, &defaults, &derived_id);
-        let content = block_content_or_default(body, computed_vars, lens_registry)?;
+        let content = block_content_or_default(body, computed_vars, lens_registry, gas)?;
         let base_size = count_facet_units_in_value(&content);
         let mut section = Section::new(layout.id, content, base_size)
             .with_role(role)
@@ -598,14 +605,16 @@ fn block_content_or_default(
     block: &fct_ast::FacetBlock,
     computed_vars: &HashMap<String, ValueNode>,
     lens_registry: &LensRegistry,
+    gas: &mut GasContext,
 ) -> Result<ValueNode> {
     for body in &block.body {
         if let BodyNode::KeyValue(kv) = body {
             if kv.key == "content" {
-                return Ok(resolve_message_value(
+                return Ok(resolve_message_value_with_gas(
                     &kv.value,
                     computed_vars,
                     lens_registry,
+                    gas,
                 )?);
             }
         }
@@ -652,6 +661,7 @@ fn canonicalize_json(value: &serde_json::Value) -> Result<String> {
 mod tests {
     use super::*;
     use fct_ast::{LensCallNode, PipelineNode, Span};
+    use fct_engine::resolve_message_value;
     use fct_render::Metadata;
     use governor::{Quota, RateLimiter};
     use nonzero_ext::nonzero;
@@ -781,8 +791,13 @@ mod tests {
   content: "second"
 "#;
         let doc = parse_document(source).expect("doc should parse");
-        let sections = doc_to_sections(&doc, &HashMap::new(), &LensRegistry::new())
-            .expect("sections should build");
+        let sections = doc_to_sections(
+            &doc,
+            &HashMap::new(),
+            &LensRegistry::new(),
+            &mut GasContext::default(),
+        )
+        .expect("sections should build");
 
         assert_eq!(sections.len(), 2);
         assert_eq!(sections[0].id, "user#1");
@@ -813,8 +828,13 @@ mod tests {
   content: "visible"
 "#;
         let doc = parse_document(source).expect("doc should parse");
-        let sections = doc_to_sections(&doc, &HashMap::new(), &LensRegistry::new())
-            .expect("sections should build");
+        let sections = doc_to_sections(
+            &doc,
+            &HashMap::new(),
+            &LensRegistry::new(),
+            &mut GasContext::default(),
+        )
+        .expect("sections should build");
 
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].id, "user#2");

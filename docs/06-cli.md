@@ -110,8 +110,18 @@ Important options:
 
 - `--runtime-input <json-file>`: values for `@input(...)`
 - `--budget <int>`: layout budget
-- `--context-budget <int>`: execution context budget
+- `--context-budget <int>`: shared compute gas limit (default 10000)
 - `--pure` / `--exec`: execution mode
+
+The gas limit is separate from the layout budget in FACET Units. In the
+review build, `run` and initial `agent` compilation use one meter for the
+R-DAG, message pipelines and layout strategies. Each `test` case has a
+fresh meter set by `--gas-limit`. Assert its usage with `telemetry.gas_used`
+(or the existing `telemetry.gas` alias). Each computed variable costs one unit
+and each invoked lens costs its registered amount, including nested
+arguments. Skipped messages and unused strategies cost no lens gas.
+Exceeding the limit returns `F902` before that lens executes. A contract
+that depended on unmetered local calls may now require a larger limit.
 
 Example:
 
