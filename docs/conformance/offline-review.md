@@ -1,7 +1,7 @@
 # Offline runtime review: trust and compatibility
 
 Engineering decision for BASE-10 / BASE-11 (R-01, R-09, R-16). Applies to
-the **development build on master**, not the published v0.1.4 binary. The
+the **build on review/provider-turn-safety**, not the published v0.1.4 binary. The
 [manifest](baseline.json) pins the initial locked build and its upstream
 parent. It is not a release manifest for the current tip.
 
@@ -33,20 +33,24 @@ an OS sandbox. The following are required controls, not all implemented.
 
 ## Version decision
 
-The [current pin](edition.json) pairs **fct 0.2.0-alpha.11** with
-[FACET 2.2.0-alpha.11](https://github.com/rokoss21/facet-standard/blob/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/SPECIFICATION.md). This is a review build, not an RC or production release.
+The [current pin](edition.json) pairs **fct 0.2.0-alpha.12** with
+[FACET 2.2.0-alpha.12](https://github.com/rokoss21/facet-standard/blob/2efbc240191cb9d9c5acbbbbe76abfc3dc1d656c/SPECIFICATION.md). This is a review build, not an RC or production release.
 The selector and constrained signatures add syntax; they cannot be a
 silent 2.1.3 patch. Dropping the selector does not translate a constrained
 signature to a legacy one. Remove the new syntax too or expect F452.
 
-The alpha.1, alpha.2, alpha.3, alpha.4, alpha.5, alpha.6, alpha.7, alpha.8, alpha.9 and alpha.10 selectors remain valid. Alpha.2 specifies the distinction
+The alpha.1, alpha.2, alpha.3, alpha.4, alpha.5, alpha.6, alpha.7, alpha.8, alpha.9, alpha.10 and alpha.11 selectors remain valid. Alpha.2 specifies the distinction
 between a returned value and a tool error, including what to report after
 an unconfirmed outcome (§13.6). The [RFC 0008 corpus](../../tests/fixtures/tool_outcomes.json)
 runs through the [offline agent tests](../../tests/agent_loop_tests.rs).
 The review implementation does not synthesize a successful null on any edition.
 
 Unversioned contracts still target 2.1.3. Keep historical artifacts and
-version-separated caches. Policy version stays `"1"`: the optional §13.10 recording profile adds no new policy rules or guard decisions.
+version-separated caches. Alpha.12 introduces policy version `"2"`; earlier
+editions use `"1"`. Review [tool exposure](../11-security.md#explicit-tool-exposure)
+before migration. For the same non-null policy, the versioned hash changes.
+With no policy the hash remains null; the chain still binds both versions.
+Rebuild proposals and obtain new approvals. Verify old records as issued.
 The independent Python Core implements edition selection, not tool execution.
 Test both compilers with `python3 conformance/second_impl/check_editions.py ./target/release/facet-fct`.
 The [RFC 0007 vectors](../../tests/fixtures/interface_constraints.json) and
@@ -286,14 +290,14 @@ the downstream authority before considering a new call. See
 
 The [agent run journal](../19-agent-loop.md#run-checkpoints) is a separate,
 bounded diagnostic stream, not a substitute for this database.
-[RFC 0013](https://github.com/rokoss21/facet-standard/tree/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/rfcs/0013-run-checkpoints)
+[RFC 0013](https://github.com/rokoss21/facet-standard/tree/2efbc240191cb9d9c5acbbbbe76abfc3dc1d656c/rfcs/0013-run-checkpoints)
 defines the framing and [six reference heads](../../tests/fixtures/run_checkpoints.json).
 
 ## Attempt evidence
 
 **Native Rust hosts, §13.10, introduced in FACET 2.2.0-alpha.6.** This is a separate
 opt-in receipt, not a new field in §18 or a rewrite of Appendix F.
-See [RFC 0012](https://github.com/rokoss21/facet-standard/tree/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/rfcs/0012-offline-replay)
+See [RFC 0012](https://github.com/rokoss21/facet-standard/tree/2efbc240191cb9d9c5acbbbbe76abfc3dc1d656c/rfcs/0012-offline-replay)
 and [the working host tests](../../tests/attempt_replay_tests.rs).
 
 1. Validate the complete turn. The host authenticates the current state and
@@ -326,7 +330,7 @@ A consistent chain is not a signature. Avoid disclosing low-entropy commitments.
 
 ## Redacted summaries
 
-[§13.12 and RFC 0014](https://github.com/rokoss21/facet-standard/tree/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/rfcs/0014-private-evidence)
+[§13.12 and RFC 0014](https://github.com/rokoss21/facet-standard/tree/2efbc240191cb9d9c5acbbbbe76abfc3dc1d656c/rfcs/0014-private-evidence)
 separate public diagnostics from private verification. Keep full receipts,
 recordings, anchors and journals local and access-controlled. After verifying
 the private chain, project only approved fields. A public category hash is
@@ -397,8 +401,8 @@ Run the [guarded procurement example](../../examples/guarded-procurement/README.
 to compare two recorded provider dialects, a refused second reservation and a
 retry after a lost acknowledgement. The example uses no live services.
 
-**Opt-in, native Rust, FACET 2.2.0-alpha.11, Hypervisor exec.**
-[§13.13 and RFC 0015](https://github.com/rokoss21/facet-standard/tree/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/rfcs/0015-guarded-dispatch)
+**Opt-in, native Rust, FACET 2.2.0-alpha.12, Hypervisor exec.**
+[§13.13 and RFC 0015](https://github.com/rokoss21/facet-standard/tree/2efbc240191cb9d9c5acbbbbe76abfc3dc1d656c/rfcs/0015-guarded-dispatch)
 add a restriction after a v1 allow. They do not add a source operator,
 a CLI flag or an authentication service. The [executable example](../../tests/guarded_dispatch_tests.rs)
 uses a synthetic order and a real local ledger.
@@ -434,9 +438,9 @@ not evidence that the handler ran.
 
 ### One-use human approval
 
-**Alpha.11, native Rust hosts only.** [RFC 0017](https://github.com/rokoss21/facet-standard/tree/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/rfcs/0017-human-approval)
+**Alpha.11 and alpha.12, native Rust hosts only.** [RFC 0017](https://github.com/rokoss21/facet-standard/tree/2efbc240191cb9d9c5acbbbbe76abfc3dc1d656c/rfcs/0017-human-approval)
 adds a restriction to an isolated registration, not a FACET source field,
-CLI switch, new v1 grant or evidence signature. It is off by default.
+CLI switch, new grant or evidence signature. It is off by default.
 
 1. For a protected tool, call `require_approval` once with an
    `Arc<ApprovalPolicy>` holding the host's trusted reviewer key ID,

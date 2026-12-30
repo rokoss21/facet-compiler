@@ -42,14 +42,16 @@ def main():
         ("ALPHA8_VERSION", pin["alpha8"], "spec_version"),
         ("ALPHA9_VERSION", pin["alpha9"], "spec_version"),
         ("ALPHA10_VERSION", pin["alpha10"], "spec_version"),
+        ("ALPHA11_VERSION", pin["alpha11"], "spec_version"),
         ("PREVIEW_VERSION", pin, "spec_version"),
-        ("POLICY_VERSION", pin, "policy_version"),
+        ("POLICY_VERSION", pin["alpha11"], "policy_version"),
+        ("PREVIEW_POLICY_VERSION", pin, "policy_version"),
     ]:
         if f'pub const {constant}: &str = "{manifest[field]}";' not in ast.splitlines():
             sys.exit(f"{field} differs from {constant} in fct-ast")
 
     spec = ROOT / f"FACET-v{pin['spec_version']}-Language-Specification.md"
-    archives = [pin[key] for key in ("alpha1", "alpha2", "alpha3", "alpha4", "alpha5", "alpha6", "alpha7", "alpha8", "alpha9", "alpha10")]
+    archives = [pin[key] for key in ("alpha1", "alpha2", "alpha3", "alpha4", "alpha5", "alpha6", "alpha7", "alpha8", "alpha9", "alpha10", "alpha11")]
     stable = ROOT / f"FACET-v{legacy['spec_version']}-Production-Language-Specification.md"
     vectors = ROOT / "tests/fixtures/interface_constraints.json"
     for file, digest, upstream in [
@@ -63,6 +65,7 @@ def main():
         (ROOT / "tests/fixtures/run_checkpoints.json", pin["checkpoints_sha256"], "rfcs/0013-run-checkpoints/vectors.json"),
         (ROOT / "tests/fixtures/public_outcomes.json", pin["outcomes_public_sha256"], "rfcs/0014-private-evidence/vectors.json"),
         (ROOT / "tests/fixtures/guard_context.json", pin["guard_context_sha256"], "rfcs/0003-trusted-guard/vectors.json"),
+        (ROOT / "tests/fixtures/tool_exposure.json", pin["exposure_sha256"], "rfcs/0018-tool-exposure/vectors.json"),
         (ROOT / "tests/fixtures/human_approval.json", pin["approval_sha256"], "rfcs/0017-human-approval/vectors.json"),
         (ROOT / "tests/fixtures/portable_core.json", pin["portable_core_sha256"], "rfcs/0016-portable-core/vectors.json"),
         (ROOT / "tests/fixtures/guarded_dispatch.json", pin["guarded_dispatch_sha256"], "rfcs/0015-guarded-dispatch/vectors.json"),

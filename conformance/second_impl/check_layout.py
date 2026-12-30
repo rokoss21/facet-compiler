@@ -38,7 +38,7 @@ if __name__ == "__main__":
     cases = [("ab", 1, 1), ("ab", 3, 1), ("", 0, 0), ("\u00e9", 0, 1),
              ("\u00e9", 1, 1), ("a\u20acb", 1, 3), ("\U00010348x", 1, 4),
              ("x\r\ny", 0, 2), ("x\r\ny", 0, 3)]
-    for version in (None, "2.2.0-alpha.11"):
+    for version in (None, "2.2.0-alpha.11", "2.2.0-alpha.12"):
         for case in cases:
             with TemporaryDirectory() as tmp:
                 check(executable, Path(tmp), version, *case)

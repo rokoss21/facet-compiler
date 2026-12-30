@@ -16,6 +16,16 @@ The number exists because the alternative was worse: CI was fully green while
 in §12.2 did not parse. A suite that green-lights that is not measuring
 conformance, and without a per-requirement map there is no way to see it.
 
+## Exposure and policy identity
+
+[RFC 0018 vectors](../../tests/fixtures/tool_exposure.json) compare six
+policies in alpha.11 and alpha.12, in both execution modes. The tests check
+the actual tool list, rule ID, policy hash and event chain. A second set
+checks that a recomputed chain cannot hide a mismatched edition in either
+Appendix F or an attempt receipt. Core compares policy hashes, not calls.
+The read-effect test uses a host-owned read-only handle and compares the
+external file before and after execution. It does not certify other handlers.
+
 ## Workflow
 
 See the [offline review](offline-review.md) for the trust boundary,
@@ -34,16 +44,16 @@ python3 scripts/test_spec_sync.py
 python3 scripts/check_spec_sync.py --standard ../facet-standard
 ```
 
-The [current edition manifest](edition.json) pins [FACET 2.2.0-alpha.11](https://github.com/rokoss21/facet-standard/blob/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/SPECIFICATION.md),
-the compiler and policy versions, all ten prior previews and the RFC 0003 and 0007 through 0017 vectors.
+The [current edition manifest](edition.json) pins [FACET 2.2.0-alpha.12](https://github.com/rokoss21/facet-standard/blob/2efbc240191cb9d9c5acbbbbe76abfc3dc1d656c/SPECIFICATION.md),
+the compiler and policy versions, all eleven prior previews and the RFC 0003 and 0007 through 0018 vectors.
 CI fetches that exact revision. It compares the current specification,
-the frozen 2.1.3 and alpha.1 through alpha.10 archives and all twelve fixtures against that checkout.
+the frozen 2.1.3 and alpha.1 through alpha.11 archives and all thirteen fixtures against that checkout.
 The initial baseline stays immutable. Run these checks with Python 3.11 or newer.
 The local gate checks the digest and compares newly generated files in a
 temporary directory. It never updates the tracked files.
 
 For RFC 0016, run `python3 conformance/second_impl/check_portable_core.py ./target/release/facet-fct`.
-This compares exact Core bytes and exit statuses for alpha.10 and alpha.11 on the shared portable
+This compares exact Core bytes and exit statuses for alpha.10 through alpha.12 on the shared portable
 subset. Run `python3 conformance/second_impl/cross_check.py ./target/release/facet-fct examples/spec`
 for the full example corpus. For each portable edition the three Core requests
 must match byte for byte; the other nine must be rejected by both implementations
@@ -55,7 +65,7 @@ Re-extract after editing the specification:
 
 ```bash
 python3 scripts/extract_requirements.py \
-  FACET-v2.2.0-alpha.11-Language-Specification.md \
+  FACET-v2.2.0-alpha.12-Language-Specification.md \
   --out docs/conformance/requirements.json
 ```
 
@@ -69,8 +79,8 @@ inline values such as scalars and variable paths are still stored without
 individual source ranges. The full AST inventory is not marked covered.
 
 The [Core comparison](../../conformance/second_impl/check_portable_core.py)
-checks the Rust CLI and independent Python Core on the same alpha.10 and
-alpha.11 documents. For imports, the test fixes the expected normalized
+checks the Rust CLI and independent Python Core on the same alpha.10, alpha.11 and
+alpha.12 documents. For imports, the test fixes the expected normalized
 bytes separately from both implementations. The resolved source includes
 exactly one LF after each substitution, even for an import at EOF. Existing
 hashes from builds that retained extra module newlines or omitted this LF
@@ -100,9 +110,8 @@ conditions still require guard evaluation.
 before the first external lens invocation. [Operation tests](../../tests/operation_retry_tests.rs)
 reject non-read effects on the read route, even with a matching grant. They
 cannot prove that a host handler declaring `read` does not mutate external
-state. Tool visibility defaults and tool-call permissions are separate;
-the host's default visibility is not counted as the §16.6.3 default-deny
-recommendation.
+state. An explicit exposure grant in alpha.12 makes a tool visible but
+does not permit its invocation.
 
 [Policy source tests](../../tests/policy_source_tests.rs) check quoted keys
 in inline and block rules, including escaped identifiers, skipped conditions
@@ -123,7 +132,7 @@ and without a drop and truncation. Core keeps all nine messages at both budgets.
 The [CLI tests](../../tests/profile_input_tests.rs) exercise Core's literal-only
 variables and policy hash without an execution artifact. The
 [portable checks](../../conformance/second_impl/check_portable_core.py) compare
-both Core implementations on alpha.10 and alpha.11, including nested pipelines
+both Core implementations on alpha.10 through alpha.12, including nested pipelines
 (`F801`), malformed calls (`F003`), metadata keys and layout configuration.
 
 In Hypervisor, a missing input can select a default; an explicit null must
@@ -180,7 +189,7 @@ per call. They do not share a request-wide budget across independent calls.
 [Replacement regressions](../../tests/replace_boundary_tests.rs) pair a
 behavior change with a lens version change (§9.1) and exercise the host's
 §9.9 regex boundary. The built-in `replace` uses literal v1 for 2.1.3 and
-alpha.1 through alpha.10, restricted v2 for alpha.11. See the
+alpha.1 through alpha.10, restricted v2 for alpha.11 and alpha.12. See the
 [limits and migration example](../08-lenses.md). The selected registry is
 shared by reactive compute, message evaluation and layout. Native hosts
 that bypass the R-DAG should select the edition explicitly; host-registered
@@ -192,7 +201,7 @@ behavior changes.
 ## Strategy and phase checks
 
 The [strategy cases](../../tests/strategy_boundary_tests.rs) exercise the
-[alpha.11 host restriction](../08-lenses.md#choosing-a-layout-strategy)
+[alpha.11 and alpha.12 host restriction](../08-lenses.md#choosing-a-layout-strategy)
 in both modes, including skipped sections and the native API. Deletion of
 single-character matches cannot create another match, has zero positive
 replacement growth, and preserves UTF-8. Trimming last is idempotent.
@@ -294,8 +303,8 @@ not count toward the language coverage report. Both F.5 requirements are blockin
 for [standalone signed artifacts](../06-cli.md#verify-an-appendix-f-signature).
 The verifier checks an independent Ed25519 vector and operator-supplied
 key discovery, not private signing or external key distribution. The §16.6.3
-recommendation to deny tool exposure by default is also open. Do not confuse
-exposing a schema with granting permission to invoke it.
+default-deny requirement is tested on alpha.12, not retroactively claimed
+for production or earlier previews.
 
 The tests cover recorded inputs and synthetic handlers. The import fixture
 does not prove process isolation. The [source-level lens cases](../../tests/guard_defaults_tests.rs)
@@ -339,7 +348,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **255** mapped statements. `--baseline`
+or identical critical pairs and fewer than **259** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

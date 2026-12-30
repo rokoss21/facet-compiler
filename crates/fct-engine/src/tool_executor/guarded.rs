@@ -10,7 +10,7 @@ use crate::{
     EngineResult, ExecutionGuardDecision, ExecutionMode, OperationContext, OperationLedger,
     OperationProposal,
 };
-use fct_ast::{Edition, ValueNode, POLICY_VERSION};
+use fct_ast::{Edition, ValueNode};
 use fct_validator::ToolContract;
 use predicate::{Guard, PROFILE};
 use serde_json::{json, Value};
@@ -32,6 +32,7 @@ pub struct GuardBinding {
     registration: Arc<()>,
     vars: Option<HashMap<String, ValueNode>>,
     proposal: String,
+    policy_version: &'static str,
     binding: String,
     snapshot: Value,
     approval: Option<HumanApproval>,
@@ -158,7 +159,7 @@ impl GuardedTool {
             .ok_or(EngineError::InvalidOperationContext)?;
         if !matches!(
             edition,
-            Edition::Alpha9 | Edition::Alpha10 | Edition::Preview
+            Edition::Alpha9 | Edition::Alpha10 | Edition::Alpha11 | Edition::Preview
         ) || Guard::compile(&predicate, schema, &types).is_none()
             || payment != currency.is_some()
             || payment
@@ -216,6 +217,7 @@ impl GuardedTool {
             registration: self.registration.clone(),
             vars: context.computed_vars.cloned(),
             proposal: proposal.proposal_hash().into(),
+            policy_version: self.executor.edition.policy_version(),
             binding,
             snapshot,
             approval: None,
@@ -232,7 +234,7 @@ impl GuardedTool {
     ) -> EngineResult<String> {
         let contract = self.executor.operation_contract(call)?;
         let schema_hash = contract.schema_hash()?;
-        let policy_hash = compute_policy_hash(context.policy)?;
+        let policy_hash = compute_policy_hash(contract.policy_version(), context.policy)?;
         let guard_policy_hash = digest(&json!({
             "guard_profile": PROFILE,"schema_hash":schema_hash,"policy_hash":policy_hash,
             "state_types": self.types, "predicate": self.predicate
@@ -242,7 +244,7 @@ impl GuardedTool {
             "facet_version":contract.facet_version(),"host_profile_id":context.host_profile_id,
             "registry_id":snapshot["registry_id"],"operation_id":proposal.operation_id(),
             "name":contract.name(),"effect_class":contract.effect(),"schema_hash":schema_hash,
-            "document_hash":context.document_hash,"policy_version":POLICY_VERSION,
+            "document_hash":context.document_hash,"policy_version":contract.policy_version(),
             "policy_hash":policy_hash,"guard_policy_hash":guard_policy_hash,
             "args_hash":digest(&value_node_map_to_json(&call.arguments)?)?,
             "state_hash":digest(&snapshot["state"])?,"snapshot_hash":digest(snapshot)?

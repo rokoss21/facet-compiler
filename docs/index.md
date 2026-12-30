@@ -1,18 +1,19 @@
 ---
 permalink: /
-title: fct 0.2.0-alpha.11
+title: fct 0.2.0-alpha.12
 ---
 
-# FACET Compiler: fct 0.2.0-alpha.11
+# FACET Compiler: fct 0.2.0-alpha.12
 
 Build a request from a contract and typed inputs, inspect the messages and
 tools, then test failure cases offline. [Start here](01-quickstart.html).
 
 The [released binary](https://github.com/rokoss21/facet-compiler/releases/tag/v0.1.4)
-is v0.1.4. These guides also cover the development compiler on `master`.
-The guides use **FACET 2.1.3** by default. The development build **fct 0.2.0-alpha.11**
+is v0.1.4. These guides also cover the review compiler on `review/provider-turn-safety`.
+The guides use **FACET 2.1.3** by default. The development build **fct 0.2.0-alpha.12**
 also supports [preview interface constraints](04-type-system.html#preview-constrained-interfaces).
-All eleven preview editions support that syntax. For [recorded attempt replay](06-cli.html#offline-replay) with the native Rust operation ledger, use the explicit [FACET 2.2.0-alpha.11](https://github.com/rokoss21/facet-standard/blob/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/SPECIFICATION.md) selector.
+Alpha.12 requires [explicit exposure](11-security.html#explicit-tool-exposure) before a tool schema appears in the request.
+All twelve preview editions support constrained signatures. For [recorded attempt replay](06-cli.html#offline-replay) with the native Rust operation ledger, use the explicit [FACET 2.2.0-alpha.12](https://github.com/rokoss21/facet-standard/blob/2efbc240191cb9d9c5acbbbbe76abfc3dc1d656c/SPECIFICATION.md) selector.
 
 To inspect a stopped agent without replaying a tool, use [run checkpoints](19-agent-loop.html#run-checkpoints).
 

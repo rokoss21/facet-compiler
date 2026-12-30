@@ -6,11 +6,9 @@
 use crate::call_guard::{eval_policy_cond, evaluate_call, CallDecision, OpDesc};
 use crate::r_dag::collect_effective_policy;
 use crate::AllocationResult;
+use fct_ast::{BodyNode, FacetDocument, FacetNode, OrderedMap, ScalarValue, ValueNode};
 #[cfg(test)]
-use fct_ast::FACET_VERSION;
-use fct_ast::{
-    BodyNode, FacetDocument, FacetNode, OrderedMap, ScalarValue, ValueNode, POLICY_VERSION,
-};
+use fct_ast::{FACET_VERSION, POLICY_VERSION};
 use fct_validator::ToolContract;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -143,10 +141,9 @@ impl Renderer {
             .unwrap_or_else(|| "unknown-provider".to_string());
         let computed_vars = context.computed_vars;
 
-        let policy_hash = if let Some(hash) = context.policy_hash {
-            Some(hash)
-        } else {
-            compute_policy_hash(document)?
+        let policy_hash = match context.policy_hash {
+            Some(hash) if edition.policy_version() == fct_ast::POLICY_VERSION => Some(hash),
+            _ => compute_policy_hash(document)?,
         };
 
         let mut payload = CanonicalPayload {
@@ -155,7 +152,7 @@ impl Renderer {
                 profile,
                 mode: mode.clone(),
                 host_profile_id: host_profile_id.clone(),
-                policy_version: POLICY_VERSION.to_string(),
+                policy_version: edition.policy_version().into(),
                 document_hash,
                 policy_hash,
                 budget_units,
@@ -181,6 +178,7 @@ impl Renderer {
                 continue;
             }
             let desc = OpDesc {
+                edition,
                 op: "message_emit",
                 name: &section.id,
                 effect_class: None,
@@ -318,7 +316,7 @@ fn compute_policy_hash(document: &FacetDocument) -> Result<Option<String>, Rende
 
     let policy_json = ordered_map_to_json(&policy_map)?;
     let envelope = serde_json::json!({
-        "policy_version": POLICY_VERSION,
+        "policy_version": fct_validator::document_edition(document)?.policy_version(),
         "policy": policy_json,
     });
     let canonical = canonicalize_json(&envelope)?;
@@ -326,7 +324,7 @@ fn compute_policy_hash(document: &FacetDocument) -> Result<Option<String>, Rende
     Ok(Some(format!("sha256:{:x}", hash)))
 }
 
-/// Compute v2.1.3 `policy_hash` for a resolved document.
+/// Compute the edition-specific `policy_hash` for a resolved document.
 pub fn policy_hash_for_document(document: &FacetDocument) -> Result<Option<String>, RenderError> {
     compute_policy_hash(document)
 }
@@ -728,6 +726,7 @@ fn extract_included_tools(
             for function in &interface_block.functions {
                 let contract = ToolContract::for_edition(&interface_block.name, function, edition)?;
                 let desc = OpDesc {
+                    edition,
                     op: "tool_expose",
                     name: contract.name(),
                     effect_class: Some(contract.effect()),

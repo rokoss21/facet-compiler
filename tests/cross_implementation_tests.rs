@@ -166,7 +166,7 @@ fn second_implementation_agrees_on_document_hashes() {
         "example comparison failed:\n{report}\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    for version in ["2.2.0-alpha.10", "2.2.0-alpha.11"] {
+    for version in ["2.2.0-alpha.10", "2.2.0-alpha.11", "2.2.0-alpha.12"] {
         assert!(
             report.contains(&format!(
                 "{version}: 3 identical Core requests, 9 matching F801"

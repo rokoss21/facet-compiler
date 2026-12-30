@@ -276,15 +276,16 @@ impl LensRegistry {
 
     /// Bind built-ins to the resolved entry edition, preserving host registrations.
     pub fn select_edition(&mut self, edition: fct_ast::Edition) {
-        let preview = edition == fct_ast::Edition::Preview;
-        if preview != (self.edition == fct_ast::Edition::Preview) {
+        let preview = edition.uses_v2_lens_catalog();
+        if preview != self.edition.uses_v2_lens_catalog() {
             self.install_host_catalog(preview);
         }
         self.edition = edition;
         if !self.custom_replace {
-            let replacement: Box<dyn Lens> = match edition {
-                fct_ast::Edition::Preview => Box::new(lenses::string::RegexReplaceLens),
-                _ => Box::new(ReplaceLens),
+            let replacement: Box<dyn Lens> = if preview {
+                Box::new(lenses::string::RegexReplaceLens)
+            } else {
+                Box::new(ReplaceLens)
             };
             self.lenses.insert("replace".into(), replacement);
         }
@@ -364,7 +365,7 @@ impl LensRegistry {
         &self,
         pipeline: &fct_ast::PipelineNode,
     ) -> Result<(), StrategyError> {
-        if self.edition != fct_ast::Edition::Preview {
+        if !self.edition.uses_v2_lens_catalog() {
             return Ok(());
         }
         self.check_local_steps(pipeline)?;

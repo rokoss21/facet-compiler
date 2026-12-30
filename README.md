@@ -3,7 +3,7 @@
 [![CI](https://github.com/rokoss21/facet-compiler/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/rokoss21/facet-compiler/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/rokoss21/facet-compiler?sort=semver)](https://github.com/rokoss21/facet-compiler/releases/latest)
 [![Default language](https://img.shields.io/badge/FACET-2.1.3-196c68)](./FACET-v2.1.3-Production-Language-Specification.md)
-[![Preview](https://img.shields.io/badge/preview-2.2.0--alpha.11-935119)](./FACET-v2.2.0-alpha.11-Language-Specification.md)
+[![Preview](https://img.shields.io/badge/preview-2.2.0--alpha.12-935119)](./FACET-v2.2.0-alpha.12-Language-Specification.md)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-44546a)](#license)
 
 **Build and test an AI request before it reaches a model.** The Rust CLI
@@ -15,12 +15,12 @@ CI, then pass it to your own provider adapter. No API key is needed below.
 
 ## Install
 
-With Rust and Cargo, install the current **development build** from `master`:
+With Rust and Cargo, install the current **review build** from `review/provider-turn-safety`:
 
 ```bash
-cargo install --locked --git https://github.com/rokoss21/facet-compiler --branch master --bin facet-fct
+cargo install --locked --git https://github.com/rokoss21/facet-compiler --branch review/provider-turn-safety --bin facet-fct
 facet-fct --version
-# fct 0.2.0-alpha.11
+# fct 0.2.0-alpha.12
 ```
 
 **Prefer a released binary?** [Download v0.1.4](https://github.com/rokoss21/facet-compiler/releases/tag/v0.1.4)
@@ -30,12 +30,15 @@ The first request below uses the default language, not preview features.
 
 | What you choose | Version | How to select it |
 |---|---|---|
-| Compiler | `0.2.0-alpha.11` on `master` | Install from Git or [build locally](#build-and-verify) |
+| Compiler | `0.2.0-alpha.12` on `review/provider-turn-safety` | Install from Git or [build locally](#build-and-verify) |
 | Default language | [FACET 2.1.3](./FACET-v2.1.3-Production-Language-Specification.md) | Omit the edition selector |
-| Preview language | [FACET 2.2.0-alpha.11](./FACET-v2.2.0-alpha.11-Language-Specification.md) | Set `@meta.facet_version` in the entry document only |
+| Preview language | [FACET 2.2.0-alpha.12](./FACET-v2.2.0-alpha.12-Language-Specification.md) | Set `@meta.facet_version` in the entry document only |
 
 The compiler version is not the language version. The preview is opt-in;
-it does not replace the production recommendation. Both use policy version `"1"`.
+it does not replace the production recommendation. Production and previews through alpha.11 use policy `"1"`.
+Alpha.12 uses policy `"2"`: a tool schema is hidden unless an active
+`tool_expose` rule allows it. [See the migration example](./docs/11-security.md#explicit-tool-exposure).
+Permission to display a schema is not permission to call the tool.
 
 ## First request
 
@@ -84,7 +87,7 @@ directory if you need to keep previous artifacts. See [error codes](./docs/12-er
 
 | Goal | Start here |
 |---|---|
-| Compile literal messages without running lenses or layout | [Portable Core](./docs/06-cli.md#portable-core) for alpha.10 and alpha.11 |
+| Compile literal messages without running lenses or layout | [Portable Core](./docs/06-cli.md#portable-core) for alpha.10 through alpha.12 |
 | Assemble a request from retrieved excerpts | [Retrieval example](./docs/05-examples-guide.md) with typed runtime input |
 | Declare tools and control their exposure | [Interfaces and policy](./examples/spec/06_interfaces_policy.facet) |
 | Test contracts without a provider | [Isolated tests](./docs/09-testing.md) and [example suite](./examples/spec/08_test_suite.facet) |
@@ -103,7 +106,7 @@ A document cannot turn on a database or grant itself approval.
 
 ```facet
 @meta
-  facet_version: "2.2.0-alpha.11"
+  facet_version: "2.2.0-alpha.12"
 
 @vars
   prompt: "Ready"
@@ -118,7 +121,7 @@ Hypervisor (`run`) enforces it. Before changing editions, review
 [compatibility](./docs/conformance/offline-review.md#version-decision),
 [host lens names](./docs/08-lenses.md#host-extension-names) and
 [the change to replace()](./docs/08-lenses.md#replacement-in-the-review-compiler).
-In the review branch, alpha.11 uses `x.fct.join` rather than `join`.
+In the review branch, alpha.11 and alpha.12 use `x.fct.join` rather than `join`.
 Use the same qualified name in calls and policy rules. Standard lenses
 such as `trim` do not change names.
 Rebuild edition-bound evidence; do not relabel old artifacts.
@@ -131,7 +134,7 @@ inputs to their original verifier; do not use event hashes as cache keys.
 ## Build and verify
 
 ```bash
-git clone https://github.com/rokoss21/facet-compiler
+git clone --branch review/provider-turn-safety https://github.com/rokoss21/facet-compiler
 cd facet-compiler
 cargo build --locked --release --features streaming --bin facet-fct
 bin=./target/release/facet-fct

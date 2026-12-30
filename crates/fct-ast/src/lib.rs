@@ -13,7 +13,9 @@ pub const ALPHA7_VERSION: &str = "2.2.0-alpha.7";
 pub const ALPHA8_VERSION: &str = "2.2.0-alpha.8";
 pub const ALPHA9_VERSION: &str = "2.2.0-alpha.9";
 pub const ALPHA10_VERSION: &str = "2.2.0-alpha.10";
-pub const PREVIEW_VERSION: &str = "2.2.0-alpha.11";
+pub const ALPHA11_VERSION: &str = "2.2.0-alpha.11";
+pub const PREVIEW_VERSION: &str = "2.2.0-alpha.12";
+pub const PREVIEW_POLICY_VERSION: &str = "2";
 pub const POLICY_VERSION: &str = "1";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -30,10 +32,37 @@ pub enum Edition {
     Alpha8,
     Alpha9,
     Alpha10,
+    Alpha11,
     Preview,
 }
 
 impl Edition {
+    pub fn policy_version(self) -> &'static str {
+        match self {
+            Self::Preview => PREVIEW_POLICY_VERSION,
+            Self::Legacy
+            | Self::Alpha1
+            | Self::Alpha2
+            | Self::Alpha3
+            | Self::Alpha4
+            | Self::Alpha5
+            | Self::Alpha6
+            | Self::Alpha7
+            | Self::Alpha8
+            | Self::Alpha9
+            | Self::Alpha10
+            | Self::Alpha11 => POLICY_VERSION,
+        }
+    }
+
+    pub fn requires_explicit_exposure(self) -> bool {
+        self.policy_version() != POLICY_VERSION
+    }
+
+    pub fn uses_v2_lens_catalog(self) -> bool {
+        matches!(self, Self::Alpha11 | Self::Preview)
+    }
+
     pub fn from_version(value: &str) -> Option<Self> {
         match value {
             FACET_VERSION => Some(Self::Legacy),
@@ -47,6 +76,7 @@ impl Edition {
             ALPHA8_VERSION => Some(Self::Alpha8),
             ALPHA9_VERSION => Some(Self::Alpha9),
             ALPHA10_VERSION => Some(Self::Alpha10),
+            ALPHA11_VERSION => Some(Self::Alpha11),
             PREVIEW_VERSION => Some(Self::Preview),
             _ => None,
         }
@@ -65,6 +95,7 @@ impl Edition {
             Self::Alpha8 => ALPHA8_VERSION,
             Self::Alpha9 => ALPHA9_VERSION,
             Self::Alpha10 => ALPHA10_VERSION,
+            Self::Alpha11 => ALPHA11_VERSION,
             Self::Preview => PREVIEW_VERSION,
         }
     }

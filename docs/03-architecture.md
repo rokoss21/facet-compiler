@@ -36,7 +36,7 @@ and external effects are outside this guarantee.
 
 ## Profiles
 
-- **Core profile**: phases 1, 2 and 5. Core reports the effective budget without packing; Hypervisor-only constructs fail with `F801`. The [portable CLI](06-cli.html#portable-core) requires an explicit alpha.10 or alpha.11 selector.
+- **Core profile**: phases 1, 2 and 5. Core reports the effective budget without packing; Hypervisor-only constructs fail with `F801`. The [portable CLI](06-cli.html#portable-core) requires an explicit alpha.10, alpha.11 or alpha.12 selector.
 - **Hypervisor profile**: full phases 1–5, `@interface`, `@input`, `@test`, guard, policy enforcement, execution artifact.
 
 ## Determinism Boundaries

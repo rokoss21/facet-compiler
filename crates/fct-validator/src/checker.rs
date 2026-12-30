@@ -171,7 +171,9 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                 | FacetNode::Assistant(message)
                     if matches!(
                         doc.edition(),
-                        Ok(fct_ast::Edition::Alpha10 | fct_ast::Edition::Preview)
+                        Ok(fct_ast::Edition::Alpha10
+                            | fct_ast::Edition::Alpha11
+                            | fct_ast::Edition::Preview)
                     ) =>
                 {
                     for item in &message.body {
@@ -629,7 +631,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                         });
                     }
 
-                    if edition == fct_ast::Edition::Preview && lens.name == "replace" {
+                    if edition.uses_v2_lens_catalog() && lens.name == "replace" {
                         fct_std::validate_replace_call(lens).map_err(|_| {
                             Self::policy_err("Invalid replace arguments or pattern", "replace")
                         })?;
@@ -842,7 +844,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
 
     /// Validate component bodies
     fn validate_bodies(&self, doc: &FacetDocument) -> ValidationResult<()> {
-        let preview = crate::document_edition(doc)? == fct_ast::Edition::Preview;
+        let preview = crate::document_edition(doc)?.uses_v2_lens_catalog();
         let literals = doc.blocks.iter().find_map(|block| match block {
             FacetNode::Vars(vars) => Some(vars),
             _ => None,

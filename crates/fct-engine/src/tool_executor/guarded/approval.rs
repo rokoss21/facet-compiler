@@ -1,7 +1,7 @@
 //! Native §13.14. No provider-facing serialization or private signing keys.
 use super::{GuardBinding, GuardedTool};
 use crate::{EngineError, EngineResult};
-use fct_ast::{Edition, POLICY_VERSION};
+use fct_ast::Edition;
 use ring::signature::{UnparsedPublicKey, ED25519};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -97,7 +97,7 @@ impl GuardBinding {
         let nonce = format!("{:032x}", u128::from_be_bytes(nonce));
         Ok(serde_json_canonicalizer::to_vec(&json!({
             "domain": "facet.human-approval/1", "key_id": authority.key_id,
-            "policy_version": POLICY_VERSION, "proposal_hash": self.proposal,
+            "policy_version": self.policy_version, "proposal_hash": self.proposal,
             "binding_hash": self.binding, "nonce": nonce, "expires_at": expires_at, "decision": decision
         }))?)
     }
@@ -112,7 +112,9 @@ impl GuardBinding {
 impl GuardedTool {
     /// Require approval on every call to this registration. No downgrade path.
     pub fn require_approval(mut self, policy: Arc<ApprovalPolicy>) -> EngineResult<Self> {
-        if self.executor.edition != Edition::Preview || self.approval.is_some() {
+        if !matches!(self.executor.edition, Edition::Alpha11 | Edition::Preview)
+            || self.approval.is_some()
+        {
             return Err(EngineError::InvalidOperationContext);
         }
         self.registration = Arc::new(());

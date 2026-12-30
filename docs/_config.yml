@@ -1,5 +1,5 @@
 title: "FACET Compiler Docs"
-description: "fct 0.2.0-alpha.11: FACET 2.1.3 by default, with an opt-in 2.2.0-alpha.11 edition"
+description: "fct 0.2.0-alpha.12: FACET 2.1.3 by default, with an opt-in 2.2.0-alpha.12 edition"
 markdown: kramdown
 kramdown:
   input: GFM

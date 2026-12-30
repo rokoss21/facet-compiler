@@ -123,6 +123,13 @@ fn chain<'a>(log: &'a Value, seed: &Value) -> Result<(String, &'a [Value])> {
     Ok((head, events))
 }
 
+fn valid_policy_version(metadata: &Value) -> bool {
+    metadata["facet_version"]
+        .as_str()
+        .and_then(fct_ast::Edition::from_version)
+        .is_some_and(|edition| metadata["policy_version"] == edition.policy_version())
+}
+
 pub(super) fn legacy(v: &Value, profile: &str, mode: &str) -> Result<String> {
     fields(v, &["metadata", "provenance", "attestation"])?;
     let m = &v["metadata"];
@@ -136,14 +143,7 @@ pub(super) fn legacy(v: &Value, profile: &str, mode: &str) -> Result<String> {
             "policy_version",
         ],
     )?;
-    ensure!(
-        m["facet_version"]
-            .as_str()
-            .and_then(fct_ast::Edition::from_version)
-            .is_some()
-            && m["policy_version"] == fct_ast::POLICY_VERSION,
-        "unsupported Appendix F version"
-    );
+    ensure!(valid_policy_version(m), "unsupported Appendix F version");
     label(&m["host_profile_id"])?;
     hash(&m["document_hash"])?;
     if !m["policy_hash"].is_null() {
@@ -265,9 +265,10 @@ fn attempt(v: &Value) -> Result<(String, &str)> {
                     | fct_ast::ALPHA8_VERSION
                     | fct_ast::ALPHA9_VERSION
                     | fct_ast::ALPHA10_VERSION
+                    | fct_ast::ALPHA11_VERSION
                     | fct_ast::PREVIEW_VERSION
             )
-        ) && m["policy_version"] == "1"
+        ) && valid_policy_version(m)
             && m["profile"] == "hypervisor"
             && m["mode"] == "exec",
         "wrong attempt context"

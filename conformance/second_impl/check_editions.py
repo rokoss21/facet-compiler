@@ -42,7 +42,7 @@ def check(binary, path, source, module, expected):
     for request in [rust, second]:
         meta = request["metadata"]
         if (meta["facet_version"], meta["policy_version"], meta["document_hash"]) != (
-            expected, "1", document_hash
+            expected, "2" if expected == "2.2.0-alpha.12" else "1", document_hash
         ):
             raise ValueError(f"wrong edition or source identity for {source!r}: {meta}")
     # These text-only cases fit the budget, so only the profile differs.
@@ -88,6 +88,9 @@ def main(binary):
         (PREVIEW.replace("alpha.1", "alpha.11") + MESSAGE, "", "2.2.0-alpha.11"),
         (IMPORT + PREVIEW.replace("alpha.1", "alpha.11"), MESSAGE, "2.2.0-alpha.11"),
         (PREVIEW.replace("alpha.1", "alpha.11") + IMPORT, PREVIEW + MESSAGE, "F452"),
+        (PREVIEW.replace("alpha.1", "alpha.12") + MESSAGE, "", "2.2.0-alpha.12"),
+        (IMPORT + PREVIEW.replace("alpha.1", "alpha.12"), MESSAGE, "2.2.0-alpha.12"),
+        (PREVIEW.replace("alpha.1", "alpha.12") + IMPORT, PREVIEW + MESSAGE, "F452"),
         (IMPORT + PREVIEW, MESSAGE, "2.2.0-alpha.1"),
         (IMPORT, PREVIEW + MESSAGE, "F452"),
         (PREVIEW + IMPORT, PREVIEW + MESSAGE, "F452"),

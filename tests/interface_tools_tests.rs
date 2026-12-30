@@ -225,6 +225,66 @@ fn visibility_decisions_bind_operation_and_render_context() {
 }
 
 #[test]
+fn core_renderer_omits_denied_schemas_and_descriptors_without_enabling_interfaces() {
+    let source = r#"@meta
+  facet_version: "2.2.0-alpha.12"
+@interface Tasks
+  fn get() -> string (effect="read")
+@system
+  tools: [$Tasks]
+  content: "check"
+"#;
+    let doc = validate(source).unwrap();
+    let allocation = TokenBoxModel::new(100)
+        .allocate(
+            vec![Section::new(
+                "system#1".into(),
+                ValueNode::String("check".into()),
+                5,
+            )],
+            &LensRegistry::new(),
+        )
+        .unwrap();
+    for profile in ["core", "hypervisor"] {
+        let result = Renderer::new()
+            .render_with_trace(
+                &doc,
+                &allocation,
+                RenderContext {
+                    profile: Some(profile.into()),
+                    mode: Some("pure".into()),
+                    policy_hash: Some("stale".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(result.payload.metadata.policy_hash.is_none());
+        assert!(result.payload.tools.is_empty() && result.tool_contracts.is_empty());
+        assert_eq!(result.guard_decisions[1].decision, "denied");
+        assert_eq!(
+            result.guard_decisions[1].error_code.as_deref(),
+            Some("F454")
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.facet"), source).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+        .current_dir(dir.path())
+        .args(["core", "--input", "main.facet"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    let diagnostic = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        diagnostic
+            .trim_start_matches("Error: ")
+            .starts_with("F801:"),
+        "{diagnostic}"
+    );
+    assert!(!dir.path().join("execution.json").exists());
+}
+
+#[test]
 fn invalid_visibility_context_fails_closed_before_emission() {
     let message = validate("@user\n  content: \"x\"\n").unwrap();
     let tool = validate("@interface Orders\n  fn get() -> string (effect=\"read\")\n").unwrap();

@@ -133,9 +133,13 @@ pub fn execute_core(input: &std::path::Path, budget: usize) -> Result<()> {
     })
     .resolve_phase1(&source)?;
     let doc = phase.resolved_ast;
-    let Ok(edition @ (fct_ast::Edition::Alpha10 | fct_ast::Edition::Preview)) = doc.edition()
+    let Ok(
+        edition @ (fct_ast::Edition::Alpha10
+        | fct_ast::Edition::Alpha11
+        | fct_ast::Edition::Preview),
+    ) = doc.edition()
     else {
-        anyhow::bail!("F801: core requires an explicit alpha.10 or alpha.11 selector");
+        anyhow::bail!("F801: core requires an explicit alpha.10 through alpha.12 selector");
     };
     validate_document_with_profile(&doc, ValidationProfile::Core)?;
     let mut vars = HashMap::new();
@@ -192,7 +196,7 @@ pub fn execute_core(input: &std::path::Path, budget: usize) -> Result<()> {
             profile: "core".into(),
             mode: "pure".into(),
             host_profile_id: "local.default.v1".into(),
-            policy_version: fct_ast::POLICY_VERSION.into(),
+            policy_version: edition.policy_version().into(),
             document_hash: sha256_prefixed(phase.resolved_source_form.as_bytes()),
             policy_hash: fct_render::policy_hash_for_document(&doc)?,
             budget_units: effective_layout_budget(&doc, budget),

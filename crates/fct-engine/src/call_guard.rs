@@ -1,4 +1,4 @@
-//! Shared v2.1.3 decision order for calls and canonical visibility.
+//! Shared edition-aware decision order for calls and canonical visibility.
 use crate::r_dag::ExecutionGuardDecision;
 use fct_ast::{OrderedMap, ScalarValue, ValueNode};
 use std::collections::HashMap;
@@ -7,6 +7,7 @@ use std::collections::HashMap;
 #[derive(Clone, Copy)]
 pub(crate) struct OpDesc<'a> {
     pub op: &'static str,
+    pub edition: fct_ast::Edition,
     pub name: &'a str,
     pub effect_class: Option<&'a str>,
     pub mode: &'a str,
@@ -62,7 +63,7 @@ pub(crate) fn evaluate_call(
         return CallDecision::denied("F801", None);
     }
     let Some(policy) = policy else {
-        return default_decision(op, None);
+        return default_decision(desc, None);
     };
     // Public Rust callers can pass a raw map without running Phase 2.
     if policy
@@ -104,14 +105,18 @@ pub(crate) fn evaluate_call(
             }
         }
     }
-    default_decision(op, policy.get("defaults"))
+    default_decision(desc, policy.get("defaults"))
 }
 
-fn default_decision(op: &str, defaults: Option<&ValueNode>) -> CallDecision {
+fn default_decision(desc: OpDesc<'_>, defaults: Option<&ValueNode>) -> CallDecision {
     if !valid_defaults(defaults) {
         return CallDecision::denied("F455", None);
     }
-    // Preserve the host's visibility defaults. These never grant runtime I/O.
+    let op = desc.op;
+    // RFC 0018: only an active allow rule can disclose a schema.
+    if op == "tool_expose" && desc.edition.requires_explicit_exposure() {
+        return CallDecision::denied("F454", None);
+    }
     if matches!(op, "message_emit" | "tool_expose") {
         let visible = match defaults {
             Some(ValueNode::Map(map)) => match map.get(op) {

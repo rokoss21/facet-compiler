@@ -13,7 +13,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from check_portable_core import compare_core
-from facet_core import ALPHA10_VERSION, FACET_VERSION, PREVIEW_VERSION, FacetError, compile_file
+from facet_core import ALPHA10_VERSION, ALPHA11_VERSION, FACET_VERSION, PREVIEW_VERSION, FacetError, compile_file
 
 # SHA-256 over the original resolved 2.1.3 sources, including imported lines.
 HASHES = {
@@ -67,7 +67,7 @@ def check_profiles(binary, path, edition, core):
             "metadata": {
                 "facet_version": edition, "profile": profile, "mode": "pure",
                 "host_profile_id": "local.default.v1", "target_provider_id": "unknown-provider",
-                "document_hash": digest, "policy_hash": None, "policy_version": "1",
+                "document_hash": digest, "policy_hash": None, "policy_version": "2" if edition == PREVIEW_VERSION else "1",
                 "budget_units": 120 if path.stem == "10_layout_budget" else 32000,
             },
             "messages": expected_messages(path.stem, profile),
@@ -115,5 +115,5 @@ def check_corpus(binary, corpus, edition):
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    for version in (FACET_VERSION, ALPHA10_VERSION, PREVIEW_VERSION):
+    for version in (FACET_VERSION, ALPHA10_VERSION, ALPHA11_VERSION, PREVIEW_VERSION):
         check_corpus(Path(sys.argv[1]).resolve(), Path(sys.argv[2]), version)

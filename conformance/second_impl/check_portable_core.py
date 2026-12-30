@@ -14,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[2]
 SUITE = json.loads((ROOT / "tests/fixtures/portable_core.json").read_text(encoding="utf-8"))
 
 
+def policy_version(edition):
+    return "2" if edition == "2.2.0-alpha.12" else "1"
+
+
 def compare_core(binary, path, case_id, error=None):
     outputs = []
     for command in ([binary, "core", "--input", path],
@@ -48,7 +52,7 @@ def check(binary, path, edition, case):
     meta = out["metadata"]
     assert meta["profile"] == "core" and meta["mode"] == "pure"
     assert meta["facet_version"] == edition and meta["budget_units"] == case["budget"]
-    assert meta["policy_version"] == "1"
+    assert meta["policy_version"] == policy_version(edition)
     if "policy_hash" in case:
         assert meta["policy_hash"] == case["policy_hash"], case["id"]
     if "resolved" in case or "@import" not in source:
@@ -110,13 +114,13 @@ def policy_cases(binary, path, edition):
     envelope = (b'{"policy":{"allow":[{"id":"x","op":"message_emit","when":{"all":["$flags.ready"]}},'
                 b'{"op":"message_emit","when":false},{"op":"message_emit","when":false},'
                 b'{"id":"y","op":"message_emit"}],"deny":[{"id":"x","op":"message_emit","unless":true},'
-                b'{"op":"message_emit","when":false}]},"policy_version":"1"}')
+                b'{"op":"message_emit","when":false}]},"policy_version":"' + policy_version(edition).encode() + b'"}')
     for flag in ("true", "false"):
         variables = '@vars\n  flags: {ready: ' + flag + '}\n'
         check(binary, path, edition, {"id": "effective-policy-" + flag, "messages": [], "budget": 4096,
               "source": variables + '@import "rules.facet"\n' + overlay,
               "resolved": variables + base + overlay, "policy_hash": "sha256:" + sha256(envelope).hexdigest()})
-    preview = edition == "2.2.0-alpha.11"
+    preview = edition in ("2.2.0-alpha.11", "2.2.0-alpha.12")
     cases = [
         ('{op: "lens_call", name: "llm_call"}', "F452" if preview else None),
         ('{op: "lens_call", name: "x.fct.llm_call"}', None if preview else "F452"),
@@ -206,7 +210,7 @@ def profile_cases(binary, path, edition):
                      '@vars\n  flags: {show: false}\n@system(when=$flags.show)\n  content: "skip"\n'
                      '@user\n  content: ""\n@assistant\n  content: "ok"\n'),
           "messages": [{"role": "user", "content": ""}, {"role": "assistant", "content": "ok"}]})
-    envelope = b'{"policy":{"deny":[{"name":"trim","op":"lens_call"},{"op":"message_emit"}]},"policy_version":"1"}'
+    envelope = b'{"policy":{"deny":[{"name":"trim","op":"lens_call"},{"op":"message_emit"}]},"policy_version":"' + policy_version(edition).encode() + b'"}'
     check(binary, path, edition, {"id": "policy-without-runtime", "budget": 4096,
           "source": ('@policy\n  deny: [{op: "lens_call", name: "trim"}, {op: "message_emit"}]\n'
                      '@user\n  content: "ok"\n'),
@@ -235,7 +239,7 @@ def canonical_stdout(binary, path, edition):
         expected = ('{"messages":[{"content":"Caf\u00e9\\n\\u000f","role":"user"}],'
                     '"metadata":{"budget_units":100,"document_hash":"sha256:' + digest +
                     '","facet_version":"' + edition + '","host_profile_id":"local.default.v1",'
-                    '"mode":"pure","policy_hash":null,"policy_version":"1","profile":"' + profile +
+                    '"mode":"pure","policy_hash":null,"policy_version":"' + policy_version(edition) + '","profile":"' + profile +
                     '","target_provider_id":"unknown-provider"},"tools":[]}\n')
         result = subprocess.run(command, cwd=path.parent, capture_output=True, timeout=10,
                                 env={**os.environ, "PYTHONIOENCODING": "ascii"})
@@ -290,5 +294,5 @@ def main(binary, edition):
 
 
 if __name__ == "__main__":
-    for version in (SUITE["edition"], "2.2.0-alpha.11"):
+    for version in (SUITE["edition"], "2.2.0-alpha.11", "2.2.0-alpha.12"):
         main(sys.argv[1], version)

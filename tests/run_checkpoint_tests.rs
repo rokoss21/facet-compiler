@@ -229,6 +229,39 @@ fn recorded_provider_requests_and_responses_are_bounded_before_dispatch() {
 }
 
 #[test]
+fn recorded_agent_preserves_explicit_exposure_and_call_under_both_policies() {
+    for (edition, policy) in [("alpha.11", "1"), ("alpha.12", "2")] {
+        let dir = tempdir().unwrap();
+        let source = SOURCE.replace("alpha.7", edition);
+        let out = run(dir.path(), &source, script(), &["--exec"]);
+        assert!(out.status.success(), "{out:?}");
+        let result = report(&dir.path().join("run.jsonl"));
+        assert_eq!(result["stop"], "completed");
+        assert_eq!(result["returns"], json!(["validated_result"]));
+        let artifact = &result["artifact"];
+        assert_eq!(artifact["metadata"]["policy_version"], policy);
+        assert_eq!(
+            artifact,
+            &serde_json::from_slice::<Value>(&fs::read(dir.path().join("result.json")).unwrap())
+                .unwrap()
+        );
+        let ops: Vec<_> = artifact["provenance"]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["name"] == "Stock.reserve")
+            .map(|event| {
+                (
+                    event["op"].as_str().unwrap(),
+                    event["decision"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(ops, [("tool_expose", "allowed"), ("tool_call", "allowed")]);
+    }
+}
+
+#[test]
 fn agent_preserves_guards_and_returns_across_terminal_outcomes() {
     check(
         SOURCE,

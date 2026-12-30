@@ -339,6 +339,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha8
                 | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Alpha10
+                | fct_ast::Edition::Alpha11
                 | fct_ast::Edition::Preview
         ) || self.contract(&name).is_none()
             || downstream.service.trim().is_empty()
@@ -402,6 +403,7 @@ impl ToolExecutor {
         let conflicting_effect = registered_effect.is_some() && registered_effect != effect_class;
         let effect_class = registered_effect.or(effect_class);
         let desc = OpDesc {
+            edition: self.edition,
             op: "tool_call",
             name: &invocation.tool_name,
             effect_class,
@@ -552,6 +554,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha8
                 | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Alpha10
+                | fct_ast::Edition::Alpha11
                 | fct_ast::Edition::Preview
         ) || contract.effect() != "read"
         {
@@ -596,6 +599,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha8
                 | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Alpha10
+                | fct_ast::Edition::Alpha11
                 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
@@ -632,6 +636,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha8
                 | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Alpha10
+                | fct_ast::Edition::Alpha11
                 | fct_ast::Edition::Preview
         ) || context.mode != crate::ExecutionMode::Exec
         {
@@ -669,6 +674,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha8
                 | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Alpha10
+                | fct_ast::Edition::Alpha11
                 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
@@ -752,6 +758,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha8
                 | fct_ast::Edition::Alpha9
                 | fct_ast::Edition::Alpha10
+                | fct_ast::Edition::Alpha11
                 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);

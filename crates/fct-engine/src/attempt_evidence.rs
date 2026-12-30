@@ -54,11 +54,11 @@ impl AttemptRecording<'_> {
             context.intent_hash,
         )?;
         let metadata = json!({
-            "facet_version":contract.facet_version(), "policy_version":fct_ast::POLICY_VERSION,
+            "facet_version":contract.facet_version(), "policy_version":contract.policy_version(),
             "profile":"hypervisor","mode":"exec","host_profile_id":context.host_profile_id,
             "run_id":self.run_id,"turn":self.turn,"call_id":call_id,
             "provider_id":self.provider_id,"provider_version":self.provider_version,
-            "document_hash":context.document_hash,"policy_hash":compute_policy_hash(context.policy)?,
+            "document_hash":context.document_hash,"policy_hash":compute_policy_hash(contract.policy_version(), context.policy)?,
             "scope_hash":context.scope_hash,"intent_hash":context.intent_hash,"operation_id":id,
             "canonical_request_hash":digest(self.canonical_request)?,
             "provider_request_hash":digest(self.provider_request)?,

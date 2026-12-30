@@ -1168,8 +1168,9 @@ fn build_execution_test_view(
         event.seq = events.len() + 1;
         events.push(serde_json::to_value(event)?);
     }
+    let edition = crate::errors::document_edition(doc)?;
     let mut metadata = json!({
-        "facet_version": crate::errors::document_edition(doc)?.version(),
+        "facet_version": edition.version(),
         "host_profile_id": ctx.host_profile_id
     });
     let Some(hash) = document_hash else {
@@ -1178,11 +1179,14 @@ fn build_execution_test_view(
 
     let policy_hash = match &ctx.policy_hash {
         Some(value) => Some(value.clone()),
-        None => crate::r_dag::compute_policy_hash(collect_effective_policy(doc).as_ref())?,
+        None => crate::r_dag::compute_policy_hash(
+            edition.policy_version(),
+            collect_effective_policy(doc).as_ref(),
+        )?,
     };
     metadata["document_hash"] = hash.into();
     metadata["policy_hash"] = policy_hash.into();
-    metadata["policy_version"] = fct_ast::POLICY_VERSION.into();
+    metadata["policy_version"] = edition.policy_version().into();
     let mut seed = metadata.clone();
     seed["profile"] = "hypervisor".into();
     seed["mode"] = match ctx.mode {

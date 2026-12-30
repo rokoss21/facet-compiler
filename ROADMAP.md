@@ -89,7 +89,7 @@ not an independent audit of the standard or a second Hypervisor.
 - [x] Minimal second implementation: `conformance/second_impl`, Core profile,
       Python, written from the specification text rather than from this source
 - [x] Match the three accepted Core requests byte for byte and require F801
-      on the remaining nine examples in alpha.10 and alpha.11. Check
+      on the remaining nine examples in alpha.10 through alpha.12. Check
       Hypervisor packing separately. No documented exceptions are bypassed.
 - [x] Resolve the four original questions: §7.2 import splicing, §2.1.1
       literal references and informational Core budgets, and §5.3 multiline

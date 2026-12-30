@@ -90,7 +90,7 @@ case-sensitive ASCII identifiers (§4.1). An extension facet may use
 `@x.<host>.<name>` or `@x_<host>_<name>`; the underscore form does **not**
 declare a lens namespace. Unknown facet cardinality is `F452`.
 
-In the **review compiler** with **2.2.0-alpha.11** selected, this Hypervisor
+In the **review compiler** with **alpha.11 or alpha.12** selected, this Hypervisor
 example joins two strings locally. The user message is `ONE TWO`.
 
 ```facet
@@ -111,7 +111,7 @@ The 13 Appendix A names stay unqualified.
 
 **Migrating from 2.1.3 or alpha.1 through alpha.10:** those documents
 retain the old bare spellings in this host for compatibility. When opting
-into alpha.11, change both the call and `lens_call` policy matcher. For
+into alpha.11 or alpha.12, change both the call and `lens_call` policy matcher. For
 example, change `llm_call()` to `x.fct.llm_call()` and the exact matcher
 to `"x.fct.llm_call"`. Do not grant `"x.fct.*"` just to migrate one operation.
 Old and new names are not aliases. Rebuild caches and evidence rather
@@ -162,7 +162,7 @@ When a lens pipeline is used as a section `strategy`:
 
 A strategy runs on the section text **only when the flexible section
 needs shrinking**. The base `""` below is a placeholder for that text.
-Use the [review binary](06-cli.html#try-the-review-build-separately)
+Use the [review binary](06-cli.html#install-alongside-a-released-binary)
 to run this file as `strategy.facet`:
 
 ```facet
@@ -214,7 +214,7 @@ edition or a change to interface constraints.
 | Entry edition | Lens version | `"id=123" \|> replace("[0-9]+", "X")` |
 |---|---|---|
 | Unversioned, 2.1.3 or alpha.1 through alpha.10 | 1 (literal search) | `id=123` |
-| 2.2.0-alpha.11 | 2 (restricted regex) | `id=X` |
+| 2.2.0-alpha.11 and 2.2.0-alpha.12 | 2 (restricted regex) | `id=X` |
 
 ```facet
 @meta

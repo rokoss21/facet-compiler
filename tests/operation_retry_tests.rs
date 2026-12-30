@@ -450,6 +450,58 @@ fn durable_calls_cannot_claim_or_enter_through_nonledger_routes() {
 }
 
 #[test]
+fn read_only_host_capability_preserves_external_state_across_allowed_calls() {
+    use std::io::{Read, Seek, Write};
+    let mut v = fixture();
+    let source = v["retry"]["source"]
+        .as_str()
+        .unwrap()
+        .replace("write", "read")
+        .replace("alpha.5", "alpha.12")
+        .replace(
+            "allow: [",
+            r#"allow: [{op: "tool_expose", name: "Stock.reserve"}, "#,
+        );
+    v["document_hash"] = json!(format!(
+        "sha256:{}",
+        fct_parser::compute_document_hash(&source)
+    ));
+    let mut exec = ToolExecutor::for_edition(Edition::Preview);
+    exec.register_contract(typed::contract(&source), String::new())
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stock");
+    std::fs::write(&path, "available").unwrap();
+    // The host passes a read-only handle, not a writable path or a mutable service.
+    let file = std::fs::File::open(&path).unwrap();
+    assert!((&file).write_all(b"reserved").is_err());
+    exec.register_handler("Stock.reserve".into(), move |_| {
+        let mut reader = &file;
+        reader.rewind().unwrap();
+        let mut text = String::new();
+        reader.read_to_string(&mut text).unwrap();
+        Ok(ValueNode::String(text))
+    })
+    .unwrap();
+    let policy = object(
+        &json!({"allow":[{"op":"tool_expose","name":"Stock.reserve"},
+        {"op":"tool_call","name":"Stock.reserve","effect":"read"}]}),
+    );
+    let ctx = context(&v, &policy);
+    for id in ["first", "second"] {
+        let out = exec
+            .execute_read(request(id), &ctx, |event| {
+                assert_eq!(event.decision, "allowed");
+                assert_eq!(event.effect_class.as_deref(), Some("read"));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(out.result, ValueNode::String("available".into()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "available");
+    }
+}
+
+#[test]
 fn read_route_rejects_every_non_read_effect_even_with_an_explicit_grant() {
     let v = fixture();
     for effect in [

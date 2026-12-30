@@ -34,7 +34,8 @@ fn executor(
     v: &Value,
     handler: impl Fn(&ToolInvocation) -> EngineResult<ValueNode> + Send + Sync + 'static,
 ) -> ToolExecutor {
-    let mut exec = ToolExecutor::for_edition(Edition::Alpha6);
+    let mut exec =
+        ToolExecutor::for_edition(Edition::from_version(v["edition"].as_str().unwrap()).unwrap());
     exec.register_contract(
         typed::contract(v["source"].as_str().unwrap()),
         String::new(),
@@ -181,6 +182,48 @@ fn recorded(v: &Value, state: &str) -> Value {
     );
     assert_eq!(receipt, db.attempt_evidence("run-1", 1, "call-1").unwrap());
     receipt
+}
+
+#[test]
+fn recorded_attempt_binds_edition_to_policy_even_with_a_recomputed_head() {
+    for (edition, version, wrong) in [("2.2.0-alpha.11", "1", "2"), ("2.2.0-alpha.12", "2", "1")] {
+        let mut v = fixture();
+        let source = v["source"]
+            .as_str()
+            .unwrap()
+            .replace("2.2.0-alpha.6", edition)
+            .replace(
+                "allow: [",
+                r#"allow: [{op: "tool_expose", name: "Stock.reserve"}, "#,
+            );
+        v["edition"] = edition.into();
+        v["document_hash"] = json!(format!(
+            "sha256:{}",
+            fct_parser::compute_document_hash(&source)
+        ));
+        v["source"] = source.into();
+        v["policy"]["allow"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!({"op":"tool_expose","name":"Stock.reserve"}));
+        let mut receipt = recorded(&v, "succeeded");
+        let envelope = json!({"policy_version":version,"policy":v["policy"]});
+        assert_eq!(
+            receipt["metadata"]["policy_hash"],
+            format!(
+                "sha256:{:x}",
+                Sha256::digest(serde_json_canonicalizer::to_vec(&envelope).unwrap())
+            )
+        );
+        assert_eq!(receipt["metadata"]["policy_version"], version);
+        cli(&receipt, None, None, true);
+        receipt["metadata"]["policy_version"] = wrong.into();
+        receipt["provenance"] = execution_provenance(
+            &json!({"domain":receipt["version"],"metadata":receipt["metadata"],"guard":receipt["guard"]}),
+            receipt["provenance"]["events"].as_array().unwrap().clone(),
+        ).unwrap();
+        cli(&receipt, None, None, false);
+    }
 }
 
 #[test]

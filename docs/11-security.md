@@ -3,9 +3,9 @@ permalink: /11-security.html
 title: Security
 ---
 
-# 11. Security Model (Spec v2.1.3)
+# 11. Security Model
 
-This page mirrors normative security behavior from §§16–17.
+The baseline is FACET 2.1.3, §§16–18. The alpha.12 change is marked separately.
 
 ## 1) Hermetic compilation boundary
 
@@ -65,6 +65,40 @@ are denied, even if the document sets the operation default to `true` or
 `"allow"`. Exposure alone never authorizes execution. A matching active
 `deny` rule takes precedence.
 
+### Explicit tool exposure
+
+**Opt-in FACET 2.2.0-alpha.12, policy version `"2"`.** The same document
+without a selector uses 2.1.3 and policy version `"1"`. This compiler
+historically exposed candidate schemas by default through alpha.11.
+The migration changes visibility, not call permissions.
+
+```facet
+@meta
+  facet_version: "2.2.0-alpha.12"
+@interface Tasks
+  fn get() -> string (effect="read")
+@system
+  content: "Check the task."
+  tools: [$Tasks]
+@policy
+  allow: [{id: "show", op: "tool_expose", name: "Tasks.get"}]
+```
+
+Run `facet-fct run --input tasks.facet --pure --format json` with the
+[review build](06-cli.html#install-alongside-a-released-binary). Compare
+`tools` with the `tool_expose` event in `execution.json`:
+
+| Policy in alpha.12 | Request | Exposure event |
+|---|---|---|
+| As above | One schema | Allowed by `show` |
+| Remove the entire policy, or change the operation to `tool_call` | `tools: []` | Denied, no matching grant |
+| Add a matching active deny | `tools: []` | Denied by the first matching deny |
+
+A permissive default cannot replace the grant. An exposure denial leaves
+the system message intact. Core does not support interface declarations.
+When upgrading, regenerate hashes and approvals from the selected edition;
+never rewrite the version field on an old record.
+
 ## 5) Fail-closed error split
 
 - `F454`: deterministic policy deny
@@ -78,7 +112,7 @@ Standard effects: `read`, `write`, `external`, `payment`, `filesystem`, `network
 
 Key rules:
 
-- `read` is non-mutating by contract
+- `read` is non-mutating by contract. The host must enforce this, for example by passing a read-only handle. A declaration cannot sandbox arbitrary host code.
 - classes are not interchangeable
 - Level-1/2 lenses require declared `effect_class` (`F456` if missing/invalid)
 

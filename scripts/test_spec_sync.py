@@ -74,6 +74,8 @@ class SpecSyncTests(unittest.TestCase):
             next(self.root.glob("FACET-v*-alpha.9-Language-Specification.md")),
             self.root / "tests/fixtures/portable_core.json",
             next(self.root.glob("FACET-v*-alpha.10-Language-Specification.md")),
+            next(self.root.glob("FACET-v*-alpha.11-Language-Specification.md")),
+            self.root / "tests/fixtures/tool_exposure.json",
             self.root / "tests/fixtures/human_approval.json",
             self.root / "tests/fixtures/operation_identity.json",
             self.root / "tests/fixtures/tool_outcomes.json",
@@ -191,13 +193,16 @@ class SpecSyncTests(unittest.TestCase):
     def test_backlog_has_stable_ids_categories_and_full_text(self):
         result = self.coverage("--list-uncovered")
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("[safety] 501451e774d14f4c", result.stdout)
-        self.assertIn("default SHOULD be DENY.", result.stdout)
+        self.assertIn("[other] 685ed2fcf30f7396  6 (MUST) Implementations MUST produce an AST with at least:", result.stdout)
+        self.assertNotIn("33695f3dfae67133", result.stdout)
         self.assertNotIn("560efd3b725b6046", result.stdout)
         self.assertNotIn("2782554ab62437f5", result.stdout)
         self.assertIn("interoperability", result.stdout)
         self.assertIn("not covered", result.stdout)
         self.assertNotIn("316cae5a787dd2dc", result.stdout)
+
+    def test_explicit_exposure_requires_a_negative_case(self):
+        self.check_mapping(lambda m: m["33695f3dfae67133"].pop("negative"), "Missing negative case")
 
     def test_signed_artifact_discovery_requires_a_negative_case(self):
         self.check_mapping(lambda m: m["2782554ab62437f5"].pop("negative"), "Missing negative case")

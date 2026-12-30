@@ -109,14 +109,14 @@ Unmappable type usage must raise `F452`.
 
 ## Preview: constrained interfaces
 
-Requires [fct 0.2.0-alpha.11](06-cli.html#try-the-review-build-separately).
-Adapted from [FACET 2.2.0-alpha.11](https://github.com/rokoss21/facet-standard/blob/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/SPECIFICATION.md) §§2.3, 13.4–13.5 and Appendix D.
+Requires [fct 0.2.0-alpha.12](06-cli.html#install-alongside-a-released-binary).
+Adapted from [FACET 2.2.0-alpha.12](https://github.com/rokoss21/facet-standard/blob/2efbc240191cb9d9c5acbbbbe76abfc3dc1d656c/SPECIFICATION.md) §§2.3, 13.4–13.5 and Appendix D.
 All earlier preview selectors still support constrained interfaces.
 Alpha.2 adds [tool outcomes and public diagnostics](19-agent-loop.html#tool-outcomes) (§13.6).
 
 ```facet
 @meta
-  facet_version: "2.2.0-alpha.11"
+  facet_version: "2.2.0-alpha.12"
 @interface Stock
   fn reserve(sku: string<pattern="^[A-Z]{2}[0-9]+$">, units: int<min=1, max=8>, lane: string<enum=["normal", "rush"]> | null) -> int<min=0> (effect="write")
 ```
@@ -144,5 +144,7 @@ a write that already happened is not undone.
   still require a key. The provider schema alone cannot enforce all FTS rules.
 
 The request, typed descriptor, cache keys and evidence carry or bind the
-selected edition. Policy semantics are unchanged (`policy_version: "1"`).
+selected edition. Declaring `Stock.reserve` does not make its schema visible
+in alpha.12. Add a [tool exposure rule](11-security.html#explicit-tool-exposure)
+to include it. Earlier editions keep policy version `"1"`.
 Keep evidence and caches from different editions separate.

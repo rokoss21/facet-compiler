@@ -5,17 +5,17 @@ title: CLI Reference
 
 # 06. CLI Reference (`facet-fct`)
 
-Development build from `master`: **fct 0.2.0-alpha.11**. The default language is **FACET 2.1.3**.
-The [2.2.0-alpha.11 preview](04-type-system.html#preview-constrained-interfaces)
+Review build from `review/provider-turn-safety`: **fct 0.2.0-alpha.12**. The default language is **FACET 2.1.3**.
+The [2.2.0-alpha.12 preview](04-type-system.html#preview-constrained-interfaces)
 is selected in the entry document, not with a CLI flag. The tracked-call (§13.7) and native ledger (§§13.8–13.9) APIs are for Rust hosts. Selecting the edition does not give separate CLI invocations a shared operation store.
 
-## Install from the default branch
+## Install the review build
 
 For prebuilt binaries, see [v0.1.4](https://github.com/rokoss21/facet-compiler/releases/tag/v0.1.4).
 The Git command below installs the development compiler.
 
 ```bash
-cargo install --locked --git https://github.com/rokoss21/facet-compiler --branch master --bin facet-fct
+cargo install --locked --git https://github.com/rokoss21/facet-compiler --branch review/provider-turn-safety --bin facet-fct
 facet-fct --version
 ```
 
@@ -29,9 +29,9 @@ alias fct=facet-fct
 
 ```bash
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
-  --branch master --root "$HOME/.facet-preview" --bin facet-fct
+  --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.11
+# fct 0.2.0-alpha.12
 ```
 
 Use the full path above instead of `facet-fct` to test the preview without
@@ -59,11 +59,11 @@ Commands:
 
 ## Portable Core
 
-With fct 0.2.0-alpha.11, put this in `hello.facet`:
+With fct 0.2.0-alpha.12, put this in `hello.facet`:
 
 ```facet
 @meta
-  facet_version: "2.2.0-alpha.11"
+  facet_version: "2.2.0-alpha.12"
 @vars
   settings: {
     show: true,
@@ -81,7 +81,7 @@ The result contains `{"content":"Hello","role":"user"}`, even though five
 UTF-8 bytes exceed the reported budget of three. Core reports the budget;
 `run --pure` enforces it and rejects this critical overflow with F901.
 A document's `@context.budget` takes precedence over the host default.
-Use `core` with an explicit alpha.10 or alpha.11 selector. It resolves imports, validates,
+Use `core` with an explicit alpha.10, alpha.11 or alpha.12 selector. It resolves imports, validates,
 looks up literal variables and emits compact canonical JSON on stdout
 (profile `core`, mode `pure`). No execution graph, tools, guard or
 `execution.json`. The default `run` command still uses Hypervisor.
@@ -129,7 +129,7 @@ fresh meter set by `--gas-limit`. Assert its usage with `telemetry.gas_used`
 (or the existing `telemetry.gas` alias). Each computed variable costs one unit
 and each invoked lens costs its registered amount, including nested
 arguments. Skipped messages and unused strategies cost no lens gas.
-The [alpha.11 strategy check](08-lenses.html#choosing-a-layout-strategy)
+The [alpha.11 and alpha.12 strategy check](08-lenses.html#choosing-a-layout-strategy)
 still applies before evaluation, even if all content fits.
 Exceeding the limit returns `F902` before that lens executes. A contract
 that depended on unmetered local calls may now require a larger limit.
@@ -143,6 +143,10 @@ facet-fct run \
   --format pretty \
   --pure
 ```
+
+For alpha.12, inspect `metadata.policy_version` (string `"2"`) and
+`tools` together. A missing exposure grant produces a denied event in
+`execution.json`, not a failed render. See [explicit tool exposure](11-security.html#explicit-tool-exposure).
 
 ## `inspect`
 
@@ -324,7 +328,7 @@ signature over the entire receipt.
 
 ## Offline replay
 
-The review build reads **one** `facet.evidence/3` receipt (FACET 2.2.0-alpha.6 through alpha.11, §13.10).
+The review build reads **one** `facet.evidence/3` receipt (FACET 2.2.0-alpha.6 through alpha.12, §13.10).
 Use `verify` to check its structure and chain. Use `replay` to recover the recorded
 decision and state, and to check the supplied result on success.
 Unlike `agent`, neither command executes handlers. Neither command recovers a live store.
@@ -374,7 +378,7 @@ key. Expect two turns, one dispatch and a completed stop. Do not use
 
 ## Run journals
 
-In an **alpha.7 through alpha.11 Hypervisor exec** document, `agent --journal` saves the
+In an **alpha.7 through alpha.12 Hypervisor exec** document, `agent --journal` saves the
 guard prefix before dispatch. Use new paths for both files. Given a contract
 and a recorded script (see [working example](19-agent-loop.html#run-checkpoints)):
 

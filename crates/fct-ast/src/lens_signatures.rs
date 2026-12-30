@@ -485,7 +485,7 @@ impl LensSignatureRegistry {
 
 impl LensSignatureProvider for LensSignatureRegistry {
     fn select_edition(&mut self, edition: Edition) {
-        let preview = edition == Edition::Preview;
+        let preview = edition.uses_v2_lens_catalog();
         if self.builtins && self.preview != preview {
             self.preview = preview;
             self.signatures

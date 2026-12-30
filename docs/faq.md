@@ -46,7 +46,7 @@ Model generation remains provider/model-dependent.
 
 Core parses full syntax but rejects disallowed constructs with `F801`.
 Examples: `@input`, interfaces and lens pipelines. The [Core command](06-cli.html#portable-core)
-requires an alpha.10 or alpha.11 selector. It resolves literal references
+requires an alpha.10, alpha.11 or alpha.12 selector. It resolves literal references
 but reports the budget without packing. Use `run --pure` for bounded layout.
 
 ## 7) How are messages ordered in canonical JSON?

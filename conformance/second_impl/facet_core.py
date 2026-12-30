@@ -38,8 +38,8 @@ ALPHA7_VERSION = "2.2.0-alpha.7"
 ALPHA8_VERSION = "2.2.0-alpha.8"
 ALPHA9_VERSION = "2.2.0-alpha.9"
 ALPHA10_VERSION = "2.2.0-alpha.10"
-PREVIEW_VERSION = "2.2.0-alpha.11"
-POLICY_VERSION = "1"
+ALPHA11_VERSION = "2.2.0-alpha.11"
+PREVIEW_VERSION = "2.2.0-alpha.12"
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 FACET_OR_LENS = rf"(?:x\.{IDENTIFIER.pattern}\.)?{IDENTIFIER.pattern}"
@@ -485,7 +485,7 @@ def parse_document(source: str, base_dir: Path) -> tuple[list[Block], str]:
         index += 1
         body, index = parse_body(lines, index, 2, meta=name == "meta")
         if name == "meta" and isinstance(body, dict) and "facet_version" in body:
-            if selected or body["facet_version"] not in (FACET_VERSION, ALPHA1_VERSION, ALPHA2_VERSION, ALPHA3_VERSION, ALPHA4_VERSION, ALPHA5_VERSION, ALPHA6_VERSION, ALPHA7_VERSION, ALPHA8_VERSION, ALPHA9_VERSION, ALPHA10_VERSION, PREVIEW_VERSION):
+            if selected or body["facet_version"] not in (FACET_VERSION, ALPHA1_VERSION, ALPHA2_VERSION, ALPHA3_VERSION, ALPHA4_VERSION, ALPHA5_VERSION, ALPHA6_VERSION, ALPHA7_VERSION, ALPHA8_VERSION, ALPHA9_VERSION, ALPHA10_VERSION, ALPHA11_VERSION, PREVIEW_VERSION):
                 raise FacetError("F452", "duplicate or unsupported edition selector")
             selected = True
         blocks.append(Block(name=name, attributes=attributes, body=body))
@@ -741,7 +741,7 @@ def policy_condition(cond: Any, variables: dict[str, Any], reachable: bool = Tru
 
 def validate_policy(policy: dict, variables: dict, edition: str) -> None:
     """Core checks the merged rules, but never dispatches or filters a call."""
-    if edition == PREVIEW_VERSION:
+    if edition in (ALPHA11_VERSION, PREVIEW_VERSION):
         lenses = STANDARD_LENSES | {"x.fct." + name for name in HOST_LENSES}
     else:
         lenses = STANDARD_LENSES | HOST_LENSES | {"reduce", "to_string", "to_number"}
@@ -816,13 +816,14 @@ def render(
 
     variables = merged_singleton(blocks, "vars") or {}
     edition = meta.get("facet_version", FACET_VERSION)
+    policy_version = "2" if edition == PREVIEW_VERSION else "1"
     policy = merged_singleton(blocks, "policy")
     policy_hash = None
     if policy is not None:
         validate_policy(policy, variables, edition)
         effective = strip_refs(policy)
         policy_hash = sha256_prefixed(
-            jcs({"policy_version": POLICY_VERSION, "policy": effective}).encode("utf-8")
+            jcs({"policy_version": policy_version, "policy": effective}).encode("utf-8")
         )
 
     # §18.1.2: system blocks, then user, then assistant; source order within each.
@@ -861,7 +862,7 @@ def render(
             "host_profile_id": host_profile_id,
             "document_hash": sha256_prefixed(resolved_source.encode("utf-8")),
             "policy_hash": policy_hash,
-            "policy_version": POLICY_VERSION,
+            "policy_version": policy_version,
             "budget_units": budget,
             "target_provider_id": target_provider_id,
         },

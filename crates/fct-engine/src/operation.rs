@@ -2,7 +2,7 @@
 use crate::evidence::digest;
 use crate::r_dag::compute_policy_hash;
 use crate::{value_node_map_to_json, EngineError, EngineResult, ExecutionMode, ToolInvocation};
-use fct_ast::{OrderedMap, ValueNode, POLICY_VERSION};
+use fct_ast::{OrderedMap, ValueNode};
 use fct_validator::ToolContract;
 use serde_json::{json, Value};
 use std::collections::{hash_map::Entry, HashMap};
@@ -114,8 +114,8 @@ impl OperationProposal {
         let proposal = digest(&json!({
             "domain": "facet.proposal/1", "operation_id": id,
             "actor_hash": context.actor_hash, "host_profile_id": context.host_profile_id,
-            "schema_hash": contract.schema_hash()?, "policy_version": POLICY_VERSION,
-            "policy_hash": compute_policy_hash(context.policy)?,
+            "schema_hash": contract.schema_hash()?, "policy_version": contract.policy_version(),
+            "policy_hash": compute_policy_hash(contract.policy_version(), context.policy)?,
             "args_hash": digest(&args)?, "float_tags": tags,
         }))?;
         Ok(Self {

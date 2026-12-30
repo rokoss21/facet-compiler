@@ -1,4 +1,37 @@
 {
+  "416d6123d6968e0e": {
+    "tests": [
+      "evidence_tests::exposure_vectors_bind_policy_to_request_and_decision_in_both_modes",
+      "evidence_tests::rehashed_artifact_cannot_substitute_another_policy_edition",
+      "guarded_dispatch_tests::policy_v2_binds_approval_and_refuses_v1_signature_before_handler_entry",
+      "attempt_replay_tests::recorded_attempt_binds_edition_to_policy_even_with_a_recomputed_head",
+      "run_checkpoint_tests::recorded_agent_preserves_explicit_exposure_and_call_under_both_policies"
+    ],
+    "note": "Policy v2 changes the default for schema exposure. Identical policies have versioned hashes; rehashed artifacts and prior approvals cannot be relabeled."
+  },
+  "33695f3dfae67133": {
+    "tests": [
+      "evidence_tests::exposure_vectors_bind_policy_to_request_and_decision_in_both_modes",
+      "interface_tools_tests::core_renderer_omits_denied_schemas_and_descriptors_without_enabling_interfaces"
+    ],
+    "positive": "evidence_tests::exposure_vectors_bind_policy_to_request_and_decision_in_both_modes",
+    "negative": "interface_tools_tests::core_renderer_omits_denied_schemas_and_descriptors_without_enabling_interfaces",
+    "note": "RFC 0018: an active grant exposes a schema; absent, inactive, call-only, permissive defaults and overriding denies do not. No denied descriptors escape the renderer."
+  },
+  "eacf185dbceded32": {
+    "tests": [
+      "interface_tools_tests::core_renderer_omits_denied_schemas_and_descriptors_without_enabling_interfaces",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ],
+    "note": "The optional Core renderer path omits denied tools. The Core CLI still rejects interface declarations with F801 and emits no artifact."
+  },
+  "97958f91977d5ef4": {
+    "tests": [
+      "operation_retry_tests::read_only_host_capability_preserves_external_state_across_allowed_calls",
+      "operation_retry_tests::read_route_rejects_every_non_read_effect_even_with_an_explicit_grant"
+    ],
+    "note": "Host fixture only: a read-only handle rejects writes and repeated reads leave external bytes unchanged. The executor excludes non-read effects from this route, not arbitrary host misbehavior."
+  },
   "1ac06467569664f4": {
     "tests": [
       "source_form_tests::unknown_extension_cardinality_is_not_merged_into_meta",
@@ -332,7 +365,7 @@
       "profile_input_tests::required_nullable_input_distinguishes_null_from_missing"
     ]
   },
-  "0053fd3b41e25b46": {
+  "99a4d1a0592cd5c7": {
     "tests": [
       "profile_input_tests::numeric_variable_segments_are_not_list_access",
       "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
@@ -1115,7 +1148,7 @@
     "negative": "guard_defaults_tests::unguarded_public_routes_cannot_dispatch_even_registered_handlers",
     "note": "Unverified invocation, substituted effect and missing lens grants cannot reach a handler."
   },
-  "5e2e62f43aad0b17": {
+  "e261f784f54c4c84": {
     "tests": [
       "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
       "agent_loop_tests::scripted_turn_cannot_call_hidden_or_unhandled_tools",
@@ -1969,13 +2002,13 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "4bf534d56138e5da": {
+  "c2f044f311585718": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
       "artifact_verify_tests::reject_bad_versions_ambiguous_json_and_inconsistent_seeds_without_echoing_input"
     ],
-    "note": "Pin policy_version to string 1 for all supported editions and verify consistency between canonical metadata and evidence."
+    "note": "Pin policy_version to string 2 for alpha.12 and 1 for previous editions and verify consistency between canonical metadata and evidence."
   },
   "42818e59b1d1d1e8": {
     "tests": ["cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"],
@@ -1989,7 +2022,7 @@
     "tests": ["cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"],
     "note": "Nested multiline literals, comments and delimiters, invalid separators and indentation."
   },
-  "cfba4186d13049cd": {
+  "badf52f9699303cc": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"
@@ -2004,7 +2037,7 @@
     ],
     "note": "§2.3 Imports inherit the entry edition. Legacy and Core do not accept the preview grammar as usable interfaces."
   },
-  "47564a17719abd25": {
+  "aff3c9446a1682af": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "guard_defaults_tests::edition_isolates_lens_cache_and_guard_input_even_for_identical_values",

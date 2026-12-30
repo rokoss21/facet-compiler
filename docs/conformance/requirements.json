@@ -85,11 +85,11 @@
       "text": "A host MAY include a secondary legacy code in auxiliary diagnostics, but the primary error identifier MUST be namespaced."
     },
     {
-      "id": "cfba4186d13049cd",
+      "id": "badf52f9699303cc",
       "section": "2.3",
       "section_title": "Edition selection (Normative)",
       "strength": "MUST",
-      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.11\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"`, `\"2.2.0-alpha.3\"`, `\"2.2.0-alpha.4\"`, `\"2.2.0-alpha.5\"`, `\"2.2.0-alpha.6\"`, `\"2.2.0-alpha.7\"`, `\"2.2.0-alpha.8\"`, `\"2.2.0-alpha.9\"` and `\"2.2.0-alpha.10\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
+      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.12\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"`, `\"2.2.0-alpha.3\"`, `\"2.2.0-alpha.4\"`, `\"2.2.0-alpha.5\"`, `\"2.2.0-alpha.6\"`, `\"2.2.0-alpha.7\"`, `\"2.2.0-alpha.8\"`, `\"2.2.0-alpha.9\"`, `\"2.2.0-alpha.10\"` and `\"2.2.0-alpha.11\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
     },
     {
       "id": "2050ef539e91b275",
@@ -99,11 +99,11 @@
       "text": "Imported modules MUST inherit the entry edition and MUST NOT declare a selector, even an identical one (`F452`). Check before singleton merging. A valid constrained signature (§13.4) in the 2.1.3 compatibility path MUST be rejected (`F452`); Core rejects interfaces per §2.1.1."
     },
     {
-      "id": "47564a17719abd25",
+      "id": "aff3c9446a1682af",
       "section": "2.3",
       "section_title": "Edition selection (Normative)",
       "strength": "MUST",
-      "text": "Implementations MUST bind the selected edition to canonical metadata, typed descriptors, Appendix C cache keys, Appendix F metadata, input hashes and the chain seed. Policy semantics are unchanged: `policy_version` remains `\"1\"`. Do not reinterpret historical artifacts or reuse cached values across editions."
+      "text": "Implementations MUST bind the selected edition to canonical metadata, typed descriptors, Appendix C cache keys, Appendix F metadata, input hashes and the chain seed. This edition uses `policy_version` `\"2\"` for explicit tool exposure (§16.6.3). All earlier editions retain `\"1\"`. Do not reinterpret historical artifacts or reuse cached values across editions."
     },
     {
       "id": "d428c2e2979cf304",
@@ -1128,11 +1128,11 @@
       "text": "Any dependency cycle MUST raise `F505`."
     },
     {
-      "id": "0053fd3b41e25b46",
+      "id": "99a4d1a0592cd5c7",
       "section": "14.8",
       "section_title": "Variable path traversal (Normative)",
       "strength": "MUST",
-      "text": "list indexing is not standardized in v2.2.0-alpha.11; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
+      "text": "list indexing is not standardized in v2.2.0-alpha.12; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
     },
     {
       "id": "0534e54f2886bf3f",
@@ -1499,11 +1499,11 @@
       "text": "The guard MUST be invoked for:"
     },
     {
-      "id": "5e2e62f43aad0b17",
+      "id": "e261f784f54c4c84",
       "section": "16.6.1",
       "section_title": "Guard requirement (Normative)",
       "strength": "MUST",
-      "text": "the host MAY guard `tool_expose` and/or `message_emit`; if implemented, it MUST be consistent with this section and MUST emit guard decisions (Appendix F)."
+      "text": "Hypervisor guards every `tool_expose` (§18.1.3). The host MAY guard `message_emit`; if implemented, it MUST be consistent with this section and MUST emit guard decisions (Appendix F)."
     },
     {
       "id": "d937a7d07bc662de",
@@ -1562,11 +1562,11 @@
       "text": "default MUST be DENY."
     },
     {
-      "id": "501451e774d14f4c",
+      "id": "33695f3dfae67133",
       "section": "16.6.3",
       "section_title": "Default policy (Normative)",
-      "strength": "SHOULD",
-      "text": "default SHOULD be DENY."
+      "strength": "MUST",
+      "text": "default MUST be DENY, even if a host or `defaults` would otherwise allow exposure. Only a matching active `tool_expose` allow rule not overridden by a deny permits inclusion. A denied exposure omits the schema and records the decision (§18.1.3); it does not abort rendering."
     },
     {
       "id": "815d53995885e329",
@@ -1653,11 +1653,11 @@
       "text": "Phase 5 MUST produce a provider-agnostic Canonical JSON object with:"
     },
     {
-      "id": "4bf534d56138e5da",
+      "id": "c2f044f311585718",
       "section": "18.1",
       "section_title": "Canonical JSON model (Normative)",
       "strength": "MUST",
-      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.11. MUST be incremented by the FACET standard if policy semantics change in a future version."
+      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"2\"` for v2.2.0-alpha.12. MUST be incremented by the FACET standard if policy semantics change in a future version."
     },
     {
       "id": "ff2962f25dcd294b",

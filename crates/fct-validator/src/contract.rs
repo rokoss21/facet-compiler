@@ -36,6 +36,8 @@ pub fn document_edition(doc: &FacetDocument) -> ValidationResult<Edition> {
 pub struct ToolContract {
     profile: &'static str,
     facet_version: &'static str,
+    #[serde(skip)]
+    edition: Edition,
     name: String,
     effect: String,
     input_schema: Value,
@@ -86,6 +88,7 @@ impl ToolContract {
         let contract = Self {
             profile: "facet.tool-contract/1",
             facet_version: edition.version(),
+            edition,
             name,
             effect: effect.into(),
             input_schema,
@@ -99,6 +102,9 @@ impl ToolContract {
         Ok(contract)
     }
 
+    pub fn policy_version(&self) -> &'static str {
+        self.edition.policy_version()
+    }
     pub fn facet_version(&self) -> &'static str {
         self.facet_version
     }

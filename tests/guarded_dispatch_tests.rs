@@ -906,6 +906,48 @@ fn signed_binding(
 }
 
 #[test]
+fn policy_v2_binds_approval_and_refuses_v1_signature_before_handler_entry() {
+    let (mut v, rows) = approval_fixture();
+    let source = v["source"]
+        .as_str()
+        .unwrap()
+        .replace("alpha.11", "alpha.12");
+    v["expected"]["document_hash"] = json!(format!(
+        "sha256:{}",
+        fct_parser::compute_document_hash(&source)
+    ));
+    v["source"] = json!(source);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let policy = fields(&v["base_policy"]);
+    let ctx = context(&v, &policy);
+    let authority = reviewer(
+        octets(&rows[0]["public_key"]),
+        Arc::new(AtomicUsize::new(99)),
+    );
+    let tool = register(&v, &calls)
+        .unwrap()
+        .require_approval(authority.clone())
+        .unwrap();
+    let pin = signed_binding(&tool, &ctx, &v, &rows[0]);
+    let msg: Value = serde_json::from_slice(
+        &pin.approval_message(&authority, [0xab; 16], 100, ApprovalDecision::Allow)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(msg["policy_version"], "2");
+    let mut db = OperationLedger::in_memory(ctx.scope_hash, 150000).unwrap();
+    let result = tool
+        .reserve(invocation(&v), &ctx, Some(&pin), &mut db, |d| {
+            assert_eq!(d.error_code.as_deref(), Some("F455"));
+            Ok(())
+        })
+        .and_then(|t| t.dispatch(|_, _| Some(Succeeded)));
+    assert!(result.is_err());
+    assert_eq!(calls.load(SeqCst), 0);
+    assert_eq!(db.available().unwrap(), 150000);
+}
+
+#[test]
 fn signed_approval_matches_rfc_0017_and_only_enters_once() {
     let (v, rows) = approval_fixture();
     let calls = Arc::new(AtomicUsize::new(0));

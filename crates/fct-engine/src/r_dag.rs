@@ -4,12 +4,11 @@
 
 use crate::call_guard::{evaluate_call, OpDesc};
 use crate::errors::{EngineError, EngineResult};
-#[cfg(test)]
-use fct_ast::FACET_VERSION;
 use fct_ast::{
     BodyNode, Edition, FacetDocument, FacetNode, OrderedMap, PipelineNode, ScalarValue, ValueNode,
-    POLICY_VERSION,
 };
+#[cfg(test)]
+use fct_ast::{FACET_VERSION, POLICY_VERSION};
 use fct_std::{LensContext, LensRegistry, TrustLevel};
 use sha2::{Digest, Sha256};
 use std::cmp::Reverse;
@@ -453,7 +452,10 @@ impl RDagEngine {
         }
 
         ctx.effective_policy = self.effective_policy.clone();
-        ctx.policy_hash = compute_policy_hash(self.effective_policy.as_ref())?;
+        ctx.policy_hash = compute_policy_hash(
+            self.edition.policy_version(),
+            self.effective_policy.as_ref(),
+        )?;
         ctx.freeze_variables();
         Ok(())
     }
@@ -618,6 +620,7 @@ impl RDagEngine {
             // Policy v1 uses the operation and computed variables, not future argument values.
             // A denied parent must not enter a child operation to prepare its evidence.
             let desc = OpDesc {
+                edition: self.edition,
                 op: "lens_call",
                 name: &lens_call.name,
                 effect_class: effect_class.as_deref(),
@@ -873,6 +876,7 @@ pub(crate) fn collect_effective_policy(
 }
 
 pub(crate) fn compute_policy_hash(
+    policy_version: &str,
     effective_policy: Option<&OrderedMap<String, ValueNode>>,
 ) -> EngineResult<Option<String>> {
     let Some(policy_map) = effective_policy else {
@@ -880,7 +884,7 @@ pub(crate) fn compute_policy_hash(
     };
 
     let envelope = serde_json::json!({
-        "policy_version": POLICY_VERSION,
+        "policy_version": policy_version,
         "policy": ordered_map_to_json(policy_map)?,
     });
     let canonical = canonicalize_json(&envelope)?;

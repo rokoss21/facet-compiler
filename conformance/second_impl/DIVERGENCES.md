@@ -14,7 +14,7 @@ implementation's message for another's.
 | Input | What the check requires |
 |---|---|
 | Original files, no edition selector | Python Core and Rust Hypervisor Pure satisfy separate expectations for 01, 05 and 10, including the same pinned source hashes. Python Core rejects the other nine with F801. |
-| Temporary copies with an alpha.10 or alpha.11 entry selector | Rust Core and Python Core emit byte-identical requests for 01, 05 and 10. The other nine require exit 1, a primary F801, no stdout and no Core artifact. Hypervisor Pure is checked against its own message and budget expectations. |
+| Temporary copies with an alpha.10, alpha.11 or alpha.12 entry selector | Rust Core and Python Core emit byte-identical requests for 01, 05 and 10. The other nine require exit 1, a primary F801, no stdout and no Core artifact. Hypervisor Pure is checked against its own message and budget expectations. |
 
 Rust `core` requires a portable edition selector. An explicit selector changes
 the document hash. Never compare the original hash with a selected copy's

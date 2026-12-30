@@ -81,6 +81,7 @@ impl Cursor {
                                 | fct_ast::ALPHA8_VERSION
                                 | fct_ast::ALPHA9_VERSION
                                 | fct_ast::ALPHA10_VERSION
+                                | fct_ast::ALPHA11_VERSION
                                 | fct_ast::PREVIEW_VERSION
                         )
                     ) && m["profile"] == "hypervisor"

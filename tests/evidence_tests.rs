@@ -245,6 +245,114 @@ fn suite_artifacts_verify_independently_without_overwriting_run() {
 }
 
 #[test]
+fn exposure_vectors_bind_policy_to_request_and_decision_in_both_modes() {
+    let vectors: Vec<Value> =
+        serde_json::from_str(include_str!("fixtures/tool_exposure.json")).unwrap();
+    assert_eq!(vectors.len(), 12);
+    let case = Fixture::new("tool-exposure");
+    for row in vectors {
+        let edition = row["facet_version"].as_str().unwrap();
+        let policy = match row["case"].as_str().unwrap() {
+            "none" => "",
+            "default" => "  defaults: {tool_expose: true}",
+            "call" => r#"  allow: [{op: "tool_call", name: "Tasks.get", id: "show"}]"#,
+            "inactive" => {
+                r#"  allow: [{op: "tool_expose", name: "Tasks.get", id: "show", when: false}]"#
+            }
+            "show" => r#"  allow: [{op: "tool_expose", name: "Tasks.get", id: "show"}]"#,
+            "block" => {
+                r#"  allow: [{op: "tool_expose", name: "Tasks.get", id: "show"}]
+  deny: [{op: "tool_expose", name: "Tasks.get", id: "hide"}]"#
+            }
+            _ => panic!("unknown RFC 0018 vector"),
+        };
+        let mut source = format!(
+            r#"@meta
+  facet_version: "{edition}"
+@interface Tasks
+  fn get() -> string (effect="read")
+@system
+  content: "check"
+  tools: [$Tasks]
+"#
+        );
+        if !policy.is_empty() {
+            source.push_str(&format!("@policy\n{policy}\n"));
+        }
+        fs::write(case.0.join("main.facet"), source).unwrap();
+        for mode in ["pure", "exec"] {
+            let request = case.invoke("run", &["--format", "json", &format!("--{mode}")], true);
+            let artifact: Value =
+                serde_json::from_slice(&fs::read(case.0.join("execution.json")).unwrap()).unwrap();
+            for m in [&request["metadata"], &artifact["metadata"]] {
+                for key in ["facet_version", "policy_hash", "policy_version"] {
+                    assert_eq!(m[key], row[key], "{key}: {row}");
+                }
+            }
+            let visible = row["decision"] == "allowed";
+            assert_eq!(
+                request["tools"].as_array().unwrap().len(),
+                usize::from(visible),
+                "{row}"
+            );
+            assert_eq!(request["messages"][0]["content"], "check");
+            let events = artifact["provenance"]["events"].as_array().unwrap();
+            assert_eq!(events.len(), 2);
+            let event = &events[1];
+            assert_eq!(event["seq"], 2);
+            assert_eq!(event["op"], "tool_expose");
+            assert_eq!(event["name"], "Tasks.get");
+            assert_eq!(event["decision"], row["decision"]);
+            assert_eq!(event["policy_rule_id"], row["policy_rule_id"]);
+            if !visible {
+                assert_eq!(event["error_code"], "F454");
+            }
+            assert_eq!(
+                artifact["provenance"]["hash_chain"]["head"],
+                replay(&artifact, mode)
+            );
+            case.invoke("verify", &["--profile", "hypervisor", "--mode", mode], true);
+        }
+    }
+}
+
+#[test]
+fn rehashed_artifact_cannot_substitute_another_policy_edition() {
+    let case = Fixture::new("policy-version-substitution");
+    for (edition, wrong) in [("2.2.0-alpha.11", "2"), ("2.2.0-alpha.12", "1")] {
+        fs::write(
+            case.0.join("main.facet"),
+            format!("@meta\n  facet_version: \"{edition}\"\n@user\n  content: \"a\"\n"),
+        )
+        .unwrap();
+        case.invoke("run", &["--pure", "--format", "json"], true);
+        let path = case.0.join("execution.json");
+        let mut artifact: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        artifact["metadata"]["policy_version"] = wrong.into();
+        artifact["provenance"]["hash_chain"]["head"] = replay(&artifact, "pure").into();
+        fs::write(&path, serde_json::to_vec(&artifact).unwrap()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+            .current_dir(&case.0)
+            .args([
+                "verify",
+                "--artifact",
+                "execution.json",
+                "--profile",
+                "hypervisor",
+                "--mode",
+                "pure",
+            ])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("unsupported Appendix F version"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
 fn edition_binds_request_report_hashes_and_verification() {
     let case = Fixture::new("editions");
     let source = r#"@interface Catalog
@@ -270,6 +378,7 @@ fn edition_binds_request_report_hashes_and_verification() {
         ("facet_version: \"2.2.0-alpha.9\"", "2.2.0-alpha.9"),
         ("facet_version: \"2.2.0-alpha.10\"", "2.2.0-alpha.10"),
         ("facet_version: \"2.2.0-alpha.11\"", "2.2.0-alpha.11"),
+        ("facet_version: \"2.2.0-alpha.12\"", "2.2.0-alpha.12"),
     ] {
         fs::write(
             case.0.join("main.facet"),
@@ -281,7 +390,13 @@ fn edition_binds_request_report_hashes_and_verification() {
         let artifact: Value =
             serde_json::from_slice(&fs::read(case.0.join("execution.json")).unwrap()).unwrap();
         assert_eq!(request["metadata"]["facet_version"], edition);
-        assert_eq!(request["metadata"]["policy_version"], "1");
+        let policy_version = if edition == "2.2.0-alpha.12" {
+            "2"
+        } else {
+            "1"
+        };
+        assert_eq!(request["metadata"]["policy_version"], policy_version);
+        assert_eq!(artifact["metadata"]["policy_version"], policy_version);
         assert_eq!(report["metadata"]["facet_version"], edition);
         assert_eq!(artifact["metadata"]["facet_version"], edition);
         assert_eq!(
