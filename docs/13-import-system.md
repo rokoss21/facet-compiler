@@ -91,6 +91,12 @@ Inside `@policy`:
 - rules without `id` append in encounter order
 - invalid non-string `id` raises `F452`
 
+Use identifiers for keys, including inside a rule or condition. For example,
+`{op: "message_emit", when: {not: false}}` is valid. Writing `"op"` or
+`"not"` as a key raises `F452` even if a later rule replaces that value.
+Fix the original module as well as the entry file. Keep string **values**
+quoted. Only `@meta` accepts quoted keys (§§12.1, 16.2.1).
+
 ## Determinism implications
 
 Phase 1 output must be deterministic:

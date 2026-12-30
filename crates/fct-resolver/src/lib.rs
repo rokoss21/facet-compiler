@@ -143,11 +143,8 @@ pub enum ResolverError {
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 
-    /// Parse error in an imported FACET file.
-    ///
-    /// This occurs when an imported file exists but contains invalid FACET
-    /// syntax that cannot be parsed.
-    #[error("Parse error in imported file: {0}")]
+    /// Parser diagnostic from the entry source or an imported module.
+    #[error("{0}")]
     ParseError(String),
 
     /// X.resolver.FILE_TIMEOUT: File read operation timed out.

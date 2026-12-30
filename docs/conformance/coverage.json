@@ -1,4 +1,34 @@
 {
+  "8c28ab39c8abd2d0": {
+    "tests": [
+      "policy_source_tests::policy_keys_are_identifiers_even_in_nested_and_skipped_conditions",
+      "policy_source_tests::imports_cannot_clear_a_quoted_rule_key_by_overriding_the_rule",
+      "source_form_tests::invalid_imported_policy_key_is_not_a_missing_import",
+      "policy_contract_tests::merged_policy_hash_binds_version_and_order_but_not_input_values"
+    ],
+    "note": "§16.2.1: F452 before nested keys lose their spelling; check valid overlays separately."
+  },
+  "9a60614583ceb6eb": {
+    "tests": [
+      "policy_source_tests::guard_decisions_and_evidence_ignore_process_environment_and_working_directory",
+      "evidence_tests::imported_policy_controls_emission_without_hashing_runtime_values",
+      "policy_contract_tests::guarded_rules_require_all_fields_and_a_matching_non_null_effect"
+    ],
+    "note": "§16.1: vary ambient inputs with fixed policy and values; vary declared inputs as a control. Not an OS isolation proof."
+  },
+  "5f84e6dba1c7b875": {
+    "tests": [
+      "policy_source_tests::imported_messages_keep_role_order_when_layout_drops_and_truncates",
+      "source_form_tests::repeatable_interfaces_tests_and_messages_survive_import_in_place"
+    ]
+  },
+  "85046f4845c63ca5": {
+    "tests": [
+      "policy_source_tests::imported_messages_keep_role_order_when_layout_drops_and_truncates",
+      "profile_input_tests::layout_keeps_role_ordinals_when_an_earlier_section_is_removed",
+      "profile_input_tests::zero_budget_retains_empty_sections_not_dropped_sections"
+    ]
+  },
   "669264457ffd6db7": {
     "tests": [
       "strategy_boundary_tests::preview_checks_the_whole_strategy_before_gating_or_packing",
@@ -1387,6 +1417,8 @@
   },
   "d88390d1bc22e6ae": {
     "tests": [
+      "policy_source_tests::policy_keys_are_identifiers_even_in_nested_and_skipped_conditions",
+      "source_form_tests::quoted_keys_remain_visible_to_validation_after_an_override",
       "facet_semantics_tests::string_keyed_map_outside_meta_is_rejected",
       "facet_semantics_tests::quoted_identifier_key_outside_meta_is_rejected"
     ],

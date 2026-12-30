@@ -239,14 +239,18 @@ def parse_inline_list(text: str, index: int) -> tuple[list[Any], int]:
 def parse_inline_map(text: str, index: int) -> tuple[dict[str, Any], int]:
     index += 1  # consume {
     out: dict[str, Any] = {}
+    quoted = False
     while True:
         while index < len(text) and text[index] in " \n":
             index += 1
         if index >= len(text):
             raise FacetError("F003", "unclosed inline map")
         if text[index] == "}":
+            if quoted:
+                raise FacetError("F452", "string keys require @meta")
             return out, index + 1
         if text[index] == '"':
+            quoted = True
             key, index = parse_string(text, index)
         else:
             match = IDENTIFIER.match(text, index)
@@ -387,6 +391,10 @@ def parse_body(
 
         if content.startswith("- "):
             item_text = content[2:].strip()
+            if item_text.startswith('"'):
+                _, end = parse_string(item_text, 0)
+                if item_text[end:].lstrip().startswith(":"):
+                    raise FacetError("F452", "string keys require @meta")
             if ":" in item_text and not item_text.startswith(('"', "[", "{")):
                 key, _, rest = item_text.partition(":")
                 entry: dict[str, Any] = {}

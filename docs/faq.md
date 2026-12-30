@@ -86,6 +86,9 @@ Cache miss must raise `F803`.
 
 String keys are allowed only in `@meta`.
 Outside `@meta`, string-keyed map entries must raise `F452`.
+That includes [nested policy rules and imported overrides](13-import-system.html).
+Write `op: "message_emit"`, not `"op": "message_emit"`. This applies to
+FACET source, not to a separate JSON payload for `@input`.
 
 ## 14) Can I index lists with `$x.0`?
 

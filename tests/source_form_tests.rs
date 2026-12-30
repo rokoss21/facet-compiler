@@ -481,6 +481,24 @@ fn missing_keys_cannot_hide_in_either_side_of_a_keyed_merge() {
 }
 
 #[test]
+fn invalid_imported_policy_key_is_not_a_missing_import() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    fs::write(
+        dir.path().join("policy.facet"),
+        "@policy\n  deny: [{\"op\": \"message_emit\"}]\n",
+    )
+    .unwrap();
+    let source = format!(
+        "@import \"{}/policy.facet\"\n",
+        dir.path().file_name().unwrap().to_str().unwrap()
+    );
+    let err = TypeChecker::new()
+        .validate(&parse_document(&source).unwrap())
+        .unwrap_err();
+    assert!(err.to_string().starts_with("F452"), "{err}");
+}
+
+#[test]
 fn invalid_imported_keyed_row_is_a_constraint_error_not_a_missing_import() {
     let dir = tempfile::tempdir_in(".").unwrap();
     let module = dir.path().join("bad.facet");

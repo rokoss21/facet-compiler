@@ -637,7 +637,8 @@ fn map_literal(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
     let (input, _) = char('}')(input)?;
 
     let mut map = OrderedMap::new();
-    for (key, value) in entries {
+    for (key, kind, value) in entries {
+        check_nested_key(kind, input)?;
         map.insert(key, value);
     }
     Ok((input, ValueNode::Map(map)))
@@ -784,14 +785,33 @@ fn attributes(input: SpanInput) -> ParseResult<OrderedMap<String, ValueNode>> {
     )(input)
 }
 
-// Helper for map entries where key may be identifier or string
-fn map_key_value_pair(input: SpanInput, depth: usize) -> ParseResult<(String, ValueNode)> {
-    let (input, (key, _key_kind)) = map_key(input)?;
+// ValueNode::Map stores only decoded names. Check §12.1 before folding
+// entries, since a duplicate or a later import can erase the offending key.
+fn check_nested_key(
+    kind: MapKeyKind,
+    pos: SpanInput,
+) -> Result<(), nom::Err<nom::error::VerboseError<SpanInput>>> {
+    if kind == MapKeyKind::String {
+        return Err(nom::Err::Failure(nom::error::VerboseError {
+            errors: vec![(
+                pos,
+                nom::error::VerboseErrorKind::Context("F452: string keys require @meta"),
+            )],
+        }));
+    }
+    Ok(())
+}
+
+fn map_key_value_pair(
+    input: SpanInput,
+    depth: usize,
+) -> ParseResult<(String, MapKeyKind, ValueNode)> {
+    let (input, (key, kind)) = map_key(input)?;
     let (input, _) = space0(input)?;
     let (input, _) = alt((char(':'), char('=')))(input)?;
     let (input, _) = space0(input)?;
     let (input, value) = parse_value_at(input, depth)?;
-    Ok((input, (key, value)))
+    Ok((input, (key, kind, value)))
 }
 
 // Helper for attributes where key MUST be identifier
@@ -858,6 +878,13 @@ fn block_body_at(mut input: SpanInput, level: usize) -> ParseResult<Vec<BodyNode
         }
     }
 
+    if level > 1 {
+        for node in &nodes {
+            if let BodyNode::KeyValue(kv) = node {
+                check_nested_key(kv.key_kind, input)?;
+            }
+        }
+    }
     Ok((input, nodes))
 }
 
@@ -881,12 +908,15 @@ fn block_map_list_item(input: SpanInput, level: usize) -> ParseResult<Option<Bod
     let Ok((after_dash, _)) = list_item_dash(input) else {
         return Ok((input, None));
     };
-    let Ok((after_pair, (key, value))) = map_key_value_pair(after_dash, 0) else {
-        return Ok((input, None));
+    let (after_pair, (key, kind, value)) = match map_key_value_pair(after_dash, 0) {
+        Ok(pair) => pair,
+        Err(nom::Err::Error(_)) => return Ok((input, None)),
+        Err(err) => return Err(err),
     };
     let Ok((after_eol, _)) = line_end(after_pair) else {
         return Ok((input, None));
     };
+    check_nested_key(kind, after_dash)?;
 
     let (after_nested, nested) = block_body_at(after_eol, level + 1)?;
 

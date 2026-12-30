@@ -379,6 +379,9 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
             ResolverError::Io(e) => ValidationError::ImportNotFound {
                 path: e.to_string(),
             },
+            ResolverError::ParseError(message) if message.starts_with("F452:") => {
+                Self::policy_err(message.trim_start_matches("F452: "), "@import")
+            }
             ResolverError::ParseError(message) => ValidationError::ImportNotFound { path: message },
             ResolverError::Edition(reason) => Self::policy_err(reason, "facet_version"),
             ResolverError::MissingListKey(key) => {

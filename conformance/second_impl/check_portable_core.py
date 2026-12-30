@@ -123,7 +123,27 @@ def policy_cases(binary, path, edition):
         source = '@vars\n  flags: {name: "Ada"}\n@policy\n  deny: [' + rule + ']\n'
         expected = {"error": code} if code else {"messages": [], "budget": 4096}
         check(binary, path, edition, {"id": rule, "source": source, **expected})
-    return 2 + len(cases)
+    bad = '@policy\n  deny: [{id: "x", op: "message_emit", when: {"not": false}}]\n'
+    path.with_name("quoted.facet").write_text(bad, encoding="utf-8")
+    invalid = [
+        '@policy\n  defaults: {"message_emit": true}\n',
+        '@policy\n  defaults:\n    "message_emit": true\n',
+        '@policy\n  allow: [{"\\u006fp": "message_emit", op: "message_emit"}]\n',
+        '@policy\n  allow:\n    - "op": "message_emit"\n',
+        '@policy\n  deny:\n    - op: "message_emit"\n      "when": false\n',
+        '@policy\n  deny: [{op: "message_emit", when: {any: [true, {"not": false}]}}]\n',
+        '@import "quoted.facet"\n@policy\n  deny: [{id: "x", when: true}]\n',
+        '@import "rules.facet"\n' + bad,
+        '@vars\n  rows: [{"id": 1}]\n@vars\n  rows: []\n',
+    ]
+    for source in invalid:
+        check(binary, path, edition, {"id": source, "source": source, "error": "F452"})
+    check(binary, path, edition, {"id": "quoted-data", "budget": 4096,
+          "source": '@meta\n  "op": "when"\n@vars\n  rows:\n    - "op: example"\n@user\n  content: "op: example"\n',
+          "messages": [{"role": "user", "content": "op: example"}]})
+    check(binary, path, edition, {"id": "bad-delimiter", "error": "F003",
+          "source": '@vars\n  rows: {"id": 1,}\n'})
+    return 4 + len(cases) + len(invalid)
 
 
 def profile_cases(binary, path, edition):

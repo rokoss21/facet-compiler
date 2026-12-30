@@ -97,7 +97,21 @@ reject non-read effects on the read route, even with a matching grant. They
 cannot prove that a host handler declaring `read` does not mutate external
 state. Tool visibility defaults and tool-call permissions are separate;
 the host's default visibility is not counted as the §16.6.3 default-deny
-recommendation. Full nested key provenance remains open.
+recommendation.
+
+[Policy source tests](../../tests/policy_source_tests.rs) check quoted keys
+in inline and block rules, including escaped identifiers, skipped conditions
+and both sides of import overrides. Rust checks nested entries before reducing
+them to plain ordered maps. This enforces the source restriction, not full
+§6 provenance: decoded maps supplied directly by a host carry no source spelling.
+
+The same suite changes locale settings, time zone, home, working directory,
+an environment flag and a local file. The request objects and Appendix F
+bytes agree for fixed inputs within each mode. The shared
+[decision function](../../crates/fct-engine/src/call_guard.rs) evaluates the
+provided data. This is not a sandbox test or a proof about external handlers.
+Interleaved imports also check canonical order within all three roles, with
+and without a drop and truncation. Core keeps all nine messages at both budgets.
 
 ## Profiles, inputs and empty sections
 
@@ -270,7 +284,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **240** mapped statements. `--baseline`
+or identical critical pairs and fewer than **244** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 
