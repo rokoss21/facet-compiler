@@ -223,6 +223,11 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         Ok(())
     }
 
+    /// Parsed declarations for the R-DAG, including nested multimodal types.
+    pub fn into_var_types(self) -> HashMap<String, VarTypeDecl> {
+        self.var_types
+    }
+
     fn parse_var_types_block(&mut self, block: &FacetBlock) -> ValidationResult<()> {
         for body_node in &block.body {
             if let BodyNode::KeyValue(kv) = body_node {
@@ -2136,11 +2141,11 @@ fn value_matches_expected_type<S: LensSignatureProvider>(
                     };
                     let width_ok = matches!(
                         shape.get("width"),
-                        Some(ValueNode::Scalar(ScalarValue::Int(width))) if *width >= 0 && (*width as u32) <= max_dim
+                        Some(ValueNode::Scalar(ScalarValue::Int(width))) if (0..=i64::from(max_dim)).contains(width)
                     );
                     let height_ok = matches!(
                         shape.get("height"),
-                        Some(ValueNode::Scalar(ScalarValue::Int(height))) if *height >= 0 && (*height as u32) <= max_dim
+                        Some(ValueNode::Scalar(ScalarValue::Int(height))) if (0..=i64::from(max_dim)).contains(height)
                     );
                     if !(width_ok && height_ok) {
                         return Ok(false);
@@ -2167,7 +2172,7 @@ fn value_matches_expected_type<S: LensSignatureProvider>(
                         Some(ValueNode::Scalar(ScalarValue::Float(v))) => *v,
                         _ => return Ok(false),
                     };
-                    if duration < 0.0 || duration > max_duration {
+                    if !duration.is_finite() || duration < 0.0 || duration > max_duration {
                         return Ok(false);
                     }
                 }
@@ -2264,11 +2269,17 @@ fn struct_field_type(struct_fields: &[crate::types::StructField], name: &str) ->
 /// always the case for host-supplied inputs parsed from JSON.
 pub fn runtime_value_matches_type(value: &ValueNode, type_str: &str) -> ValidationResult<bool> {
     let expected = parse_type_expr(type_str)?;
-    let checker = TypeChecker::new();
-    value_matches_expected_type(value, &expected, &checker)
+    matches_parsed_type(value, &expected)
 }
 
-fn parse_type_expr(type_str: &str) -> ValidationResult<FacetType> {
+/// Check an evaluated value without losing its parsed media constraints.
+pub fn matches_parsed_type(value: &ValueNode, expected: &FacetType) -> ValidationResult<bool> {
+    let checker = TypeChecker::new();
+    value_matches_expected_type(value, expected, &checker)
+}
+
+/// Parse the FTS expression shared by input validation and cache binding.
+pub fn parse_type_expr(type_str: &str) -> ValidationResult<FacetType> {
     let mut parser = TypeExprParser::new(type_str);
     let parsed = parser.parse_type_expr()?;
     parser.skip_ws();
@@ -2499,7 +2510,7 @@ impl<'a> TypeExprParser<'a> {
                 }
                 "max_duration" if !image => {
                     let value = self.parse_number()?;
-                    if value < 0.0 {
+                    if !value.is_finite() || value < 0.0 {
                         return Err(self.err("max_duration must be >= 0"));
                     }
                     max_duration = Some(value);

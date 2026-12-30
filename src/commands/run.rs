@@ -96,7 +96,7 @@ pub(crate) fn compile_contract(
             policy_hash: exec_ctx.policy_hash.clone(),
             profile: Some("hypervisor".to_string()),
             mode: Some(mode.to_string()),
-            host_profile_id: Some("local.default.v1".to_string()),
+            host_profile_id: Some(exec_ctx.host_profile_id.clone()),
             budget_units: Some(effective_budget),
             target_provider_id: Some(target_provider_id.to_string()),
             computed_vars: Some(exec_ctx.variables.clone()),

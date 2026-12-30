@@ -15,6 +15,9 @@ use sha2::{Digest, Sha256};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
+mod media;
+use media::Media;
+
 /// Node in the dependency graph
 #[derive(Debug, Clone)]
 pub struct VarNode {
@@ -310,6 +313,7 @@ pub struct ExecutionContext {
     pub lens_registry: LensRegistry,
     pub mode: ExecutionMode,
     pub host_profile_id: String,
+    media: HashMap<String, Media>,
     variables_frozen: bool,
     next_guard_seq: usize,
 }
@@ -331,6 +335,7 @@ impl ExecutionContext {
             lens_registry: LensRegistry::new(),
             mode,
             host_profile_id: "local.default.v1".to_string(),
+            media: HashMap::new(),
             variables_frozen: false,
             next_guard_seq: 1,
         }
@@ -342,6 +347,7 @@ impl ExecutionContext {
                 message: "Computed variable map is immutable after Phase 3 execution".to_string(),
             });
         }
+        self.media.remove(&name);
         self.variables.insert(name, value);
         Ok(())
     }
@@ -389,6 +395,7 @@ impl ExecutionContext {
 pub struct RDagEngine {
     edition: Edition,
     graph: DependencyGraph,
+    var_types: HashMap<String, fct_validator::VarTypeDecl>,
     effective_policy: Option<OrderedMap<String, ValueNode>>,
 }
 
@@ -397,6 +404,7 @@ impl RDagEngine {
         Self {
             edition: Edition::Legacy,
             graph: DependencyGraph::new(),
+            var_types: HashMap::new(),
             effective_policy: None,
         }
     }
@@ -405,6 +413,13 @@ impl RDagEngine {
     pub fn build(&mut self, doc: &FacetDocument) -> EngineResult<()> {
         self.edition = crate::errors::document_edition(doc)?;
         self.graph.build_from_document(doc)?;
+        let mut checker = fct_validator::TypeChecker::new();
+        checker
+            .load_var_types(doc)
+            .map_err(|e| EngineError::ConstraintViolation {
+                message: e.to_string(),
+            })?;
+        self.var_types = checker.into_var_types();
         self.effective_policy = collect_effective_policy(doc);
         Ok(())
     }
@@ -426,8 +441,14 @@ impl RDagEngine {
 
             if let Some(node) = self.graph.nodes.get(&node_name) {
                 // Evaluate the variable
-                let value = self.evaluate_value(&node.value, ctx, Some(&node_name))?;
+                let (value, mut media) = self.evaluate_value(&node.value, ctx, Some(&node_name))?;
+                if let Some(ty) = self.var_types.get(&node_name) {
+                    media.declare(&ty.var_type, &value);
+                }
                 ctx.set_variable(node_name.clone(), value)?;
+                if !media.is_empty() {
+                    ctx.media.insert(node_name, media);
+                }
             }
         }
 
@@ -443,14 +464,21 @@ impl RDagEngine {
         value: &ValueNode,
         ctx: &mut ExecutionContext,
         current_var: Option<&str>,
-    ) -> EngineResult<ValueNode> {
+    ) -> EngineResult<(ValueNode, Media)> {
+        let mut media = Media::default();
         match value {
-            ValueNode::Variable(var_name) => crate::resolve_variable_ref(var_name, &ctx.variables),
+            ValueNode::Variable(var_name) => {
+                let resolved = crate::resolve_variable_ref(var_name, &ctx.variables)?;
+                if let Some(source) = ctx.media.get(base_var_name(var_name)) {
+                    media = source.select(&var_name.split('.').skip(1).collect::<Vec<_>>());
+                }
+                Ok((resolved, media))
+            }
             ValueNode::Directive(d) => {
                 if d.name == "input" {
                     self.resolve_input_directive(d, current_var, ctx)
                 } else {
-                    Ok(ValueNode::Directive(d.clone()))
+                    Ok((ValueNode::Directive(d.clone()), media))
                 }
             }
             ValueNode::Pipeline(pipeline) => {
@@ -459,20 +487,26 @@ impl RDagEngine {
             }
             ValueNode::List(items) => {
                 let mut evaluated_items = Vec::new();
-                for item in items {
-                    evaluated_items.push(self.evaluate_value(item, ctx, current_var)?);
+                for (i, item) in items.iter().enumerate() {
+                    let (value, child) = self.evaluate_value(item, ctx, current_var)?;
+                    if !child.is_empty() {
+                        media.extend(&[&i.to_string()], child);
+                    }
+                    evaluated_items.push(value);
                 }
-                Ok(ValueNode::List(evaluated_items))
+                Ok((ValueNode::List(evaluated_items), media))
             }
             ValueNode::Map(map) => {
                 let mut evaluated_map = OrderedMap::new();
                 for (key, val) in map {
-                    evaluated_map.insert(key.clone(), self.evaluate_value(val, ctx, current_var)?);
+                    let (value, child) = self.evaluate_value(val, ctx, current_var)?;
+                    media.extend(&[key], child);
+                    evaluated_map.insert(key.clone(), value);
                 }
-                Ok(ValueNode::Map(evaluated_map))
+                Ok((ValueNode::Map(evaluated_map), media))
             }
             // Literals evaluate to themselves
-            other => Ok(other.clone()),
+            other => Ok((other.clone(), media)),
         }
     }
 
@@ -481,7 +515,7 @@ impl RDagEngine {
         directive: &fct_ast::DirectiveNode,
         current_var: Option<&str>,
         ctx: &mut ExecutionContext,
-    ) -> EngineResult<ValueNode> {
+    ) -> EngineResult<(ValueNode, Media)> {
         let var_name = current_var.ok_or_else(|| EngineError::InputValidationFailed {
             message: "@input(...) used outside variable evaluation context".to_string(),
         })?;
@@ -508,7 +542,13 @@ impl RDagEngine {
             });
         };
 
-        if !Self::value_matches_runtime_type(&value, declared_type)? {
+        let invalid = |e: fct_validator::ValidationError| EngineError::InputValidationFailed {
+            message: format!("invalid type expression '{}': {}", declared_type, e),
+        };
+        let ty = fct_validator::checker::parse_type_expr(declared_type).map_err(invalid)?;
+        let widened = declared_type.trim() == "float"
+            && matches!(value, ValueNode::Scalar(ScalarValue::Int(_)));
+        if !widened && !fct_validator::checker::matches_parsed_type(&value, &ty).map_err(invalid)? {
             return Err(EngineError::InputValidationFailed {
                 message: format!(
                     "Input '{}' does not satisfy declared type '{}'",
@@ -517,27 +557,9 @@ impl RDagEngine {
             });
         }
 
-        Ok(value)
-    }
-
-    /// Validate a host-supplied runtime value against its declared FTS type.
-    ///
-    /// The full type system is used here (§8): composite types — `list<T>`,
-    /// `map<string, T>`, `struct { ... }`, unions and multimodal assets — are as
-    /// valid in `@input` as primitives are.
-    fn value_matches_runtime_type(value: &ValueNode, declared_type: &str) -> EngineResult<bool> {
-        // `int` is accepted where `float` is declared (widening), matching §8.4.
-        if declared_type.trim() == "float" {
-            if let ValueNode::Scalar(ScalarValue::Int(_)) = value {
-                return Ok(true);
-            }
-        }
-
-        fct_validator::runtime_value_matches_type(value, declared_type).map_err(|e| {
-            EngineError::InputValidationFailed {
-                message: format!("invalid type expression '{}': {}", declared_type, e),
-            }
-        })
+        let mut media = Media::default();
+        media.declare(&ty, &value);
+        Ok((value, media))
     }
 
     /// Execute a lens pipeline
@@ -546,9 +568,10 @@ impl RDagEngine {
         pipeline: &PipelineNode,
         ctx: &mut ExecutionContext,
         current_var: Option<&str>,
-    ) -> EngineResult<ValueNode> {
+    ) -> EngineResult<(ValueNode, Media)> {
         // Evaluate initial value
-        let mut current_value = self.evaluate_value(&pipeline.initial, ctx, current_var)?;
+        let (mut current_value, mut current_media) =
+            self.evaluate_value(&pipeline.initial, ctx, current_var)?;
 
         // Create lens context
         let lens_ctx = LensContext {
@@ -615,34 +638,45 @@ impl RDagEngine {
                     .chain(lens_call.kwargs.values())
                     .all(|arg| is_local_argument(arg, &ctx.lens_registry));
             let evaluate = |ctx: &mut ExecutionContext| -> EngineResult<_> {
-                let args = lens_call
-                    .args
-                    .iter()
-                    .map(|arg| self.evaluate_value(arg, ctx, current_var))
-                    .collect::<EngineResult<Vec<_>>>()?;
-                let kwargs = lens_call
-                    .kwargs
-                    .iter()
-                    .map(|(key, arg)| {
-                        Ok((key.clone(), self.evaluate_value(arg, ctx, current_var)?))
-                    })
-                    .collect::<EngineResult<OrderedMap<_, _>>>()?;
-                Ok((args, kwargs))
+                let mut media = Media::default();
+                let mut args = Vec::with_capacity(lens_call.args.len());
+                for (i, arg) in lens_call.args.iter().enumerate() {
+                    let (value, child) = self.evaluate_value(arg, ctx, current_var)?;
+                    if !child.is_empty() {
+                        media.extend(&["args", &i.to_string()], child);
+                    }
+                    args.push(value);
+                }
+                let mut kwargs = OrderedMap::new();
+                for (key, arg) in &lens_call.kwargs {
+                    let (value, child) = self.evaluate_value(arg, ctx, current_var)?;
+                    media.extend(&["named_args", key], child);
+                    kwargs.insert(key.clone(), value);
+                }
+                Ok((args, kwargs, media))
             };
-            let (evaluated_args, named) = if deferred {
+            let (evaluated_args, named, mut media) = if deferred {
                 // Legacy denied-attempt evidence only; never use it to read or fill a cache.
-                (lens_call.args.clone(), lens_call.kwargs.clone())
+                (
+                    lens_call.args.clone(),
+                    lens_call.kwargs.clone(),
+                    Media::default(),
+                )
             } else {
                 match evaluate(ctx) {
                     Ok(values) => values,
-                    Err(_) if denied => (lens_call.args.clone(), lens_call.kwargs.clone()),
+                    Err(_) if denied => (
+                        lens_call.args.clone(),
+                        lens_call.kwargs.clone(),
+                        Media::default(),
+                    ),
                     Err(error) => return Err(error),
                 }
             };
 
             let mut cache_key = None;
             if signature.trust_level != TrustLevel::Pure {
-                let digest = self.level1_cache_key(
+                let mut envelope = self.lens_envelope(
                     &lens_call.name,
                     &lens_version,
                     &current_value,
@@ -650,8 +684,11 @@ impl RDagEngine {
                     &named,
                     &ctx.host_profile_id,
                 )?;
+                let mut event_digest = None;
                 if let Some(guard) = guard {
+                    let digest = lens_digest(&envelope)?;
                     let input_hash = format!("sha256:{digest}");
+                    event_digest = Some(digest);
                     ctx.record_guard_decision(desc.event(&guard, input_hash));
 
                     if guard.error_code.as_deref() == Some("F801") {
@@ -675,9 +712,31 @@ impl RDagEngine {
                 }
 
                 if signature.trust_level == TrustLevel::Bounded {
-                    cache_key = Some(digest);
+                    current_media.declare_signature(&signature.input_type, &current_value)?;
+                    media.extend(&["input"], current_media.clone());
+                    media.bind(&mut envelope)?;
+                    cache_key = Some(match event_digest {
+                        Some(digest) if media.is_empty() => digest,
+                        _ => lens_digest(&envelope)?,
+                    });
                 }
             }
+            let reorder = !current_media.is_empty()
+                && matches!(
+                    lens_call.name.as_str(),
+                    "sort_by" | "filter" | "x.fct.filter"
+                );
+            let before = reorder.then(|| current_value.clone());
+            let carry = if signature.trust_level == TrustLevel::Pure {
+                media.extend(&["input"], current_media);
+                if reorder {
+                    media
+                } else {
+                    media.project(&lens_call.name, &current_value, &named)
+                }
+            } else {
+                Default::default()
+            };
             let evaluated_kwargs = named.into_iter().collect();
 
             // Look up lens in registry
@@ -697,19 +756,23 @@ impl RDagEngine {
                         name: lens_call.name.clone(),
                     }
                 })?;
-                continue;
-            }
-            // Execute lens
-            current_value = lens
-                .execute(current_value, evaluated_args, evaluated_kwargs, &lens_ctx)
-                .map_err(|e| crate::errors::lens_failure(&lens_call.name, e))?;
+            } else {
+                current_value = lens
+                    .execute(current_value, evaluated_args, evaluated_kwargs, &lens_ctx)
+                    .map_err(|e| crate::errors::lens_failure(&lens_call.name, e))?;
 
-            if let Some(key) = cache_key {
-                ctx.set_lens_cache_entry(key, current_value.clone());
+                if let Some(key) = cache_key {
+                    ctx.set_lens_cache_entry(key, current_value.clone());
+                }
             }
+            current_media = match before {
+                Some(prior) => carry.reordered(&prior, &current_value)?,
+                None => carry,
+            };
+            current_media.declare_signature(&signature.output_type, &current_value)?;
         }
 
-        Ok(current_value)
+        Ok((current_value, current_media))
     }
 
     fn should_guard_lens_call(&self, trust_level: TrustLevel, mode: ExecutionMode) -> bool {
@@ -717,7 +780,7 @@ impl RDagEngine {
             || (matches!(trust_level, TrustLevel::Bounded) && mode == ExecutionMode::Exec)
     }
 
-    fn level1_cache_key(
+    fn lens_envelope(
         &self,
         lens_name: &str,
         lens_version: &str,
@@ -725,7 +788,7 @@ impl RDagEngine {
         args: &[ValueNode],
         named_args: &OrderedMap<String, ValueNode>,
         host_profile_id: &str,
-    ) -> EngineResult<String> {
+    ) -> EngineResult<serde_json::Value> {
         let envelope = serde_json::json!({
             "lens": {
                 "name": lens_name,
@@ -737,9 +800,28 @@ impl RDagEngine {
             "host_profile_id": host_profile_id,
             "facet_version": self.edition.version(),
         });
-        let canonical = canonicalize_json(&envelope)?;
-        Ok(format!("{:x}", Sha256::digest(canonical.as_bytes())))
+        Ok(envelope)
     }
+
+    #[cfg(test)]
+    fn level1_cache_key(
+        &self,
+        name: &str,
+        version: &str,
+        input: &ValueNode,
+        args: &[ValueNode],
+        named: &OrderedMap<String, ValueNode>,
+        profile: &str,
+    ) -> EngineResult<String> {
+        lens_digest(&self.lens_envelope(name, version, input, args, named, profile)?)
+    }
+}
+
+fn lens_digest(envelope: &serde_json::Value) -> EngineResult<String> {
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(canonicalize_json(envelope)?.as_bytes())
+    ))
 }
 
 fn is_local_argument(value: &ValueNode, registry: &LensRegistry) -> bool {

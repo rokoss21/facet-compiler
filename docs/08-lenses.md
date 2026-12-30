@@ -33,6 +33,37 @@ Mode rules:
 - Pure mode: Level 2 forbidden (`F801`); Level 1 cache-only (`F803` on miss)
 - Exec mode: Level 1/2 allowed only if host + policy/guard allow
 
+## Media cache identity
+
+In the review compiler, a native host can share a Level-1 cache between
+an authorized Exec run and a Pure run. The CLI does not persist this
+in-memory cache between invocations. For an image declared as
+`@input(type="image(format=jpeg, max_dim=128)")`, consider a 64 by 48
+JPEG whose semantic digest the host has supplied:
+
+| Change on the next Pure lookup | Result with only the original entry |
+|---|---|
+| Reorder the same FTS constraints | Hit; no handler call |
+| Raise `max_dim` to 256 or omit the format constraint | `F803`; same bytes, different declaration |
+| Lower `max_dim` to 32 | `F453`; rejected before lookup |
+| Change the digest or host profile | `F803`; different identity |
+| Remove the typed asset's semantic digest | `F452`; no reusable key |
+
+The same distinction applies to audio `max_duration`. Appendix C binds
+the media declaration to its position, whether the asset is the pipeline
+input or inside a list, map or argument. The host supplies canonical assets.
+It must change `host_profile_id` when a codec or normalization change could
+alter digests, even for inputs that happen to produce the same bytes.
+Use the same ID for execution and rendering.
+
+The [fct host convention](https://github.com/rokoss21/facet-standard/tree/a231ac7d7dea61730c846c563b186dd7fc298c48/rfcs/0006-lens-inputs)
+uses a cache-only `x.fct.media/1` map inside the canonical named arguments.
+It is not FACET source syntax. It never appears in handler arguments,
+Canonical JSON or the Appendix F.3 event input. An event hash can therefore
+stay the same after a limit change. Refill old typed-media entries under
+the corrected keys; never fall back to the earlier key. This correction
+also applies when selecting an older edition. Text-only keys are unchanged.
+
 ## Standard Level-0 text lenses (Appendix A.1)
 
 - `trim() -> string`

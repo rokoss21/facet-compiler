@@ -123,6 +123,11 @@ Use the same qualified name in calls and policy rules. Standard lenses
 such as `trim` do not change names.
 Rebuild edition-bound evidence; do not relabel old artifacts.
 
+**Embedding fct in a host?** Rebuild [typed media cache entries](./docs/08-lenses.md#media-cache-identity)
+after upgrading. A different image or audio limit now causes a Pure cache
+miss even when the bytes are unchanged. Old execution records remain valid
+inputs to their original verifier; do not use event hashes as cache keys.
+
 ## Build and verify
 
 ```bash

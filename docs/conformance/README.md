@@ -235,6 +235,17 @@ the preview host and the [documented compatibility boundary](../08-lenses.md#hos
 not custom facet handlers, third-party providers or retroactive compliance
 of historical unqualified names.
 
+## Media cache and profile boundaries
+
+The [native regressions](../../tests/media_cache_tests.rs) fill a Level-1
+cache in Exec and reuse it in a fresh Pure context. JPEG and WAV cases
+compare the [cache projection](../08-lenses.md#media-cache-identity) with
+independent RFC 0006 digests and unchanged F.3 events. A counting lens
+checks handler entry and gas inputs. The versioned profile fixture tests
+§12.5 with both coincident and changed digests, not actual codec upgrades:
+the host must detect changes to its own processing pipeline. This does
+not test provider traffic, a persistent cache or media decoding.
+
 ## Risk and paired cases
 
 [Risk inventory](risk.json) assigns each extracted ID to exactly one group:
@@ -328,7 +339,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **253** mapped statements. `--baseline`
+or identical critical pairs and fewer than **255** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

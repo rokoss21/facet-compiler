@@ -303,6 +303,13 @@
       "profile_input_tests::host_profile_and_budget_are_stable_without_context"
     ]
   },
+  "e25022644d1ed259": {
+    "tests": [
+      "media_cache_tests::semantic_digest_and_host_profile_partition_reused_media",
+      "media_cache_tests::versioned_asset_profiles_bind_cache_request_and_guard"
+    ],
+    "note": "§12.5: model a host normalization upgrade with a new profile ID. Even unchanged semantic bytes must not share cache entries, request metadata or guard hashes across versions. The host owns rotation; no codec is inferred."
+  },
   "a8341c23173baefb": {
     "tests": [
       "profile_input_tests::typed_when_paths_gate_before_layout_and_guard",
@@ -1924,6 +1931,23 @@
       "evidence_tests::nested_lens_arguments_work_in_resolved_commands"
     ],
     "note": "Mistyped pipeline bases in positional, named and nested composite arguments fail validation with F451."
+  },
+  "1eeccca6ed55d6d8": {
+    "tests": [
+      "media_cache_tests::jpeg_cache_tracks_declared_dimensions",
+      "media_cache_tests::wav_cache_tracks_declared_duration",
+      "media_cache_tests::semantic_digest_and_host_profile_partition_reused_media",
+      "media_cache_tests::appendix_c_and_f3_match_independent_rfc_0006_media_vectors",
+      "media_cache_tests::identical_assets_keep_distinct_constraints_by_argument_path",
+      "media_cache_tests::nested_struct_map_list_and_nullable_inputs_bind_only_selected_media",
+      "media_cache_tests::var_types_and_lens_arguments_retain_constraints_after_wrapping",
+      "media_cache_tests::typed_media_without_semantic_digest_cannot_fill_or_hit_a_cache",
+      "media_cache_tests::media_limits_do_not_wrap_or_accept_nonfinite_numbers",
+      "media_cache_tests::structural_lenses_preserve_only_returned_media_constraints",
+      "media_cache_tests::typed_embedding_is_not_an_untyped_list_cache_entry",
+      "media_cache_tests::bounded_media_input_keeps_cache_metadata_out_of_handler_and_gas"
+    ],
+    "note": "Appendix C: native in-memory media cache, semantic digest, declared constraints and independent RFC 0006 examples. Includes direct, positional and named values, nested records, legacy editions and no fallback to the F.3 event digest."
   },
   "5aee92a223cbb76f": {
     "tests": [
