@@ -32,30 +32,30 @@ pub use responses::OpenAiResponsesAdapter;
 
 #[derive(Debug, Error)]
 pub enum AdapterError {
-    #[error("tool name '{name}' cannot be represented for this provider: {reason}")]
+    #[error("X.adapter.UNREPRESENTABLE_TOOL_NAME: tool name '{name}' cannot be represented for this provider: {reason}")]
     UnrepresentableToolName { name: String, reason: String },
 
     #[error(
-        "provider tool name '{provider_name}' maps to more than one canonical tool: {canonical:?}"
+        "X.adapter.AMBIGUOUS_TOOL_NAME: provider tool name '{provider_name}' maps to more than one canonical tool: {canonical:?}"
     )]
     AmbiguousToolName {
         provider_name: String,
         canonical: Vec<String>,
     },
 
-    #[error("provider returned a tool call for '{0}', which is not a tool this request exposed")]
+    #[error("X.adapter.UNKNOWN_TOOL_CALL: provider returned a tool call for '{0}', which is not a tool this request exposed")]
     UnknownToolCall(String),
 
-    #[error("malformed provider response: {0}")]
+    #[error("X.adapter.MALFORMED_RESPONSE: malformed provider response: {0}")]
     MalformedResponse(String),
 
-    #[error("{provider} rejected or incomplete turn: {reason}")]
+    #[error("X.adapter.REJECTED_TURN: {provider} rejected or incomplete turn: {reason}")]
     RejectedTurn { provider: String, reason: String },
 
-    #[error("unsupported provider request: {0}")]
+    #[error("X.adapter.UNSUPPORTED_REQUEST: unsupported provider request: {0}")]
     UnsupportedRequest(String),
 
-    #[error("recorded context budget exceeded")]
+    #[error("X.adapter.CONTEXT_BUDGET: recorded context budget exceeded")]
     ContextBudget,
 }
 

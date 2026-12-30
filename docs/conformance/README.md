@@ -208,6 +208,15 @@ artifact in a fresh directory. [Evidence tests](../../tests/evidence_tests.rs)
 recompute the Appendix F head across editions and verify report parity.
 The separate provider-payload requirement in §10.5 remains unmapped.
 
+## Diagnostic boundaries
+
+The [error matrix](../../tests/error_catalog_matrix_tests.rs) checks the
+primary identifier for all 20 standard codes, not a substring of the message.
+It also covers native host failures, standard errors taking precedence over
+host checks, and redaction by the recorded agent. The tests do not assert
+that arbitrary third-party extensions follow the naming rules. Facet and
+lens extension names are a separate §2.2 requirement.
+
 ## Risk and paired cases
 
 [Risk inventory](risk.json) assigns each extracted ID to exactly one group:
@@ -288,7 +297,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **246** mapped statements. `--baseline`
+or identical critical pairs and fewer than **250** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

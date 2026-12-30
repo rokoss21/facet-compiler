@@ -453,8 +453,7 @@ fn engine_decision_to_render(decision: ExecutionGuardDecision) -> GuardDecision 
     }
 }
 
-// Compiler messages may quote source tokens or input values. Preserve only
-// the standard category at this diagnostic boundary.
+// Compiler messages may quote private values. Never pass through an arbitrary X.* token.
 fn public_compile_error(error: anyhow::Error) -> anyhow::Error {
     let text = error.to_string();
     let category = ["Parse error: ", "Resolution error: ", "Validation error: "]
@@ -462,11 +461,44 @@ fn public_compile_error(error: anyhow::Error) -> anyhow::Error {
         .find_map(|p| text.strip_prefix(p))
         .unwrap_or(&text);
     let code = category.split([':', ' ']).next().unwrap_or_default();
-    match code {
-        "F001" | "F002" | "F003" | "F401" | "F402" | "F405" | "F451" | "F452" | "F453" | "F454"
-        | "F455" | "F456" | "F505" | "F601" | "F602" | "F801" | "F802" | "F803" | "F901"
-        | "F902" => anyhow::anyhow!("{code}: agent contract rejected"),
-        _ => anyhow::anyhow!("agent contract rejected"),
+    const PUBLIC_CODES: &[&str] = &[
+        "F001",
+        "F002",
+        "F003",
+        "F401",
+        "F402",
+        "F405",
+        "F451",
+        "F452",
+        "F453",
+        "F454",
+        "F455",
+        "F456",
+        "F505",
+        "F601",
+        "F602",
+        "F801",
+        "F802",
+        "F803",
+        "F901",
+        "F902",
+        "X.resolver.IO",
+        "X.resolver.FILE_TIMEOUT",
+        "X.resolver.SENSITIVE_LOCATION",
+        "X.resolver.SUSPICIOUS_ENCODING",
+        "X.validator.TYPE_INFERENCE",
+        "X.validator.FORWARD_REFERENCE",
+        "X.engine.EXECUTION",
+        "X.engine.JSON_ERROR",
+        "X.render.INVALID_SECTION",
+        "X.render.MISSING_FIELD",
+        "X.render.SERIALIZATION",
+        "X.render.CONVERSION",
+    ];
+    if PUBLIC_CODES.contains(&code) {
+        anyhow::anyhow!("{code}: agent contract rejected")
+    } else {
+        anyhow::anyhow!("agent contract rejected")
     }
 }
 
@@ -973,6 +1005,19 @@ pub fn execute_agent(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn redact_untrusted_or_embedded_diagnostic_ids() {
+        for message in [
+            "X.private.SECRET: F803",
+            "F999: secret",
+            "unknown: X.resolver.IO",
+            "Resolution error: X.resolver.IO_SECRET: private",
+        ] {
+            let err = public_compile_error(anyhow::anyhow!(message));
+            assert_eq!(err.to_string(), "agent contract rejected");
+        }
+    }
 
     #[test]
     fn continuation_failure_stops_after_the_validated_return() {

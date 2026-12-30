@@ -101,7 +101,7 @@ pub fn resolve_variable_ref(
     for segment in parts {
         if segment.chars().all(|c| c.is_ascii_digit()) {
             return Err(EngineError::ConstraintViolation {
-                message: format!("Numeric indexing is not standardized in v2.1.3: {var_ref}"),
+                message: format!("Numeric variable indexing is not supported: {var_ref}"),
             });
         }
 

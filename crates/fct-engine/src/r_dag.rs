@@ -445,7 +445,7 @@ impl RDagEngine {
         current_var: Option<&str>,
     ) -> EngineResult<ValueNode> {
         match value {
-            ValueNode::Variable(var_name) => self.resolve_variable_ref(var_name, ctx),
+            ValueNode::Variable(var_name) => crate::resolve_variable_ref(var_name, &ctx.variables),
             ValueNode::Directive(d) => {
                 if d.name == "input" {
                     self.resolve_input_directive(d, current_var, ctx)
@@ -538,54 +538,6 @@ impl RDagEngine {
                 message: format!("invalid type expression '{}': {}", declared_type, e),
             }
         })
-    }
-
-    fn resolve_variable_ref(
-        &self,
-        var_ref: &str,
-        ctx: &ExecutionContext,
-    ) -> EngineResult<ValueNode> {
-        let mut parts = var_ref.split('.');
-        let base = parts.next().unwrap_or(var_ref);
-        let segments: Vec<&str> = parts.collect();
-
-        let mut current =
-            ctx.get_variable(base)
-                .cloned()
-                .ok_or_else(|| EngineError::VariableNotFound {
-                    var: base.to_string(),
-                })?;
-
-        if segments.is_empty() {
-            return Ok(current);
-        }
-
-        for segment in segments {
-            if segment.chars().all(|c| c.is_ascii_digit()) {
-                return Err(EngineError::ExecutionError {
-                    message: format!(
-                        "F452: numeric indexing is not standardized in v2.1.3 for '{}'",
-                        var_ref
-                    ),
-                });
-            }
-
-            current =
-                match current {
-                    ValueNode::Map(map) => map.get(segment).cloned().ok_or_else(|| {
-                        EngineError::InvalidVariablePath {
-                            path: var_ref.to_string(),
-                        }
-                    })?,
-                    _ => {
-                        return Err(EngineError::InvalidVariablePath {
-                            path: var_ref.to_string(),
-                        })
-                    }
-                };
-        }
-
-        Ok(current)
     }
 
     /// Execute a lens pipeline
@@ -741,11 +693,8 @@ impl RDagEngine {
 
             if let (ExecutionMode::Pure, Some(key)) = (ctx.mode, &cache_key) {
                 current_value = ctx.get_lens_cache_entry(key).cloned().ok_or_else(|| {
-                    EngineError::ExecutionError {
-                        message: format!(
-                            "Pure cache miss (Level-1 lens '{}' requires cache-only hit)",
-                            lens_call.name
-                        ),
+                    EngineError::PureCacheMiss {
+                        name: lens_call.name.clone(),
                     }
                 })?;
                 continue;
@@ -2074,8 +2023,8 @@ mod tests {
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new(1_000);
         let err = engine.execute(&mut ctx).unwrap_err();
-        assert!(matches!(err, EngineError::ExecutionError { .. }));
-        assert!(err.to_string().contains("F452"));
+        assert!(err.to_string().starts_with("F452:"), "{err}");
+        assert!(matches!(err, EngineError::ConstraintViolation { .. }));
     }
 
     #[test]
@@ -2489,8 +2438,8 @@ mod tests {
         engine.build(&doc).unwrap();
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Pure);
         let err = engine.execute(&mut ctx).unwrap_err();
-        assert!(matches!(err, EngineError::ExecutionError { .. }));
-        assert!(err.to_string().contains("F803"));
+        assert!(err.to_string().starts_with("F803:"), "{err}");
+        assert!(matches!(err, EngineError::PureCacheMiss { .. }));
     }
 
     #[test]

@@ -23,16 +23,16 @@ pub enum RenderError {
     #[error(transparent)]
     Interface(#[from] fct_validator::ValidationError),
 
-    #[error("Invalid section type: {0}")]
+    #[error("X.render.INVALID_SECTION: Invalid section type: {0}")]
     InvalidSectionType(String),
 
-    #[error("Missing required field: {0}")]
+    #[error("X.render.MISSING_FIELD: Missing required field: {0}")]
     MissingRequiredField(String),
 
-    #[error("JSON serialization error: {0}")]
+    #[error("X.render.SERIALIZATION: JSON serialization error: {0}")]
     SerializationError(#[from] serde_json::Error),
 
-    #[error("Value conversion error: {0}")]
+    #[error("X.render.CONVERSION: Value conversion error: {0}")]
     ConversionError(String),
 
     #[error("F455: Guard undecidable for operation: {name}")]
@@ -671,7 +671,11 @@ fn extract_included_tools(
             let mut enabled = true;
             for gate in gates {
                 enabled &= eval_policy_cond(gate, computed_vars).map_err(|_| {
-                    RenderError::ConversionError("F451: invalid system gate".into())
+                    fct_validator::ValidationError::TypeMismatch {
+                        expected: "bool".into(),
+                        got: "invalid system gate".into(),
+                        location: "@system.when".into(),
+                    }
                 })?;
             }
             let visible = enabled

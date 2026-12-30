@@ -150,6 +150,8 @@ def policy_cases(binary, path, edition):
 def profile_cases(binary, path, edition):
     # §2.1.1: parse the full expression before applying the Core restriction.
     errors = [
+        ('@import "../F803%private.facet"\n', "F601"),
+        ('@import "https://invalid/%private"\n', "F601"),
         ('@vars\n  root: true\n  cfg: {nested: [$root]}\n', "F801"),
         ('@vars\n  cfg: {nested: ["x" |> trim() |> uppercase()]}\n', "F801"),
         ('@vars\n  cfg: ["x" |> replace(pattern=")", replacement="(")]\n', "F801"),

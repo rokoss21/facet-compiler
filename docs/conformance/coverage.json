@@ -1,4 +1,58 @@
 {
+  "d3ec77d649648f9f": {
+    "tests": [
+      "error_catalog_matrix_tests::matrix_f001_invalid_indentation",
+      "error_catalog_matrix_tests::matrix_f002_tabs_forbidden",
+      "error_catalog_matrix_tests::matrix_f003_malformed_syntax",
+      "error_catalog_matrix_tests::matrix_f402_attribute_interpolation_forbidden",
+      "error_catalog_matrix_tests::matrix_f401_unknown_variable",
+      "error_catalog_matrix_tests::matrix_f405_invalid_variable_path",
+      "error_catalog_matrix_tests::matrix_f451_type_mismatch",
+      "error_catalog_matrix_tests::matrix_f452_constraint_violation",
+      "error_catalog_matrix_tests::matrix_f453_runtime_input_validation",
+      "error_catalog_matrix_tests::matrix_f454_policy_deny",
+      "error_catalog_matrix_tests::matrix_f455_guard_undecidable",
+      "error_catalog_matrix_tests::matrix_f456_invalid_effect_declaration",
+      "error_catalog_matrix_tests::matrix_f505_cycle_detected",
+      "error_catalog_matrix_tests::matrix_f601_import_not_found",
+      "error_catalog_matrix_tests::matrix_f602_import_cycle",
+      "error_catalog_matrix_tests::matrix_f801_profile_disallow",
+      "error_catalog_matrix_tests::matrix_f802_unknown_lens",
+      "error_catalog_matrix_tests::matrix_f803_pure_cache_miss",
+      "error_catalog_matrix_tests::matrix_f901_critical_overflow",
+      "error_catalog_matrix_tests::matrix_f902_gas_exhausted",
+      "error_catalog_matrix_tests::host_errors_never_impersonate_cache_misses_or_quoted_codes",
+      "error_catalog_matrix_tests::lens_failures_are_not_mode_or_cache_errors"
+    ],
+    "note": "§2.2: check the primary identifier for every §19 numeric code, then exercise host failures and quoted numeric strings. F803 is only the Pure cache miss."
+  },
+  "dbc5751bb1a8ea79": {
+    "tests": [
+      "error_catalog_matrix_tests::host_diagnostics_keep_primary_namespace_and_typed_outcomes",
+      "error_catalog_matrix_tests::host_errors_never_impersonate_cache_misses_or_quoted_codes",
+      "error_catalog_matrix_tests::render_preserves_standard_gate_errors_and_namespaces_host_failures"
+    ],
+    "note": "§2.2: check X.<host>.<code> on native engine, adapter, render, resolver and validator diagnostics, separate from typed outcome labels."
+  },
+  "6c9277cb4396b722": {
+    "tests": [
+      "error_catalog_matrix_tests::host_errors_never_impersonate_cache_misses_or_quoted_codes",
+      "error_catalog_matrix_tests::agent_only_exports_trusted_primary_codes_not_private_paths",
+      "error_catalog_matrix_tests::host_diagnostics_keep_primary_namespace_and_typed_outcomes"
+    ],
+    "note": "§2.2: a code in secondary text cannot become the primary diagnostic. The host does not require a legacy alias."
+  },
+  "4e259b8475d06fe3": {
+    "tests": [
+      "error_catalog_matrix_tests::sandbox_errors_take_priority_over_host_path_checks",
+      "error_catalog_matrix_tests::agent_only_exports_trusted_primary_codes_not_private_paths",
+      "error_catalog_matrix_tests::render_preserves_standard_gate_errors_and_namespaces_host_failures",
+      "error_catalog_matrix_tests::lens_failures_are_not_mode_or_cache_errors",
+      "error_catalog_matrix_tests::host_diagnostics_keep_primary_namespace_and_typed_outcomes",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ],
+    "note": "§19.5: host checks cannot mask import, type, signature or mode errors. Preserve known identifiers across the redacted agent boundary."
+  },
   "235e4c53c3c201bf": {
     "tests": [
       "cross_implementation_tests::canonical_bytes_match_jcs_vectors_in_both_implementations",

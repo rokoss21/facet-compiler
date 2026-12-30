@@ -31,6 +31,11 @@ The following must be rejected:
 Missing file also raises `F601`.
 Import cycle raises `F602`.
 
+In the review build, URL, absolute-path and traversal violations take
+precedence over additional host spelling checks. For example, a traversal
+containing `%` still reports `F601`; a relative name rejected only by the
+host's encoding check reports `X.resolver.SUSPICIOUS_ENCODING`.
+
 ## Standard facet cardinality
 
 Singleton-map facets (deep-merged):

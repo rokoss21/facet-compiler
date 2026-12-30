@@ -2,7 +2,10 @@ use fct_ast::{
     BodyNode, FacetBlock, FacetDocument, FacetNode, KeyValueNode, LensCallNode, OrderedMap,
     PipelineNode, Span, ValueNode,
 };
-use fct_engine::{ExecutionContext, ExecutionMode, RDagEngine, Section, TokenBoxModel};
+use fct_engine::{
+    EngineError, EnhancedMockRegistry, ExecutionContext, ExecutionMode, RDagEngine, Section,
+    TokenBoxModel, ToolExecutor, ToolInvocation,
+};
 use fct_parser::parse_document;
 use fct_resolver::{Resolver, ResolverConfig};
 use fct_std::LensRegistry;
@@ -43,9 +46,17 @@ fn execute_source_with_input(
     engine.execute(&mut ctx).map_err(|e| e.to_string())
 }
 
+fn assert_primary(message: &str, code: &str) {
+    assert_eq!(
+        message.split_once(':').map(|(id, _)| id),
+        Some(code),
+        "{message}"
+    );
+}
+
 fn assert_error_code(result: Result<(), String>, code: &str) {
     let err = result.expect_err("expected error");
-    assert!(err.contains(code), "expected error code {code}, got: {err}");
+    assert_primary(&err, code);
 }
 
 fn span() -> Span {
@@ -101,28 +112,28 @@ fn unique_temp_dir(prefix: &str) -> PathBuf {
 fn matrix_f001_invalid_indentation() {
     let source = "@vars\n x: \"bad\"\n";
     let err = parse_document(source).expect_err("expected parse error");
-    assert!(err.contains("F001"), "expected F001, got: {err}");
+    assert_primary(&err, "F001");
 }
 
 #[test]
 fn matrix_f002_tabs_forbidden() {
     let source = "@vars\n\tx: \"bad\"\n";
     let err = parse_document(source).expect_err("expected parse error");
-    assert!(err.contains("F002"), "expected F002, got: {err}");
+    assert_primary(&err, "F002");
 }
 
 #[test]
 fn matrix_f003_malformed_syntax() {
     let source = "@vars\n  x: \"unterminated\n";
     let err = parse_document(source).expect_err("expected parse error");
-    assert!(err.contains("F003"), "expected F003, got: {err}");
+    assert_primary(&err, "F003");
 }
 
 #[test]
 fn matrix_f402_attribute_interpolation_forbidden() {
     let source = "@system(when=\"{{blocked}}\")\n  content: \"x\"\n";
     let err = parse_document(source).expect_err("expected parse error");
-    assert!(err.contains("F402"), "expected F402, got: {err}");
+    assert_primary(&err, "F402");
 }
 
 #[test]
@@ -141,14 +152,14 @@ fn matrix_f405_invalid_variable_path() {
 fn matrix_f451_type_mismatch() {
     let source = "@var_types\n  age: \"int\"\n@vars\n  age: \"oops\"\n";
     let err = validate_source(source).expect_err("expected validation error");
-    assert!(err.contains("F451"), "expected F451, got: {err}");
+    assert_primary(&err, "F451");
 }
 
 #[test]
 fn matrix_f452_constraint_violation() {
     let source = "@vars\n  cfg: {\"x-y\": 1}\n";
     let err = validate_source(source).expect_err("expected validation error");
-    assert!(err.contains("F452"), "expected F452, got: {err}");
+    assert_primary(&err, "F452");
 }
 
 #[test]
@@ -175,7 +186,7 @@ fn matrix_f454_policy_deny() {
     let mut ctx = ExecutionContext::new_with_mode(1000, ExecutionMode::Exec);
     let err = engine.execute(&mut ctx).expect_err("expected policy deny");
     let msg = err.to_string();
-    assert!(msg.contains("F454"), "expected F454, got: {msg}");
+    assert_primary(&msg, "F454");
 }
 
 #[test]
@@ -236,14 +247,14 @@ fn matrix_f455_guard_undecidable() {
         .execute(&mut ctx)
         .expect_err("expected guard undecidable");
     let msg = err.to_string();
-    assert!(msg.contains("F455"), "expected F455, got: {msg}");
+    assert_primary(&msg, "F455");
 }
 
 #[test]
 fn matrix_f456_invalid_effect_declaration() {
     let source = "@interface WeatherAPI\n  fn get_current(city: string) -> string\n";
     let err = validate_source(source).expect_err("expected validation error");
-    assert!(err.contains("F456"), "expected F456, got: {err}");
+    assert_primary(&err, "F456");
 }
 
 #[test]
@@ -256,7 +267,7 @@ fn matrix_f505_cycle_detected() {
 fn matrix_f601_import_not_found() {
     let source = "@import \"missing___error_matrix___not_found.facet\"\n";
     let err = validate_source(source).expect_err("expected validation error");
-    assert!(err.contains("F601"), "expected F601, got: {err}");
+    assert_primary(&err, "F601");
 }
 
 #[test]
@@ -277,7 +288,7 @@ fn matrix_f602_import_cycle() {
         .resolve(parsed)
         .expect_err("expected resolver cycle error");
     let msg = err.to_string();
-    assert!(msg.contains("F602"), "expected F602, got: {msg}");
+    assert_primary(&msg, "F602");
 
     let _ = fs::remove_dir_all(dir);
 }
@@ -291,14 +302,14 @@ fn matrix_f801_profile_disallow() {
         .validate(&doc)
         .expect_err("expected core profile violation");
     let msg = err.to_string();
-    assert!(msg.contains("F801"), "expected F801, got: {msg}");
+    assert_primary(&msg, "F801");
 }
 
 #[test]
 fn matrix_f802_unknown_lens() {
     let source = "@vars\n  x: \"hello\" |> unknown_lens()\n";
     let err = validate_source(source).expect_err("expected validation error");
-    assert!(err.contains("F802"), "expected F802, got: {err}");
+    assert_primary(&err, "F802");
 }
 
 #[test]
@@ -312,7 +323,7 @@ fn matrix_f803_pure_cache_miss() {
         .execute(&mut ctx)
         .expect_err("expected pure cache miss");
     let msg = err.to_string();
-    assert!(msg.contains("F803"), "expected F803, got: {msg}");
+    assert_primary(&msg, "F803");
 }
 
 #[test]
@@ -328,11 +339,186 @@ fn matrix_f901_critical_overflow() {
         .allocate(vec![section], &LensRegistry::new())
         .expect_err("expected critical overflow");
     let msg = err.to_string();
-    assert!(msg.contains("F901"), "expected F901, got: {msg}");
+    assert_primary(&msg, "F901");
 }
 
 #[test]
 fn matrix_f902_gas_exhausted() {
     let source = "@vars\n  a: \"1\"\n  b: \"2\"\n";
     assert_error_code(execute_source(source, 1, ExecutionMode::Exec), "F902");
+}
+
+#[test]
+fn host_errors_never_impersonate_cache_misses_or_quoted_codes() {
+    let mut tools = ToolExecutor::new();
+    let call = ToolInvocation {
+        tool_name: "F803".into(),
+        arguments: Default::default(),
+        invocation_id: None,
+    };
+    let definition = fct_engine::ToolDefinition {
+        name: call.tool_name.clone(),
+        description: String::new(),
+        input_schema: serde_json::json!({}),
+        output_schema: None,
+    };
+    let unknown = tools.validate_invocation(&call).unwrap_err();
+    tools.register_tool(definition.clone()).unwrap();
+    let duplicate = tools.register_tool(definition).unwrap_err();
+    let missing_handler = tools.validate_invocation(&call).unwrap_err();
+    let mut mocks = EnhancedMockRegistry::new();
+    let missing_mock = mocks
+        .execute_tool_mock("F803", &call.arguments)
+        .unwrap_err();
+    mocks.enabled = false;
+    let disabled = mocks
+        .execute_lens_mock("F455", &call.arguments)
+        .unwrap_err();
+    for error in [unknown, duplicate, missing_handler, missing_mock, disabled] {
+        assert_primary(&error.to_string(), "X.engine.EXECUTION");
+    }
+}
+
+#[test]
+fn host_diagnostics_keep_primary_namespace_and_typed_outcomes() {
+    use fct_adapter::AdapterError;
+    use fct_engine::ActionLimit;
+    use fct_resolver::ResolverError;
+    use fct_validator::ValidationError;
+
+    let path = "F803: auxiliary text".to_owned();
+    let timeout = ResolverError::FileReadTimeout {
+        path: path.clone(),
+        seconds: 1,
+    };
+    let inference = ValidationError::TypeInferenceFailed {
+        message: path.clone(),
+    };
+    let adapter = AdapterError::MalformedResponse(path);
+    let io = ResolverError::Io(std::io::Error::other("F803"));
+    assert_primary(&io.to_string(), "X.resolver.IO");
+    assert_primary(&timeout.to_string(), "X.resolver.FILE_TIMEOUT");
+    assert_primary(&inference.to_string(), "X.validator.TYPE_INFERENCE");
+    assert_primary(&adapter.to_string(), "X.adapter.MALFORMED_RESPONSE");
+    assert_eq!(adapter.public_reason(), "malformed_response");
+    let limit = ActionLimit::ActionTimeout;
+    assert_primary(
+        &EngineError::from(limit).to_string(),
+        "X.engine.ACTION_LIMIT",
+    );
+    assert_eq!(
+        serde_json::to_string(&limit).unwrap(),
+        r#""action_timeout""#
+    );
+    assert_primary(&EngineError::LedgerBusy.to_string(), "X.engine.LEDGER_BUSY");
+    let handler = EngineError::HandlerFailed {
+        name: "F454".into(),
+    };
+    assert_primary(&handler.to_string(), "X.engine.HANDLER_FAILED");
+}
+
+#[test]
+fn render_preserves_standard_gate_errors_and_namespaces_host_failures() {
+    use fct_render::{RenderError, Renderer};
+    let invalid = parse_document("@system(when=1)\n  content: \"bad\"\n").unwrap();
+    let allocation = TokenBoxModel::new(100)
+        .allocate(vec![], &LensRegistry::new())
+        .unwrap();
+    let gate = Renderer::new().render(&invalid, &allocation).unwrap_err();
+    assert_primary(&gate.to_string(), "F451");
+    let failure = EngineError::from(RenderError::ConversionError("F451: secondary".into()));
+    assert_primary(&failure.to_string(), "X.render.CONVERSION");
+}
+
+#[test]
+fn sandbox_errors_take_priority_over_host_path_checks() {
+    let mut resolver = Resolver::new(ResolverConfig::default());
+    for path in [
+        "../F803%private",
+        "/F803%private",
+        "https://invalid/%private",
+        "..//foo",
+    ] {
+        let source = format!("@import \"{path}\"\n");
+        let err = resolver.resolve_source_form(&source).unwrap_err();
+        assert_primary(&err.to_string(), "F601");
+    }
+    let err = resolver
+        .resolve_source_form("@import \"F601%private\"\n")
+        .unwrap_err();
+    assert_primary(&err.to_string(), "X.resolver.SUSPICIOUS_ENCODING");
+}
+
+#[test]
+fn lens_failures_are_not_mode_or_cache_errors() {
+    for (name, input, code) in [
+        ("split", ValueNode::String("text".into()), "F452"),
+        ("trim", ValueNode::List(vec![]), "F451"),
+        ("first", ValueNode::List(vec![]), "X.engine.EXECUTION"),
+        ("llm_call", ValueNode::String("text".into()), "F801"),
+    ] {
+        let value = ValueNode::Pipeline(PipelineNode {
+            initial: Box::new(input),
+            lenses: vec![LensCallNode {
+                name: name.into(),
+                args: vec![],
+                kwargs: OrderedMap::new(),
+                span: span(),
+            }],
+            span: span(),
+        });
+        let err =
+            fct_engine::resolve_message_value(&value, &Default::default(), &LensRegistry::new())
+                .unwrap_err();
+        assert_primary(&err.to_string(), code);
+    }
+    for mode in [ExecutionMode::Pure, ExecutionMode::Exec] {
+        assert_error_code(
+            execute_source("@vars\n  v: \"text\" |> split()\n", 1000, mode),
+            "F452",
+        );
+    }
+}
+
+#[test]
+fn agent_only_exports_trusted_primary_codes_not_private_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let contract = dir.path().join("source.facet");
+    let script = dir.path().join("script.json");
+    fs::write(&script, r#"{"turns":[{"text":"ignored"}]}"#).unwrap();
+    for (source, expected) in [
+        (
+            "@import \"F803%private.facet\"\n",
+            "X.resolver.SUSPICIOUS_ENCODING",
+        ),
+        ("@import \"../F803-private.facet\"\n", "F601"),
+        ("@import \"../F803%private.facet\"\n", "F601"),
+        ("@vars\n  x: \"F803-private\" |> split()\n", "F452"),
+    ] {
+        fs::write(&contract, source).unwrap();
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+            .current_dir(dir.path())
+            .args([
+                "agent",
+                "--input",
+                "source.facet",
+                "--script",
+                "script.json",
+                "--exec",
+            ])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        let text = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            text.contains(&format!("{expected}: agent contract rejected")),
+            "{text}"
+        );
+        assert!(
+            !text.contains("private") && !text.contains("F803"),
+            "{text}"
+        );
+        assert!(!dir.path().join("execution.json").exists());
+    }
 }

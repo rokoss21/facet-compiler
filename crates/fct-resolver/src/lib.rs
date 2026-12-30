@@ -140,7 +140,7 @@ pub enum ResolverError {
     ///
     /// This wraps standard I/O errors that can occur during file reading,
     /// permission checking, or path resolution.
-    #[error("IO error: {0}")]
+    #[error("X.resolver.IO: IO error: {0}")]
     Io(#[from] std::io::Error),
 
     /// Parser diagnostic from the entry source or an imported module.
@@ -275,9 +275,6 @@ impl ResolverContext {
             });
         }
 
-        // 1. Check for suspicious encoding
-        self.check_suspicious_encoding(import_path)?;
-
         let path = Path::new(import_path);
 
         // Check for absolute path
@@ -294,7 +291,8 @@ impl ResolverContext {
             });
         }
 
-        // 2. Check for sensitive locations
+        // §7.1 sandbox violations take precedence over host diagnostics.
+        self.check_suspicious_encoding(import_path)?;
         self.check_sensitive_locations(path)?;
 
         // Resolve relative to the importing file directory if available.
@@ -303,14 +301,14 @@ impl ResolverContext {
             .unwrap_or(&self.config.base_dir);
         let full_path = base_dir.join(path);
 
-        // 3. Normalize path and check for symlink escape
+        // Normalize path and check for symlink escape
         let canonical = full_path
             .canonicalize()
             .map_err(|_| ResolverError::ImportNotFound {
                 path: import_path.to_string(),
             })?;
 
-        // 4. Validate symlink doesn't escape allowed roots
+        // Validate symlink doesn't escape allowed roots
         self.validate_symlink_safety(&canonical, import_path)?;
 
         Ok(canonical)
@@ -1878,9 +1876,11 @@ mod tests {
                 "Should reject suspicious unicode: {}",
                 path
             );
-            match result.err().unwrap() {
-                ResolverError::SuspiciousEncoding { .. } => {}
-                _ => panic!("Expected SuspiciousEncoding error for path: {}", path),
+            let err = result.unwrap_err();
+            if path.contains("..") {
+                assert!(err.to_string().starts_with("F601:"), "{err}");
+            } else {
+                assert!(matches!(err, ResolverError::SuspiciousEncoding { .. }));
             }
         }
     }

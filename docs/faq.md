@@ -38,7 +38,8 @@ Model generation remains provider/model-dependent.
 - `F451/F452`: type or schema violations
 - `F453`: runtime input fails declared type
 - `F601/F602`: import sandbox/cycle
-- `F801/F803`: disallowed mode/runtime behavior
+- `F801`: prohibited I/O or a construct the profile or mode disallows
+- `F803`: a Level-1 lens missed the Pure cache
 - `F454/F455`: policy deny vs guard undecidable
 
 ## 6) Why does a valid-looking file fail in Core profile?
@@ -81,6 +82,8 @@ Else `null`.
 
 Pure mode requires Level-1 cache-only execution.
 Cache miss must raise `F803`.
+For a tool or mock registration failure, see
+[host diagnostics](12-errors.html#host-diagnostics-in-the-review-build).
 
 ## 13) Can I use string keys in any map?
 
