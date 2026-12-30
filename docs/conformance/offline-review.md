@@ -338,6 +338,23 @@ Only the pinned synthetic stock result can be displayed on explicit request.
 Contract authors must keep tool names and diagnostic field names public.
 No general secret scanner or signature verification is implied.
 
+## Recorded tool mappings
+
+The offline Chat and Messages profiles accept two case-sensitive FACET
+identifiers separated by a dot. The wire form replaces the dot with `__`,
+reserves that separator inside each identifier and fits in 64 ASCII bytes.
+Resolution uses the exposed set for this request, never a global split.
+`A_.f` and `A._f` can both encode as `A___f`; exposing both fails.
+
+Both paths check the Appendix D parameter projection, including required
+members, nested structs, maps, lists, ordered unions, fixed embeddings and
+primitive constraints. Unsupported keywords and unmapped media fail rather
+than falling back to strings. The legacy root omits the host descriptor's
+explicit closure; nested closures remain intact. This is a shape check, not
+an alternative type checker or a promise that a remote model enforces the
+schema. Typed dispatch still owns argument and return validation.
+Run `cargo test --locked --offline --test adapter_profile_tests`.
+
 ## Trusted dispatch
 
 Run the [guarded procurement example](../../examples/guarded-procurement/README.md)

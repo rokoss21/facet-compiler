@@ -2,8 +2,8 @@
 //! No HTTP, streaming or server tools are implemented here.
 use crate::continuation::AssistantBlock;
 use crate::{
-    mangle_tool_name, rejected_turn, AdapterError, AdapterResult, CanonicalToolCall,
-    ProviderAdapter, ToolNameMap, TurnEnvelope,
+    rejected_turn, AdapterError, AdapterResult, CanonicalToolCall, ProviderAdapter, ToolNameMap,
+    TurnEnvelope,
 };
 use fct_render::{CanonicalPayload, Content, ContentItem};
 use serde_json::{json, Value};
@@ -27,13 +27,6 @@ impl AnthropicMessagesAdapter {
     pub fn with_provider_id(mut self, provider_id: impl Into<String>) -> Self {
         self.provider_id = provider_id.into();
         self
-    }
-
-    fn name_map(canonical: &CanonicalPayload) -> AdapterResult<ToolNameMap> {
-        ToolNameMap::build(
-            canonical.tools.iter().map(|t| t.name.clone()),
-            mangle_tool_name,
-        )
     }
 
     fn blocks(content: &Content) -> AdapterResult<Vec<Value>> {
@@ -67,7 +60,7 @@ impl ProviderAdapter for AnthropicMessagesAdapter {
                 "Anthropic requires a model and positive max_tokens".into(),
             ));
         }
-        let names = Self::name_map(canonical)?;
+        let names = ToolNameMap::for_request(canonical)?;
         let mut system = Vec::new();
         let mut messages = Vec::new();
         for message in &canonical.messages {
@@ -146,7 +139,7 @@ impl ProviderAdapter for AnthropicMessagesAdapter {
                 "expected assistant message".into(),
             ));
         }
-        let names = Self::name_map(canonical)?;
+        let names = ToolNameMap::for_request(canonical)?;
         let blocks = response
             .get("content")
             .and_then(Value::as_array)

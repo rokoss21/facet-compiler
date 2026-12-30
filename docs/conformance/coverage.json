@@ -861,7 +861,11 @@
     "note": "§13.1 duplicate interface names raise F452"
   },
   "3e89054d266566a3": {
-    "tests": ["tool_contract_tests::invalid_interface_names_and_duplicate_parameters_are_not_registrable", "tool_contract_tests::params_return_descriptor_parity"],
+    "tests": [
+      "tool_contract_tests::invalid_interface_names_and_duplicate_parameters_are_not_registrable",
+      "tool_contract_tests::params_return_descriptor_parity",
+      "adapter_profile_tests::malformed_names_and_ambiguous_maps_are_rejected_on_both_paths"
+    ],
     "note": "Reject invalid interface identifiers even on a host-constructed descriptor."
   },
   "6be669561c527be8": {
@@ -869,7 +873,11 @@
     "note": "A repeated parameter cannot overwrite the first property."
   },
   "8f8b60cd0f0f147c": {
-    "tests": ["tool_contract_tests::params_return_descriptor_parity", "tool_contract_tests::unsupported_types_never_become_string_or_complex_schemas"],
+    "tests": [
+      "tool_contract_tests::params_return_descriptor_parity",
+      "tool_contract_tests::unsupported_types_never_become_string_or_complex_schemas",
+      "adapter_profile_tests::unsupported_schema_never_loses_keywords_or_accepts_a_response"
+    ],
     "note": "Both parameter and return types must be known and mappable."
   },
   "b63974df03f2f1eb": {
@@ -1298,6 +1306,7 @@
     "tests": [
       "constrained_interface_tests::valid_args_dispatched_once",
       "evidence_tests::imported_signature_inherits_the_entry_edition_without_lossy_codegen",
+      "adapter_profile_tests::exact_names_and_nested_contract_survive_both_dialects",
       "constrained_interface_tests::generated_values_agree_across_fts_schema_and_typed_dispatch"
     ],
     "note": "Appendix D: constraints survive schema projection on nested arguments and returns."

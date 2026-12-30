@@ -452,17 +452,30 @@ impl TryFrom<&ToolContract> for ToolDefinition {
         let (interface, function) = name
             .split_once('.')
             .ok_or_else(|| RenderError::ConversionError("Invalid tool name".into()))?;
+        // Only the root closure is host-only. Do not let serde silently
+        // discard other schema keywords on the way to a provider.
+        let mut projection = contract.input_schema().clone();
+        if projection
+            .as_object_mut()
+            .and_then(|m| m.remove("additionalProperties"))
+            != Some(serde_json::Value::Bool(false))
+        {
+            return Err(RenderError::ConversionError(
+                "Expected closed tool parameters".into(),
+            ));
+        }
         Ok(Self {
             name: name.into(),
             description: format!("Function {function} of interface {interface}"),
             // The 2.1.3 wire shape omits root closure; dispatch uses the full schema.
-            parameters: serde_json::from_value(contract.input_schema().clone())?,
+            parameters: serde_json::from_value(projection)?,
         })
     }
 }
 
 /// Parameters schema for functions
 #[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct ParametersSchema {
     /// Type (always "object")
     #[serde(rename = "type")]

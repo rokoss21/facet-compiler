@@ -4,8 +4,8 @@
 
 use crate::continuation::AssistantBlock;
 use crate::{
-    mangle_tool_name, rejected_turn, AdapterError, AdapterResult, CanonicalToolCall,
-    ProviderAdapter, ToolNameMap, TurnEnvelope,
+    rejected_turn, AdapterError, AdapterResult, CanonicalToolCall, ProviderAdapter, ToolNameMap,
+    TurnEnvelope,
 };
 use fct_render::{CanonicalPayload, Content, ContentItem};
 use serde_json::Value;
@@ -28,13 +28,6 @@ impl OpenAiCompatAdapter {
     pub fn with_provider_id(mut self, provider_id: impl Into<String>) -> Self {
         self.provider_id = provider_id.into();
         self
-    }
-
-    fn name_map(canonical: &CanonicalPayload) -> AdapterResult<ToolNameMap> {
-        ToolNameMap::build(
-            canonical.tools.iter().map(|t| t.name.clone()),
-            mangle_tool_name,
-        )
     }
 
     fn content_to_json(content: &Content) -> AdapterResult<Value> {
@@ -71,7 +64,7 @@ impl ProviderAdapter for OpenAiCompatAdapter {
     }
 
     fn render_request(&self, canonical: &CanonicalPayload) -> AdapterResult<serde_json::Value> {
-        let names = Self::name_map(canonical)?;
+        let names = ToolNameMap::for_request(canonical)?;
 
         // §18.1.2 fixes message order; it is carried across as-is.
         let messages: Vec<Value> = canonical
@@ -147,7 +140,7 @@ impl ProviderAdapter for OpenAiCompatAdapter {
         if !matches!(finish, "stop" | "tool_calls") {
             return Err(rejected_turn(self.provider_id(), finish));
         }
-        let names = Self::name_map(canonical)?;
+        let names = ToolNameMap::for_request(canonical)?;
         let message = choice
             .get("message")
             .and_then(Value::as_object)

@@ -10,15 +10,16 @@
 //! against recorded responses, which is how a "does this preserve canonical
 //! semantics" claim can be checked at all.
 
-use fct_render::CanonicalPayload;
+use fct_render::{CanonicalPayload, Content, ContentItem};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use thiserror::Error;
 
 pub mod anthropic;
 mod continuation;
 mod ingress;
 pub mod openai;
+mod schema;
 
 pub use anthropic::AnthropicMessagesAdapter;
 pub use continuation::{
@@ -160,13 +161,28 @@ pub struct ToolNameMap {
 }
 
 impl ToolNameMap {
+    fn for_request(canonical: &CanonicalPayload) -> AdapterResult<Self> {
+        if canonical.messages.iter().any(|message| matches!(&message.content,
+            Content::Items(items) if items.iter().any(|item| !matches!(item, ContentItem::Text {..})))) {
+            return Err(AdapterError::UnsupportedRequest("media requires explicit host mapping".into()));
+        }
+        let names = Self::build(
+            canonical.tools.iter().map(|t| t.name.clone()),
+            mangle_tool_name,
+        )?;
+        for tool in &canonical.tools {
+            schema::check(&tool.parameters)?;
+        }
+        Ok(names)
+    }
+
     /// Build the mapping, refusing collisions rather than resolving them.
     pub fn build(
         canonical_names: impl IntoIterator<Item = String>,
         mangle: impl Fn(&str) -> AdapterResult<String>,
     ) -> AdapterResult<Self> {
         let mut map = ToolNameMap::default();
-        let mut collisions: HashMap<String, Vec<String>> = HashMap::new();
+        let mut collisions: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
         for canonical in canonical_names {
             let provider = mangle(&canonical)?;
@@ -209,25 +225,20 @@ pub(crate) fn mangle_tool_name(canonical: &str) -> AdapterResult<String> {
                 name: canonical.into(),
                 reason: "expected Interface.fn".into(),
             })?;
-    if interface.is_empty()
-        || function.is_empty()
-        || function.contains('.')
+    if !schema::identifier(interface)
+        || !schema::identifier(function)
         || canonical.contains(SEPARATOR)
     {
         return Err(AdapterError::UnrepresentableToolName {
             name: canonical.into(),
-            reason: "invalid canonical name or reserved separator".into(),
+            reason: "expected two FACET identifiers without the reserved separator".into(),
         });
     }
     let mangled = canonical.replace('.', SEPARATOR);
-    if mangled.len() > 64
-        || !mangled
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
+    if mangled.len() > 64 {
         return Err(AdapterError::UnrepresentableToolName {
             name: canonical.into(),
-            reason: "provider permits at most 64 [A-Za-z0-9_-] characters".into(),
+            reason: "provider permits at most 64 ASCII characters".into(),
         });
     }
     Ok(mangled)
