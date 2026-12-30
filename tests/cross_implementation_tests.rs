@@ -36,6 +36,21 @@ fn portable_core_matches_canonical_bytes_and_errors() {
 }
 
 #[test]
+fn hypervisor_string_layout_matches_independent_prefix_search() {
+    let output = Command::new(python().expect("Python 3 is required for layout comparison"))
+        .arg("conformance/second_impl/check_layout.py")
+        .arg(env!("CARGO_BIN_EXE_facet-fct"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn second_implementation_agrees_on_document_hashes() {
     let Some(python) = python() else {
         eprintln!("no python interpreter available; skipping cross-implementation check");

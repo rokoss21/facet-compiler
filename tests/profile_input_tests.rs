@@ -227,6 +227,41 @@ fn zero_budget_retains_empty_sections_not_dropped_sections() {
 }
 
 #[test]
+fn layout_keeps_role_ordinals_when_an_earlier_section_is_removed() {
+    let source = format!(
+        r#"{PREVIEW}@context
+  budget: 4
+@user
+  content: "\u00e9"
+  min: 1
+  shrink: 1
+@assistant
+  content: "a"
+@system
+  content: "s"
+@user
+  content: "u"
+"#
+    );
+    let (out, artifact) = invoke("run", &source, &["--pure"], None, None);
+    assert_eq!(
+        out["messages"],
+        json!([
+            {"role":"system","content":"s"},
+            {"role":"user","content":"u"},
+            {"role":"assistant","content":"a"}
+        ])
+    );
+    let events = artifact["provenance"]["events"].as_array().unwrap();
+    let mut names: Vec<_> = events
+        .iter()
+        .map(|event| event["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["assistant#1", "system#1", "user#2"]);
+}
+
+#[test]
 fn numeric_variable_segments_are_not_list_access() {
     for cmd in ["core", "run"] {
         for value in [

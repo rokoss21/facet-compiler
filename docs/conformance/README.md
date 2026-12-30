@@ -119,6 +119,26 @@ than treating previous evidence as evidence for a new run.
 Host identity and budget tests cover the local CLI configuration, not changes
 to a host's asset codecs or a certification of all host profiles.
 
+## Layout boundaries
+
+The [layout tests](../../tests/layout_boundary_tests.rs) check the default
+critical state, normalized UTF-8 size rather than estimated tokens, and 175
+combinations of text, minimum and budget. [CLI evidence](../../tests/profile_input_tests.rs)
+checks role numbering across a drop. The [independent prefix search](../../conformance/second_impl/check_layout.py)
+compares a critical byte and one flexible string against Pure Hypervisor on
+the default and preview editions. It does not implement the full Hypervisor,
+multimodal packing or arbitrary strategies.
+
+A byte floor can land inside a character. For example, a flexible `é` with
+`min: 1` cannot fit in one byte: keeping half the character is invalid and
+retaining an empty string violates the minimum. If another flexible section
+can absorb the deficit, fct keeps the first one. If a deficit remains after
+the ordinary pass, fct drops whole remaining flexible sections in packing
+order until the layout fits. This is a local recovery for previously
+over-budget layouts, not an extra ordering guarantee for other hosts.
+Critical overflow remains `F901`; Core never packs. Rebuild affected
+requests and retain previous guard evidence separately.
+
 ## Risk and paired cases
 
 [Risk inventory](risk.json) assigns each extracted ID to exactly one group:
@@ -195,7 +215,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **224** mapped statements. `--baseline`
+or identical critical pairs and fewer than **228** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

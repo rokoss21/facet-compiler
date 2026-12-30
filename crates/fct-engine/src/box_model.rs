@@ -40,26 +40,13 @@ impl Section {
             strategy: None,
             content,
             current_size: base_size,
-            is_critical: false, // will be calculated
+            is_critical: true,
         }
     }
 
     pub fn from_content(id: String, content: ValueNode, tokenizer: &Tokenizer) -> Self {
         let base_size = tokenizer.count_facet_units_in_value(&content);
-        Self {
-            id,
-            role: None,
-            source_index: usize::MAX,
-            priority: 500,
-            base_size,
-            min: 0,
-            grow: 0.0,
-            shrink: 0.0,
-            strategy: None,
-            content,
-            current_size: base_size,
-            is_critical: false,
-        }
+        Self::new(id, content, base_size)
     }
 
     pub fn with_priority(mut self, priority: i32) -> Self {
@@ -169,6 +156,7 @@ impl TokenBoxModel {
     ) -> EngineResult<AllocationResult> {
         for (idx, section) in sections.iter_mut().enumerate() {
             section.source_index = idx;
+            section.is_critical = section.shrink == 0.0;
         }
 
         // Step 1: Calculate Fixed Load
@@ -374,6 +362,23 @@ impl TokenBoxModel {
                     was_dropped: false,
                     section,
                 });
+            }
+        }
+
+        // A byte floor may fall inside a UTF-8 sequence. Only if later
+        // sections could not absorb the excess, drop whole flexible sections
+        // in the same packing order, before restoring source order.
+        if running_total > self.budget {
+            for item in &mut allocated_sections {
+                if item.section.is_critical || item.was_dropped {
+                    continue;
+                }
+                running_total -= item.final_size;
+                item.was_dropped = true;
+                item.final_size = 0;
+                if running_total <= self.budget {
+                    break;
+                }
             }
         }
 

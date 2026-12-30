@@ -1,4 +1,31 @@
 {
+  "986ffd1bd958f1dc": {
+    "tests": [
+      "layout_boundary_tests::default_sections_are_critical_and_use_normalized_bytes_not_tokens",
+      "layout_boundary_tests::flexible_utf8_prefixes_respect_the_retained_minimum_and_never_overflow",
+      "cross_implementation_tests::hypervisor_string_layout_matches_independent_prefix_search"
+    ]
+  },
+  "896358cdb816d52d": {
+    "tests": [
+      "layout_boundary_tests::default_sections_are_critical_and_use_normalized_bytes_not_tokens",
+      "cross_implementation_tests::hypervisor_string_layout_matches_independent_prefix_search"
+    ]
+  },
+  "ae8439cf027aa995": {
+    "tests": [
+      "profile_input_tests::layout_keeps_role_ordinals_when_an_earlier_section_is_removed",
+      "profile_input_tests::zero_budget_retains_empty_sections_not_dropped_sections"
+    ]
+  },
+  "e1fe34b071ff25d7": {
+    "tests": [
+      "layout_boundary_tests::flexible_utf8_prefixes_respect_the_retained_minimum_and_never_overflow",
+      "layout_boundary_tests::infeasible_prefix_only_costs_a_whole_section_if_the_budget_still_overflows",
+      "profile_input_tests::layout_keeps_role_ordinals_when_an_earlier_section_is_removed",
+      "cross_implementation_tests::hypervisor_string_layout_matches_independent_prefix_search"
+    ]
+  },
   "c510323f46f974d5": {
     "tests": [
       "profile_input_tests::core_distinguishes_computed_values_from_malformed_syntax",
@@ -1167,6 +1194,7 @@
   "b6c4f022deeb035d": {
     "tests": [
       "error_catalog_matrix_tests::matrix_f901_critical_overflow",
+      "layout_boundary_tests::default_sections_are_critical_and_use_normalized_bytes_not_tokens",
       "profile_input_tests::zero_budget_retains_empty_sections_not_dropped_sections",
       "spec_conformance_regressions::min_larger_than_content_cannot_exceed_budget"
     ],
@@ -1245,9 +1273,10 @@
   },
   "986d355d30938246": {
     "tests": [
-      "replay_determinism_tests::canonical_output_is_stable_across_repeated_runs"
+      "replay_determinism_tests::canonical_output_is_stable_across_repeated_runs",
+      "cross_implementation_tests::hypervisor_string_layout_matches_independent_prefix_search"
     ],
-    "note": "§11.3 packing is deterministic across runs"
+    "note": "§11.3 repeated runs and independent prefix enumeration for one flexible string"
   },
   "12d0e5f948195747": {
     "tests": [
