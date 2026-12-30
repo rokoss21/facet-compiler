@@ -61,7 +61,7 @@ pub fn execute_verify(
     Ok(())
 }
 
-fn fields(value: &Value, required: &[&str]) -> Result<()> {
+pub(super) fn fields(value: &Value, required: &[&str]) -> Result<()> {
     let object = value.as_object().context("expected evidence object")?;
     ensure!(
         object.len() == required.len() && required.iter().all(|k| object.contains_key(*k)),
@@ -109,7 +109,7 @@ fn chain<'a>(log: &'a Value, seed: &Value) -> Result<(String, &'a [Value])> {
     Ok((head, events))
 }
 
-fn legacy(v: &Value, profile: &str, mode: &str) -> Result<String> {
+pub(super) fn legacy(v: &Value, profile: &str, mode: &str) -> Result<String> {
     fields(v, &["metadata", "provenance", "attestation"])?;
     let m = &v["metadata"];
     fields(
@@ -148,7 +148,7 @@ fn legacy(v: &Value, profile: &str, mode: &str) -> Result<String> {
     Ok(head)
 }
 
-fn guard_event(e: &Value, mode: &str) -> Result<()> {
+pub(super) fn guard_event(e: &Value, mode: &str) -> Result<()> {
     // run/agent omit absent error_code; @test historically emits null.
     let mut keys = vec![
         "seq",
@@ -243,8 +243,10 @@ fn attempt(v: &Value) -> Result<(String, &str)> {
     keys.extend(labels);
     fields(m, &keys)?;
     ensure!(
-        m["facet_version"] == "2.2.0-alpha.6"
-            && m["policy_version"] == "1"
+        matches!(
+            m["facet_version"].as_str(),
+            Some("2.2.0-alpha.6" | "2.2.0-alpha.7")
+        ) && m["policy_version"] == "1"
             && m["profile"] == "hypervisor"
             && m["mode"] == "exec",
         "wrong attempt context"

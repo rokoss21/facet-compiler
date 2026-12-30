@@ -35,6 +35,10 @@ fn main() -> anyhow::Result<()> {
             &expected_snapshot,
             result.as_deref(),
         ),
+        Commands::Report {
+            journal,
+            expected_head,
+        } => commands::report(&journal, expected_head.as_deref()),
         Commands::Verify {
             artifact,
             profile,
@@ -110,6 +114,7 @@ fn main() -> anyhow::Result<()> {
             runtime_input,
             script,
             artifact,
+            journal,
             budget,
             context_budget,
             max_turns,
@@ -122,6 +127,7 @@ fn main() -> anyhow::Result<()> {
             runtime_input,
             script,
             artifact,
+            journal,
             budget,
             context_budget,
             max_turns,

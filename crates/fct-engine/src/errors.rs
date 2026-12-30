@@ -21,6 +21,8 @@ pub enum EngineError {
     LedgerUnavailable,
     #[error("operation ledger busy; no permission to enter a handler")]
     LedgerBusy,
+    #[error("operation ledger full; preserve the store and restore capacity")]
+    LedgerFull,
     #[error("no matching confirmed failure with retry capacity")]
     RetryRejected,
     #[error("operation ledger transition rejected; check the current state")]

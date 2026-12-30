@@ -64,6 +64,8 @@ class SpecSyncTests(unittest.TestCase):
             self.root / "tests/fixtures/operation_retry.json",
             next(self.root.glob("FACET-v*-alpha.5-Language-Specification.md")),
             self.root / "tests/fixtures/attempt_replay.json",
+            next(self.root.glob("FACET-v*-alpha.6-Language-Specification.md")),
+            self.root / "tests/fixtures/run_checkpoints.json",
             self.root / "tests/fixtures/operation_identity.json",
             self.root / "tests/fixtures/tool_outcomes.json",
         ]:

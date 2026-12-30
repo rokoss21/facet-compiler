@@ -5,8 +5,8 @@ title: CLI Reference
 
 # 06. CLI Reference (`facet-fct`)
 
-Review build: **fct 0.2.0-alpha.6**. The default language is **FACET 2.1.3**.
-The [2.2.0-alpha.6 preview](04-type-system.html#preview-constrained-interfaces)
+Review build: **fct 0.2.0-alpha.7**. The default language is **FACET 2.1.3**.
+The [2.2.0-alpha.7 preview](04-type-system.html#preview-constrained-interfaces)
 is selected in the entry document, not with a CLI flag. The tracked-call (§13.7) and native ledger (§§13.8–13.9) APIs are for Rust hosts. Selecting the edition does not give separate CLI invocations a shared operation store.
 
 ## Install from the default branch
@@ -28,7 +28,7 @@ alias fct=facet-fct
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
   --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.6
+# fct 0.2.0-alpha.7
 ```
 
 Use the full path above instead of `facet-fct` to test the preview without
@@ -170,7 +170,7 @@ and negative examples of both formats.
 
 ## Offline replay
 
-The review build reads **one** `facet.evidence/3` receipt (FACET 2.2.0-alpha.6 §13.10).
+The review build reads **one** `facet.evidence/3` receipt (FACET 2.2.0-alpha.6 or alpha.7, §13.10).
 Use `verify` to check its structure and chain. Use `replay` to recover the recorded
 decision, events and, for a confirmed success, the matching recorded result.
 Unlike `agent`, neither command executes handlers. Neither command recovers a live store.
@@ -202,6 +202,24 @@ Treat stdout like that input: a successful replay prints the supplied value.
   response. None authorizes a retry.
 - See the [native recording API](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/docs/conformance/offline-review.md#attempt-evidence).
   This command does not accept a conversation, a database or legacy guard-only artifacts.
+
+## Run journals
+
+In an **alpha.7 Hypervisor exec** document, `agent --journal` saves the
+guard prefix before dispatch. Use new paths for both files. Given a contract
+and a recorded script (see [working example](19-agent-loop.html#run-checkpoints)):
+
+```bash
+facet-fct agent --input contract.facet --script turns.json --exec \
+  --journal run.jsonl --artifact execution.json
+facet-fct report --journal run.jsonl
+```
+
+`report` reads one journal, including an interrupted run. It does not
+re-execute the contract. Check `incomplete`, `truncated` and `stop` even on
+exit code zero. Pass `--expected-head sha256:...` with an independently
+retained **journal** head to reject a different prefix. This is not the
+`verify` command's Appendix F head or the `replay` command's attempt head.
 
 ## Common workflows
 

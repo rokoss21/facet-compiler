@@ -661,6 +661,7 @@ fn edition_isolates_lens_cache_and_guard_input_even_for_identical_values() {
         "2.2.0-alpha.4",
         "2.2.0-alpha.5",
         "2.2.0-alpha.6",
+        "2.2.0-alpha.7",
     ]
     .iter()
     .enumerate()

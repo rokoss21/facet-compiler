@@ -10,6 +10,7 @@
 //! wrapper. `ScriptedClient` replays recorded turns, which is what makes guard
 //! behaviour testable without a network.
 
+use super::checkpoint::{fresh, Journal};
 use anyhow::{Context, Result};
 use fct_adapter::{
     AdapterError, AnthropicMessagesAdapter, OpenAiCompatAdapter, ProviderAdapter, ToolOutcome,
@@ -22,6 +23,7 @@ use fct_render::{CanonicalPayload, GuardDecision};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -246,6 +248,7 @@ pub struct AgentOutcome {
     pub guard_decisions: Vec<GuardDecision>,
     pub payload: CanonicalPayload,
     pub stop: AgentStop,
+    checkpoints: Option<(Journal, fs::File)>,
 }
 
 fn preflight_turn(
@@ -324,6 +327,7 @@ pub fn drive(
     tool_errors: &[String],
     max_turns: usize,
     target_provider_id: &str,
+    destinations: Option<(&Path, &Path)>,
 ) -> Result<AgentOutcome> {
     let mode = match execution_mode {
         ExecutionMode::Pure => "pure",
@@ -386,6 +390,14 @@ pub fn drive(
             .map_err(|e| anyhow::anyhow!("failed to register tool result for {}: {}", name, e))?;
     }
 
+    let mut checkpoints = match destinations {
+        Some((journal, artifact)) => Some((
+            Journal::start(journal, &payload, &decisions)?,
+            fresh(artifact)?,
+        )),
+        None => None,
+    };
+
     let mut final_text = None;
     let mut turn = 0;
     let mut stop = AgentStop::MaxTurns;
@@ -427,6 +439,7 @@ pub fn drive(
             let effect = executor.contract(&name).map(|contract| contract.effect());
 
             let before = dispatch_count.load(Ordering::Relaxed);
+            let mut checkpoint_failure = None;
             let execution = executor.execute_recorded(
                 invocation,
                 policy.as_ref(),
@@ -435,19 +448,34 @@ pub fn drive(
                 &payload.metadata.host_profile_id,
                 effect,
                 |decision| {
-                    decisions.push(engine_decision_to_render(decision.clone()));
+                    let mut event = engine_decision_to_render(decision.clone());
+                    event.seq = decisions.len() + 1;
+                    if let Some((journal, _)) = &mut checkpoints {
+                        if let Err(error) = journal.guard(&event) {
+                            checkpoint_failure = Some(error);
+                            return Err(EngineError::LedgerUnavailable);
+                        }
+                    }
+                    decisions.push(event);
                     Ok(())
                 },
             );
+            if let Some(error) = checkpoint_failure {
+                return Err(error.context("cannot persist tool guard"));
+            }
             // Only the handler counter proves entry. An ALLOW alone is not dispatch.
             if dispatch_count.load(Ordering::Relaxed) > before {
+                let status = if execution.is_ok() {
+                    EntryStatus::ValidatedResult
+                } else {
+                    EntryStatus::Unknown
+                };
+                if let Some((journal, _)) = &mut checkpoints {
+                    journal.append(serde_json::json!({"kind":"return","status":status}))?;
+                }
                 handler_entries.push(HandlerEntry {
                     tool: name.clone(),
-                    status: if execution.is_ok() {
-                        EntryStatus::ValidatedResult
-                    } else {
-                        EntryStatus::Unknown
-                    },
+                    status,
                 });
             }
             let result = match execution {
@@ -511,6 +539,7 @@ pub fn drive(
         guard_decisions: decisions,
         payload,
         stop,
+        checkpoints,
     })
 }
 
@@ -521,6 +550,7 @@ pub fn execute_agent(
     runtime_input: Option<std::path::PathBuf>,
     script: std::path::PathBuf,
     artifact: Option<std::path::PathBuf>,
+    journal: Option<std::path::PathBuf>,
     budget: usize,
     context_budget: usize,
     max_turns: usize,
@@ -581,7 +611,8 @@ pub fn execute_agent(
         }
     };
 
-    let outcome = drive(
+    let artifact_path = artifact.unwrap_or_else(|| input.with_file_name("execution.json"));
+    let mut outcome = drive(
         &input,
         runtime_input.as_deref(),
         budget,
@@ -592,17 +623,20 @@ pub fn execute_agent(
         &script.tool_errors,
         max_turns,
         &target_provider_id,
+        journal
+            .as_deref()
+            .map(|path| (path, artifact_path.as_path())),
     )?;
 
     let execution_artifact = build_execution_artifact(&outcome.payload, &outcome.guard_decisions)?;
-    let artifact_path = artifact.unwrap_or_else(|| {
-        input
-            .parent()
-            .map(|p| p.join("execution.json"))
-            .unwrap_or_else(|| std::path::PathBuf::from("execution.json"))
-    });
-    fs::write(&artifact_path, canonicalize_json(&execution_artifact)?)
-        .with_context(|| format!("Failed to write execution artifact: {:?}", artifact_path))?;
+    let bytes = canonicalize_json(&execution_artifact)?;
+    if let Some((_, file)) = &mut outcome.checkpoints {
+        file.write_all(bytes.as_bytes())?;
+        file.sync_all()?;
+    } else {
+        fs::write(&artifact_path, bytes)
+            .with_context(|| format!("Failed to write execution artifact: {:?}", artifact_path))?;
+    }
 
     let head = execution_artifact
         .pointer("/provenance/hash_chain/head")
@@ -624,6 +658,10 @@ pub fn execute_agent(
         AgentStop::GuardUndecidable { name } => format!("guard_undecidable:{name}"),
     };
 
+    if let Some((journal, _)) = &mut outcome.checkpoints {
+        let reason = stop.split(':').next().unwrap_or(&stop);
+        journal.append(serde_json::json!({"kind":"stop","reason":reason,"turns":outcome.turns}))?;
+    }
     println!(
         "{}",
         serde_json::to_string(&serde_json::json!({
@@ -720,6 +758,7 @@ mod tests {
                 &[],
                 2,
                 provider,
+                None,
             )
             .unwrap();
             assert_eq!(run.stop, AgentStop::RecordingExhausted);

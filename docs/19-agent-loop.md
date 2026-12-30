@@ -167,6 +167,47 @@ offline examples reproduce the same chain head. Use the review build's
 [`verify` command](06-cli.md) to check the artifact without running the
 handlers again. Consistency alone does not authenticate who recorded it.
 
+## Run checkpoints
+
+**Review build, FACET 2.2.0-alpha.7, Hypervisor exec only (§13.11).**
+Use this when a process can exit before writing its final artifact. From
+the repository root with the review binary built and the `turns.json`
+above, try the weather example in a fresh directory:
+
+```bash
+run=$(mktemp -d)
+sed 's/version: "2.1.3"/facet_version: "2.2.0-alpha.7"/' \
+  examples/spec/06_interfaces_policy.facet > "$run/contract.facet"
+bin=./target/release/facet-fct
+"$bin" agent --exec --input "$run/contract.facet" --script turns.json \
+  --journal "$run/run.jsonl" --artifact "$run/execution.json"
+"$bin" report --journal "$run/run.jsonl"
+```
+
+Both output paths must be new. Without `--journal`, the original artifact
+workflow is unchanged. A journal is limited to 8 MiB, with at most 1 MiB
+per canonical JSON line including LF. Setup failures before a complete
+start have no recoverable artifact. A checkpoint failure stops the run;
+do not dispatch a later call or treat a partially written artifact as final.
+
+| Last verified record | What you know |
+| --- | --- |
+| Initial guards or allowed call | The decision was recorded. Permission is not evidence of entry. |
+| Return | The handler produced a validated result or an unknown outcome. Neither proves a downstream effect. |
+| Stop | The agent synced the artifact before recording this outcome. Only `completed` is normal completion. |
+
+`report` verifies the sequence, transitions and chain and reconstructs
+`artifact` from the recorded guards, including denials. A missing stop
+sets `incomplete: true`; only an unterminated final fragment before stop
+can be ignored, with `truncated: true`. Malformed complete lines or bytes
+after stop fail verification. The reader never resumes work or edits files.
+
+The journal records no prompts, arguments, result bodies or provider errors.
+Protect metadata and rule names nevertheless. A chain alone cannot prove
+authenticity or detect a removed suffix. Compare `journal_head` with an
+independent anchor using [report](06-cli.md#run-journals). Never use a
+journal as a retry permit or a substitute for the operation ledger.
+
 ## Current limits
 
 - `F455` means the guard could not decide or record the decision. A known

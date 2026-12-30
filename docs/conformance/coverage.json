@@ -1,4 +1,40 @@
 {
+  "09eff777a89c3163": {
+    "tests": [
+      "ledger_capacity_tests::full_store_blocks_free_calls_and_never_evicts_a_prior_claim",
+      "ledger_capacity_tests::invalid_limits_and_stale_maintenance_handles_cannot_replace_capacity"
+    ],
+    "positive": "ledger_capacity_tests::full_store_blocks_free_calls_and_never_evicts_a_prior_claim",
+    "negative": "ledger_capacity_tests::invalid_limits_and_stale_maintenance_handles_cannot_replace_capacity",
+    "note": "Reopen a bounded store, force SQLite exhaustion, preserve an active claim and reject conflicting capacity changes."
+  },
+  "17795c92efa7b417": {
+    "tests": [
+      "run_checkpoint_tests::agent_preserves_guards_and_returns_across_terminal_outcomes",
+      "run_checkpoint_tests::incompatible_editions_and_existing_files_fail_before_dispatch"
+    ],
+    "positive": "run_checkpoint_tests::agent_preserves_guards_and_returns_across_terminal_outcomes",
+    "negative": "run_checkpoint_tests::incompatible_editions_and_existing_files_fail_before_dispatch",
+    "note": "Record the initial guards and tool calls on fresh paths only. Reject a prior destination, legacy edition or Pure mode before handler entry."
+  },
+  "6e381be2879d8849": {
+    "tests": [
+      "run_checkpoint_tests::agent_preserves_guards_and_returns_across_terminal_outcomes",
+      "run_checkpoint_tests::reject_rehashed_illegal_transitions_and_corrupt_framing"
+    ],
+    "positive": "run_checkpoint_tests::agent_preserves_guards_and_returns_across_terminal_outcomes",
+    "negative": "run_checkpoint_tests::reject_rehashed_illegal_transitions_and_corrupt_framing",
+    "note": "Compare reconstructed Appendix F with the artifact after success, denial, limits, provider rejection and handler errors; reject premature stops."
+  },
+  "5c101e12e4d9d7fb": {
+    "tests": [
+      "run_checkpoint_tests::six_rfc_heads_match_including_incomplete_and_denied",
+      "run_checkpoint_tests::reject_rehashed_illegal_transitions_and_corrupt_framing"
+    ],
+    "positive": "run_checkpoint_tests::six_rfc_heads_match_including_incomplete_and_denied",
+    "negative": "run_checkpoint_tests::reject_rehashed_illegal_transitions_and_corrupt_framing",
+    "note": "Compare six independent RFC 0013 heads. Reject invalid transitions, modified framing or chains; never turn a torn stop into success."
+  },
   "c8d8d3f8b0e55a72": {
     "tests": [
       "attempt_replay_tests::documented_attempt_is_the_canonical_native_export",
@@ -1055,7 +1091,7 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "e3c20d2a5c0bf01c": {
+  "ecde8ba87b291477": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
@@ -1063,7 +1099,7 @@
     ],
     "note": "Pin policy_version to string 1 for all supported editions and verify consistency between canonical metadata and evidence."
   },
-  "248f8832aa49f393": {
+  "18a29d564ca88b15": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"

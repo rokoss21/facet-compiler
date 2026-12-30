@@ -1,4 +1,4 @@
-//! Native §§13.8-13.9 ledger. One trusted scope and fixed budget per store.
+//! Native §§13.8-13.11 ledger. One trusted scope and fixed budget per store.
 //! All writers use short transactions; no transaction spans a handler call.
 use crate::attempt_evidence::Capture;
 use crate::operation::check_digest;
@@ -73,6 +73,7 @@ pub struct Attempt {
 pub struct OperationLedger {
     db: Connection,
     scope: String,
+    limit_bytes: u64,
 }
 
 // Database diagnostics may contain local paths or sensitive parameters.
@@ -81,6 +82,7 @@ impl From<rusqlite::Error> for EngineError {
         use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
         match error.sqlite_error_code() {
             Some(DatabaseBusy | DatabaseLocked) => Self::LedgerBusy,
+            Some(rusqlite::ErrorCode::DiskFull) => Self::LedgerFull,
             _ => Self::LedgerUnavailable,
         }
     }
@@ -92,10 +94,43 @@ fn configure(db: &Connection) -> EngineResult<()> {
     Ok(())
 }
 
+const LIMIT_RANGE: std::ops::RangeInclusive<u64> = 131_072..=1_099_511_627_776;
+
+// SQLite's maximum is connection-local, and silently clamps below the current
+// page count. Check its effective value before accepting any writes.
+fn enforce_limit(db: &Connection, bytes: u64) -> EngineResult<()> {
+    if !LIMIT_RANGE.contains(&bytes) {
+        return Err(EngineError::InvalidOperationContext);
+    }
+    let page_size: i64 = db.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+    let pages = bytes as i64 / page_size;
+    let applied: i64 = db.query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| r.get(0))?;
+    if applied != pages {
+        return Err(EngineError::LedgerFull);
+    }
+    Ok(())
+}
+
 impl OperationLedger {
+    pub const DEFAULT_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+
     /// Creates a new private store. Never overwrites a previously used path.
     pub fn create(path: &Path, scope: &str, budget: i64) -> EngineResult<Self> {
+        Self::create_bounded(path, scope, budget, Self::DEFAULT_LIMIT_BYTES)
+    }
+
+    /// The main SQLite file is capped in whole pages. Reserve separate space
+    /// for the rollback journal, temporary files and backups.
+    pub fn create_bounded(
+        path: &Path,
+        scope: &str,
+        budget: i64,
+        limit_bytes: u64,
+    ) -> EngineResult<Self> {
         Self::check_config(scope, budget)?;
+        if !LIMIT_RANGE.contains(&limit_bytes) {
+            return Err(EngineError::InvalidOperationContext);
+        }
         let mut options = std::fs::OpenOptions::new();
         options.create_new(true).write(true);
         #[cfg(unix)]
@@ -114,12 +149,18 @@ impl OperationLedger {
             Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?,
             scope,
             budget,
+            limit_bytes,
         )
     }
 
     /// Fixture backend with identical transaction semantics, not durable.
     pub fn in_memory(scope: &str, budget: i64) -> EngineResult<Self> {
-        Self::initialize(Connection::open_in_memory()?, scope, budget)
+        Self::initialize(
+            Connection::open_in_memory()?,
+            scope,
+            budget,
+            Self::DEFAULT_LIMIT_BYTES,
+        )
     }
 
     fn check_config(scope: &str, budget: i64) -> EngineResult<()> {
@@ -130,9 +171,15 @@ impl OperationLedger {
         Ok(())
     }
 
-    fn initialize(mut db: Connection, scope: &str, budget: i64) -> EngineResult<Self> {
+    fn initialize(
+        mut db: Connection,
+        scope: &str,
+        budget: i64,
+        limit_bytes: u64,
+    ) -> EngineResult<Self> {
         Self::check_config(scope, budget)?;
         configure(&db)?;
+        enforce_limit(&db, limit_bytes)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(include_str!("ledger.sql"))?;
         tx.execute_batch(include_str!("ledger_v2.sql"))?;
@@ -141,15 +188,31 @@ impl OperationLedger {
             "INSERT INTO config VALUES(1, ?1, ?2)",
             params![scope, budget],
         )?;
+        tx.execute_batch(include_str!("ledger_v4.sql"))?;
+        tx.execute(
+            "UPDATE config SET limit_bytes=?1 WHERE id=1",
+            [limit_bytes as i64],
+        )?;
         tx.commit()?;
         Ok(Self {
             db,
             scope: scope.to_owned(),
+            limit_bytes,
         })
     }
 
     /// Never create, replenish or automatically recover on reopen.
     pub fn open(path: &Path, scope: &str, budget: i64) -> EngineResult<Self> {
+        Self::open_with_migration_limit(path, scope, budget, Self::DEFAULT_LIMIT_BYTES)
+    }
+
+    /// Limit for upgrading v1-v3 stores only. A v4 store always uses its persisted cap.
+    pub fn open_with_migration_limit(
+        path: &Path,
+        scope: &str,
+        budget: i64,
+        migration_bytes: u64,
+    ) -> EngineResult<Self> {
         Self::check_config(scope, budget)?;
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         configure(&db)?;
@@ -159,14 +222,17 @@ impl OperationLedger {
             params![scope, budget],
             |r| r.get(0),
         )?;
-        if !matches!(version, 1..=3) || !valid {
+        if !matches!(version, 1..=4) || !valid {
             return Err(EngineError::LedgerUnavailable);
         }
-        if version < 3 {
+        if version < 4 {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let current = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
-            if !(1..=3).contains(&current) {
+            if !(1..=4).contains(&current) {
                 return Err(EngineError::LedgerUnavailable);
+            }
+            if current < 4 {
+                enforce_limit(&tx, migration_bytes)?;
             }
             if current == 1 {
                 tx.execute_batch(include_str!("ledger_v2.sql"))?;
@@ -174,12 +240,48 @@ impl OperationLedger {
             if current <= 2 {
                 tx.execute_batch(include_str!("ledger_v3.sql"))?;
             }
+            if current < 4 {
+                tx.execute_batch(include_str!("ledger_v4.sql"))?;
+                tx.execute(
+                    "UPDATE config SET limit_bytes=?1 WHERE id=1",
+                    [migration_bytes as i64],
+                )?;
+            }
             tx.commit()?;
         }
+        let limit_bytes: i64 =
+            db.query_row("SELECT limit_bytes FROM config WHERE id=1", [], |r| {
+                r.get(0)
+            })?;
+        let limit_bytes = u64::try_from(limit_bytes).map_err(|_| EngineError::LedgerUnavailable)?;
+        enforce_limit(&db, limit_bytes)?;
         Ok(Self {
             db,
             scope: scope.to_owned(),
+            limit_bytes,
         })
+    }
+
+    pub fn storage_limit_bytes(&self) -> u64 {
+        self.limit_bytes
+    }
+
+    /// Maintenance only: stop all workers and reopen other connections afterwards.
+    /// Consume this handle so a failed config commit cannot leave a looser writer.
+    pub fn raise_limit_quiescent(mut self, bytes: u64) -> EngineResult<Self> {
+        if bytes <= self.limit_bytes {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        enforce_limit(&self.db, bytes)?;
+        let changed = self.db.execute(
+            "UPDATE config SET limit_bytes=?1 WHERE id=1 AND limit_bytes=?2",
+            params![bytes as i64, self.limit_bytes as i64],
+        )?;
+        if changed != 1 {
+            return Err(EngineError::LedgerStateMismatch);
+        }
+        self.limit_bytes = bytes;
+        Ok(self)
     }
 
     pub fn available(&self) -> EngineResult<i64> {
@@ -499,7 +601,7 @@ mod tests {
             db.db
                 .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            3
+            4
         );
         assert!(db.attempt_evidence("run-1", 1, "call-1").is_err());
         assert_eq!(db.recover_quiescent().unwrap(), 0);
@@ -563,10 +665,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn writes_must_commit_before_entry_and_before_returning_success() {
-        let hash = format!("sha256:{}", "1".repeat(64));
-        let mut ledger = OperationLedger::in_memory(&hash, 8).unwrap();
+    fn tasks() -> (
+        ToolExecutor,
+        Arc<AtomicUsize>,
+        Option<fct_ast::OrderedMap<String, ValueNode>>,
+    ) {
         let doc = fct_parser::parse_document(
             "@interface Tasks\n  fn run() -> string (effect=\"write\")\n@policy\n  allow: [{op: \"tool_call\", name: \"Tasks.run\"}]\n"
         ).unwrap();
@@ -585,6 +688,132 @@ mod tests {
         })
         .unwrap();
         let policy = crate::r_dag::collect_effective_policy(&doc);
+        (exec, calls, policy)
+    }
+
+    #[test]
+    fn oversized_v3_upgrade_requires_explicit_capacity_and_preserves_the_new_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        let scope = format!("sha256:{}", "7".repeat(64));
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(include_str!("ledger.sql")).unwrap();
+        old.execute_batch(include_str!("ledger_v2.sql")).unwrap();
+        old.execute_batch(include_str!("ledger_v3.sql")).unwrap();
+        old.execute("INSERT INTO config VALUES(1,?1,10)", [&scope])
+            .unwrap();
+        old.execute_batch(
+            "CREATE TABLE padding(data BLOB); INSERT INTO padding VALUES(zeroblob(150000));",
+        )
+        .unwrap();
+        assert!(matches!(
+            OperationLedger::open_with_migration_limit(&path, &scope, 10, 131072),
+            Err(EngineError::LedgerFull)
+        ));
+        assert_eq!(
+            old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
+        drop(old);
+        let db = OperationLedger::open_with_migration_limit(&path, &scope, 10, 524288).unwrap();
+        assert_eq!(db.storage_limit_bytes(), 524288);
+        drop(db);
+        assert_eq!(
+            OperationLedger::open(&path, &scope, 10)
+                .unwrap()
+                .storage_limit_bytes(),
+            524288
+        );
+    }
+
+    #[test]
+    fn failed_commits_never_dispatch_before_entry_or_refund_after_entry() {
+        let hash = format!("sha256:{}", "8".repeat(64));
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("operations.db");
+        let mut ledger = OperationLedger::create_bounded(&file, &hash, 8, 131072).unwrap();
+        ledger.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let reader = Connection::open(&file).unwrap();
+        // A rollback-journal reader permits BEGIN IMMEDIATE, but blocks COMMIT.
+        let lock = || {
+            reader
+                .execute_batch("BEGIN; SELECT * FROM config;")
+                .unwrap()
+        };
+        let release = || reader.execute_batch("ROLLBACK;").unwrap();
+        let (exec, calls, policy) = tasks();
+        let ctx = OperationContext {
+            scope_hash: &hash,
+            document_hash: &hash,
+            intent_hash: &hash,
+            actor_hash: &hash,
+            host_profile_id: "test",
+            mode: ExecutionMode::Exec,
+            policy: policy.as_ref(),
+            computed_vars: None,
+        };
+        let request = || ToolInvocation {
+            tool_name: "Tasks.run".into(),
+            arguments: Default::default(),
+            invocation_id: None,
+        };
+        lock();
+        assert!(matches!(
+            exec.reserve_operation(request(), &ctx, &mut ledger, 4, |_| Ok(())),
+            Err(EngineError::LedgerBusy)
+        ));
+        release();
+        assert_eq!(ledger.available().unwrap(), 8);
+        let ticket = exec
+            .reserve_operation(request(), &ctx, &mut ledger, 4, |_| Ok(()))
+            .unwrap();
+        lock();
+        assert!(matches!(
+            ticket.dispatch(|_, _| panic!()),
+            Err(EngineError::LedgerBusy)
+        ));
+        release();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(ledger.recover_quiescent().unwrap(), 1);
+        let proposal = exec.propose_operation(&request(), &ctx).unwrap();
+        let ticket = exec
+            .reserve_operation(request(), &ctx, &mut ledger, 4, |_| Ok(()))
+            .unwrap();
+        let result = ticket.dispatch(|_, _| {
+            lock();
+            Some(ConfirmedOutcome::Succeeded)
+        });
+        assert!(matches!(result, Err(EngineError::LedgerOutcomeUnknown)));
+        release();
+        drop(ledger);
+        let mut ledger = OperationLedger::open(&file, &hash, 8).unwrap();
+        assert_eq!(ledger.recover_quiescent().unwrap(), 1);
+        assert_eq!(ledger.recover_quiescent().unwrap(), 0);
+        assert_eq!(ledger.available().unwrap(), 4);
+        assert_eq!(
+            ledger.attempts(proposal.operation_id()).unwrap()[1]
+                .states
+                .last()
+                .unwrap(),
+            "unknown"
+        );
+        assert!(matches!(
+            exec.reserve_operation(request(), &ctx, &mut ledger, 4, |_| Ok(())),
+            Err(EngineError::DuplicateOperation)
+        ));
+        ledger
+            .reconcile(&proposal, 4, ConfirmedOutcome::Succeeded, &hash)
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(ledger.available().unwrap(), 4);
+    }
+
+    #[test]
+    fn writes_must_commit_before_entry_and_before_returning_success() {
+        let hash = format!("sha256:{}", "1".repeat(64));
+        let mut ledger = OperationLedger::in_memory(&hash, 8).unwrap();
+        let (exec, calls, policy) = tasks();
         let ctx = OperationContext {
             scope_hash: &hash,
             document_hash: &hash,
@@ -607,11 +836,19 @@ mod tests {
         ));
         assert_eq!(ledger.available().unwrap(), 8);
         ledger.db.execute_batch("PRAGMA query_only = OFF").unwrap();
+        enforce_limit(&ledger.db, 131072).unwrap();
+        ledger
+            .db
+            .execute_batch("CREATE TABLE padding(data BLOB);")
+            .unwrap();
         for (state, expected_calls) in [("dispatching", 0), ("succeeded", 1)] {
-            ledger.db.execute_batch(&format!(
-                "CREATE TEMP TRIGGER interrupt BEFORE UPDATE OF state ON attempts
-                 WHEN NEW.state='{state}' BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END;"
-            )).unwrap();
+            ledger
+                .db
+                .execute_batch(&format!(
+                    "CREATE TEMP TRIGGER interrupt BEFORE UPDATE OF state ON attempts
+                 WHEN NEW.state='{state}' BEGIN INSERT INTO padding VALUES(zeroblob(262144)); END;"
+                ))
+                .unwrap();
             let ticket = exec
                 .reserve_operation(request(), &ctx, &mut ledger, 4, |_| Ok(()))
                 .unwrap();
@@ -619,7 +856,7 @@ mod tests {
                 .dispatch(|_, _| Some(ConfirmedOutcome::Succeeded))
                 .unwrap_err();
             if expected_calls == 0 {
-                assert!(matches!(err, EngineError::LedgerUnavailable));
+                assert!(matches!(err, EngineError::LedgerFull));
             } else {
                 assert!(matches!(err, EngineError::LedgerOutcomeUnknown));
             }

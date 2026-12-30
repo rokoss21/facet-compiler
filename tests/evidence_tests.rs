@@ -199,6 +199,7 @@ fn edition_binds_request_report_hashes_and_verification() {
         ("facet_version: \"2.2.0-alpha.4\"", "2.2.0-alpha.4"),
         ("facet_version: \"2.2.0-alpha.5\"", "2.2.0-alpha.5"),
         ("facet_version: \"2.2.0-alpha.6\"", "2.2.0-alpha.6"),
+        ("facet_version: \"2.2.0-alpha.7\"", "2.2.0-alpha.7"),
     ] {
         fs::write(
             case.0.join("main.facet"),

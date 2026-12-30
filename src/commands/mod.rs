@@ -13,6 +13,7 @@ pub mod agent;
 pub mod artifact;
 pub mod build;
 pub mod canonical;
+mod checkpoint;
 pub mod codegen;
 pub mod guard;
 pub mod inspect;
@@ -20,12 +21,13 @@ pub mod mode_profile;
 pub mod policy;
 pub mod run;
 pub mod test;
+pub use checkpoint::report;
 pub mod verify;
 
 /// Main CLI structure using clap for argument parsing
 #[derive(Parser)]
 #[command(name = "fct")]
-#[command(about = "FACET compiler: 2.1.3 by default, 2.2.0-alpha.6, alpha.5, alpha.4, alpha.3, alpha.2 or alpha.1 by explicit @meta.facet_version", long_about = None)]
+#[command(about = "FACET compiler: 2.1.3 by default, 2.2.0-alpha.7, alpha.6, alpha.5, alpha.4, alpha.3, alpha.2 or alpha.1 by explicit @meta.facet_version", long_about = None)]
 #[command(version)]
 pub struct Cli {
     /// Enable verbose output
@@ -166,6 +168,15 @@ pub enum Commands {
         result: Option<PathBuf>,
     },
 
+    /// Reconstruct Appendix F from an offline run journal without dispatching
+    Report {
+        #[arg(long)]
+        journal: PathBuf,
+        /// Independently retained journal head (not the Appendix F head)
+        #[arg(long)]
+        expected_head: Option<String>,
+    },
+
     /// Check an offline evidence chain, not its signature or actual execution
     Verify {
         /// Appendix F artifact or facet.evidence/2 or /3 receipt
@@ -202,6 +213,10 @@ pub enum Commands {
         /// Where to write the execution artifact
         #[arg(long)]
         artifact: Option<PathBuf>,
+
+        /// Durable run checkpoints (alpha.7 exec; journal and artifact must be new)
+        #[arg(long)]
+        journal: Option<PathBuf>,
 
         /// Layout budget when the document does not set one
         #[arg(long, default_value = "4096")]

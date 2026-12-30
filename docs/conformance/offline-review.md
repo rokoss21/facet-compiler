@@ -33,13 +33,13 @@ an OS sandbox. The following are required controls, not all implemented.
 
 ## Version decision
 
-The [current pin](edition.json) pairs **fct 0.2.0-alpha.6** with
-[FACET 2.2.0-alpha.6](https://github.com/rokoss21/facet-standard/blob/d790022dd9c00e519a14be205559f95a41c8d151/SPECIFICATION.md). This is a review build, not an RC or production release.
+The [current pin](edition.json) pairs **fct 0.2.0-alpha.7** with
+[FACET 2.2.0-alpha.7](https://github.com/rokoss21/facet-standard/blob/495d8bfcee44aaa8a1a8f99ee872fe0fca6b2353/SPECIFICATION.md). This is a review build, not an RC or production release.
 The selector and constrained signatures add syntax; they cannot be a
 silent 2.1.3 patch. Dropping the selector does not translate a constrained
 signature to a legacy one. Remove the new syntax too or expect F452.
 
-The alpha.1, alpha.2, alpha.3, alpha.4 and alpha.5 selectors remain valid. Alpha.2 specifies the distinction
+The alpha.1, alpha.2, alpha.3, alpha.4, alpha.5 and alpha.6 selectors remain valid. Alpha.2 specifies the distinction
 between a returned value and a tool error, including what to report after
 an unconfirmed outcome (§13.6). The [RFC 0008 corpus](../../tests/fixtures/tool_outcomes.json)
 runs through the [offline agent tests](../../tests/agent_loop_tests.rs).
@@ -243,7 +243,7 @@ checks the registered read effect and the guard without claiming mutation funds.
 The host must ensure that the implementation actually is read-only.
 
 **Storage upgrade:** stop old workers and back up the store first. On opening
-a matching v1 or v2 store this engine upgrades it transactionally to v3.
+a matching v1, v2 or v3 store this engine upgrades it transactionally to v4.
 Existing bindings are retained. V1 claims stay single-shot; no provider evidence is backfilled. Do not mix binaries or switch the document version
 of an outstanding intent: the document hash participates in the key.
 
@@ -252,11 +252,41 @@ Run `cargo test --locked --offline --test operation_retry_tests` for
 using [RFC 0011 vectors](../../tests/fixtures/operation_retry.json).
 These checks do not certify a live service or a distributed database.
 
+## Storage limits
+
+**Native Rust hosts, §13.11.** The business budget does not bound disk
+usage: even a denied or zero-charge attempt can consume space. Each writer
+enforces the stored SQLite main-file ceiling, rounded down to whole pages.
+The default is 64 MiB. Reserve space separately for rollback journals,
+temporary files, backups, agent journals and output artifacts.
+
+- `OperationLedger::create_bounded(path, scope, budget, bytes)` accepts
+  128 KiB through 1 TiB, subject to SQLite's effective page ceiling.
+- For a large legacy file use `open_with_migration_limit(path, scope, budget, bytes)`.
+  If the cap cannot accommodate the upgrade, migration fails without changing
+  the schema. Reopening v4 always uses its stored limit.
+- Check `storage_limit_bytes()`. For planned growth, stop every worker,
+  back up the store and use `raise_limit_quiescent(bytes)` on one handle.
+  Reopen all workers. This never credits the business budget.
+
+On `LedgerFull`, lock conflict or unavailable storage, stop. Never delete
+the database or evict claims to retry. A failed pre-entry commit cannot
+authorize dispatch. A failed post-entry commit leaves the outcome uncertain:
+restore space, recover quiescently on the same database and reconcile with
+the downstream authority before considering a new call. See
+[capacity tests](../../tests/ledger_capacity_tests.rs) and
+[commit and migration tests](../../crates/fct-engine/src/ledger.rs).
+
+The [agent run journal](../19-agent-loop.md#run-checkpoints) is a separate,
+bounded diagnostic stream, not a substitute for this database.
+[RFC 0013](https://github.com/rokoss21/facet-standard/tree/495d8bfcee44aaa8a1a8f99ee872fe0fca6b2353/rfcs/0013-run-checkpoints)
+defines the framing and [six reference heads](../../tests/fixtures/run_checkpoints.json).
+
 ## Attempt evidence
 
-**Native Rust hosts, §13.10, FACET 2.2.0-alpha.6 only.** This is a separate
+**Native Rust hosts, §13.10, introduced in FACET 2.2.0-alpha.6.** This is a separate
 opt-in receipt, not a new field in §18 or a rewrite of Appendix F.
-See [RFC 0012](https://github.com/rokoss21/facet-standard/tree/d790022dd9c00e519a14be205559f95a41c8d151/rfcs/0012-offline-replay)
+See [RFC 0012](https://github.com/rokoss21/facet-standard/tree/495d8bfcee44aaa8a1a8f99ee872fe0fca6b2353/rfcs/0012-offline-replay)
 and [the working host tests](../../tests/attempt_replay_tests.rs).
 
 1. Validate the complete turn. The host authenticates the current state and

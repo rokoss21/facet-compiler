@@ -34,7 +34,7 @@ fn executor(
     v: &Value,
     handler: impl Fn(&ToolInvocation) -> EngineResult<ValueNode> + Send + Sync + 'static,
 ) -> ToolExecutor {
-    let mut exec = ToolExecutor::for_edition(Edition::Preview);
+    let mut exec = ToolExecutor::for_edition(Edition::Alpha6);
     exec.register_contract(
         typed::contract(v["source"].as_str().unwrap()),
         String::new(),
