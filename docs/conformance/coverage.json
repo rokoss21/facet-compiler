@@ -1,4 +1,153 @@
 {
+  "1d67898af1f0c065": {
+    "tests": [
+      "guard_defaults_tests::external_lenses_require_a_valid_effect_before_first_use"
+    ]
+  },
+  "43ff004c85ea2610": {
+    "tests": [
+      "policy_contract_tests::malformed_rules_cannot_hide_in_an_overlay",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "85787f6f6e82c2f9": {
+    "tests": [
+      "policy_contract_tests::merged_policy_hash_binds_version_and_order_but_not_input_values",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors",
+      "evidence_tests::imported_policy_controls_emission_without_hashing_runtime_values"
+    ]
+  },
+  "2f4256bf7a862cc4": {
+    "tests": [
+      "policy_contract_tests::merged_policy_hash_binds_version_and_order_but_not_input_values",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "8e1b97413683ce4e": {
+    "tests": [
+      "policy_contract_tests::malformed_rules_cannot_hide_in_an_overlay",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "1041a138a40ef138": {
+    "tests": [
+      "policy_contract_tests::merged_policy_hash_binds_version_and_order_but_not_input_values",
+      "evidence_tests::imported_policy_controls_emission_without_hashing_runtime_values",
+      "policy_contract_tests::malformed_rules_cannot_hide_in_an_overlay"
+    ]
+  },
+  "11bd9762cf64c7d1": {
+    "tests": [
+      "policy_contract_tests::merged_policy_hash_binds_version_and_order_but_not_input_values",
+      "evidence_tests::imported_policy_controls_emission_without_hashing_runtime_values",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "bad3c9dc15fdc847": {
+    "tests": [
+      "policy_contract_tests::names_match_canonical_case_and_spelling_at_compile_time",
+      "policy_contract_tests::guarded_rules_require_all_fields_and_a_matching_non_null_effect",
+      "policy_validation_tests::policy_accepts_known_message_emit_ids"
+    ]
+  },
+  "1db79e59a5c08f69": {
+    "tests": [
+      "policy_contract_tests::guarded_rules_require_all_fields_and_a_matching_non_null_effect",
+      "policy_contract_tests::standard_effects_are_disjoint_and_never_granted_by_default",
+      "guard_defaults_tests::raw_tool_policy_preserves_deny_order_and_lazy_conditions",
+      "evidence_tests::imported_policy_controls_emission_without_hashing_runtime_values"
+    ]
+  },
+  "292fa99cb4a92bd6": {
+    "tests": [
+      "policy_contract_tests::policy_paths_check_the_selected_field_in_both_profiles",
+      "policy_contract_tests::typed_runtime_struct_fields_are_checked_before_compute",
+      "policy_contract_tests::guarded_rules_require_all_fields_and_a_matching_non_null_effect",
+      "evidence_tests::imported_policy_controls_emission_without_hashing_runtime_values"
+    ]
+  },
+  "12787c3760fa1203": {
+    "tests": [
+      "policy_contract_tests::policy_paths_check_the_selected_field_in_both_profiles",
+      "policy_contract_tests::typed_runtime_struct_fields_are_checked_before_compute",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "aacca97f96dbabda": {
+    "tests": [
+      "policy_contract_tests::policy_paths_check_the_selected_field_in_both_profiles",
+      "policy_contract_tests::typed_runtime_struct_fields_are_checked_before_compute",
+      "policy_contract_tests::only_reachable_condition_references_require_resolution",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "df57f43ca5cb3b2b": {
+    "tests": [
+      "policy_contract_tests::policy_paths_check_the_selected_field_in_both_profiles",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "001044971c9d0e89": {
+    "tests": [
+      "policy_contract_tests::standard_effects_are_disjoint_and_never_granted_by_default",
+      "operation_retry_tests::read_path_checks_effect_and_guard_and_durable_handlers_need_a_reservation",
+      "operation_retry_tests::durable_calls_cannot_claim_or_enter_through_nonledger_routes",
+      "operation_retry_tests::read_route_rejects_every_non_read_effect_even_with_an_explicit_grant"
+    ]
+  },
+  "63d1935295ec9323": {
+    "tests": [
+      "policy_contract_tests::standard_effects_are_disjoint_and_never_granted_by_default",
+      "operation_retry_tests::read_path_checks_effect_and_guard_and_durable_handlers_need_a_reservation",
+      "guard_defaults_tests::explicit_effect_grants_enter_one_handler_after_recording"
+    ]
+  },
+  "40aa190b0bf2ee72": {
+    "tests": [
+      "policy_contract_tests::standard_effects_are_disjoint_and_never_granted_by_default",
+      "guard_defaults_tests::explicit_effect_grants_enter_one_handler_after_recording",
+      "guard_defaults_tests::typed_executor_does_not_accept_a_substituted_effect"
+    ]
+  },
+  "b349fe0004fa5f54": {
+    "tests": [
+      "policy_contract_tests::standard_effects_are_disjoint_and_never_granted_by_default",
+      "operation_retry_tests::read_path_checks_effect_and_guard_and_durable_handlers_need_a_reservation",
+      "guard_defaults_tests::explicit_effect_grants_enter_one_handler_after_recording"
+    ]
+  },
+  "4c9b3dc095f1eec1": {
+    "tests": [
+      "guard_defaults_tests::external_lenses_require_a_valid_effect_before_first_use",
+      "interface_tools_tests::validator_accepts_namespaced_effect_class",
+      "interface_tools_tests::validator_rejects_invalid_function_effect"
+    ]
+  },
+  "1481ea39f6111493": {
+    "tests": [
+      "guard_defaults_tests::external_lenses_require_a_valid_effect_before_first_use"
+    ]
+  },
+  "b1b9610d3b5cd225": {
+    "tests": [
+      "policy_contract_tests::guarded_rules_require_all_fields_and_a_matching_non_null_effect",
+      "policy_contract_tests::malformed_rules_cannot_hide_in_an_overlay",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "db303e5c0b143578": {
+    "tests": [
+      "policy_contract_tests::guarded_rules_require_all_fields_and_a_matching_non_null_effect",
+      "policy_contract_tests::standard_effects_are_disjoint_and_never_granted_by_default",
+      "guard_defaults_tests::raw_tool_policy_preserves_deny_order_and_lazy_conditions"
+    ]
+  },
+  "d2654a72ba409ea7": {
+    "tests": [
+      "policy_contract_tests::guarded_rules_require_all_fields_and_a_matching_non_null_effect",
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain"
+    ]
+  },
   "d428c2e2979cf304": {
     "tests": [
       "source_form_tests::normalized_bytes_determine_document_spans_and_sha256_before_resolution",
@@ -571,21 +720,29 @@
   "ef50f1a8004341e0": {
     "tests": [
       "guard_defaults_tests::raw_tool_policy_preserves_deny_order_and_lazy_conditions",
-      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions"
+      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
+      "policy_contract_tests::only_reachable_condition_references_require_resolution",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors",
+      "evidence_tests::imported_policy_controls_emission_without_hashing_runtime_values"
     ],
     "negative": "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
     "note": "Guard conditions stop before a missing reference can be evaluated."
   },
   "f3309cfddfd386a2": {
     "tests": [
-      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions"
+      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
+      "policy_contract_tests::only_reachable_condition_references_require_resolution",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
     ],
     "negative": "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
     "note": "A false all operand stops evaluation, including in unless."
   },
   "fb8238be103fb452": {
     "tests": [
-      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions"
+      "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
+      "policy_contract_tests::only_reachable_condition_references_require_resolution",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors",
+      "evidence_tests::imported_policy_controls_emission_without_hashing_runtime_values"
     ],
     "negative": "guard_defaults_tests::lens_guard_requires_a_name_and_evaluates_only_active_conditions",
     "note": "A true any operand stops evaluation before a missing path."
@@ -1226,7 +1383,9 @@
   "20bca41c3f5935f2": {
     "tests": [
       "policy_validation_tests::policy_requires_name_for_tool_call",
-      "policy_validation_tests::policy_accepts_valid_rule_and_condition"
+      "policy_validation_tests::policy_accepts_valid_rule_and_condition",
+      "policy_contract_tests::malformed_rules_cannot_hide_in_an_overlay",
+      "policy_contract_tests::guarded_rules_require_all_fields_and_a_matching_non_null_effect"
     ],
     "note": "§16.2.2 PolicyRule fields; name required for tool_* ops"
   },
@@ -1263,19 +1422,25 @@
   },
   "fa9800935c6b1de1": {
     "tests": [
-      "policy_validation_tests::policy_rejects_empty_all_condition"
+      "policy_validation_tests::policy_rejects_empty_all_condition",
+      "policy_contract_tests::only_reachable_condition_references_require_resolution",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
     ],
     "note": "§16.3 empty all/any list raises F452"
   },
   "8f2303b885236cb0": {
     "tests": [
-      "policy_validation_tests::policy_rejects_unknown_condition_variable"
+      "policy_validation_tests::policy_rejects_unknown_condition_variable",
+      "policy_contract_tests::only_reachable_condition_references_require_resolution",
+      "policy_contract_tests::policy_paths_check_the_selected_field_in_both_profiles"
     ],
     "note": "§16.3 a condition variable must resolve, else F401"
   },
   "7fa227ca270fbbf3": {
     "tests": [
-      "policy_validation_tests::policy_rejects_non_boolean_condition_variable"
+      "policy_validation_tests::policy_rejects_non_boolean_condition_variable",
+      "policy_contract_tests::policy_paths_check_the_selected_field_in_both_profiles",
+      "policy_contract_tests::typed_runtime_struct_fields_are_checked_before_compute"
     ],
     "note": "§16.3 a PolicyCond must be bool, else F451"
   },

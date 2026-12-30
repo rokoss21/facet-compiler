@@ -444,6 +444,41 @@ fn durable_calls_cannot_claim_or_enter_through_nonledger_routes() {
 }
 
 #[test]
+fn read_route_rejects_every_non_read_effect_even_with_an_explicit_grant() {
+    let v = fixture();
+    for effect in [
+        "write",
+        "payment",
+        "filesystem",
+        "network",
+        "external",
+        "x.store.put",
+    ] {
+        let mut exec = ToolExecutor::for_edition(Edition::Alpha5);
+        let source = v["retry"]["source"]
+            .as_str()
+            .unwrap()
+            .replace("write", effect);
+        exec.register_contract(typed::contract(&source), String::new())
+            .unwrap();
+        exec.register_handler("Stock.reserve".into(), |_| {
+            panic!("non-read handler entered")
+        })
+        .unwrap();
+        let policy =
+            object(&json!({"allow":[{"op":"tool_call","name":"Stock.reserve","effect":effect}]}));
+        let ctx = context(&v, &policy);
+        assert!(
+            matches!(
+                exec.execute_read(request("a"), &ctx, |_| panic!("wrong route")),
+                Err(EngineError::InvalidOperationContext)
+            ),
+            "{effect}"
+        );
+    }
+}
+
+#[test]
 fn read_path_checks_effect_and_guard_and_durable_handlers_need_a_reservation() {
     let v = fixture();
     let mut policy = object(&v["policy"]);

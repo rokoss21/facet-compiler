@@ -467,6 +467,7 @@ fn malformed_deny_cannot_fall_through_to_a_lens_grant() {
         ctx.lens_registry.register(Box::new(CountingLens(
             TrustLevel::Bounded,
             Arc::clone(&calls),
+            Some("network"),
         )));
         let mut engine = RDagEngine::new();
         engine.build(&doc).unwrap();
@@ -545,7 +546,7 @@ fn raw_tool_policy_preserves_deny_order_and_lazy_conditions() {
     }
 }
 
-struct CountingLens(TrustLevel, Arc<AtomicUsize>);
+struct CountingLens(TrustLevel, Arc<AtomicUsize>, Option<&'static str>);
 
 impl Lens for CountingLens {
     fn signature(&self) -> LensSignature {
@@ -559,7 +560,7 @@ impl Lens for CountingLens {
     }
 
     fn effect_class(&self) -> Option<&'static str> {
-        Some("network")
+        self.2
     }
 
     fn execute(
@@ -571,6 +572,41 @@ impl Lens for CountingLens {
     ) -> LensResult<ValueNode> {
         self.1.fetch_add(1, Ordering::Relaxed);
         Ok(input)
+    }
+}
+
+#[test]
+fn external_lenses_require_a_valid_effect_before_first_use() {
+    let engine = argument_engine("@vars\n  value: \"ok\" |> counted()\n@policy\n  allow: [{op: \"lens_call\", name: \"counted\"}]\n");
+    for level in [TrustLevel::Bounded, TrustLevel::Volatile] {
+        for effect in [
+            None,
+            Some(""),
+            Some("custom"),
+            Some("x.bad-host.put"),
+            Some("x.store"),
+            Some("x.store.put.extra"),
+            Some("x.store.put"),
+        ] {
+            let mut ctx = ExecutionContext::new_with_mode(1000, ExecutionMode::Exec);
+            let calls = Arc::new(AtomicUsize::new(0));
+            ctx.lens_registry
+                .register(Box::new(CountingLens(level, Arc::clone(&calls), effect)));
+            let result = engine.execute(&mut ctx);
+            if effect == Some("x.store.put") {
+                result.unwrap();
+                assert_eq!(calls.load(Ordering::Relaxed), 1);
+                assert_eq!(ctx.guard_decisions.len(), 1);
+                assert_eq!(ctx.guard_decisions[0].effect_class.as_deref(), effect);
+            } else {
+                assert!(
+                    result.unwrap_err().to_string().contains("F456"),
+                    "{effect:?}"
+                );
+                assert_eq!(calls.load(Ordering::Relaxed), 0);
+                assert!(ctx.guard_decisions.is_empty());
+            }
+        }
     }
 }
 
@@ -594,8 +630,11 @@ fn pure_lens_modes_never_dispatch_and_record_volatile_denials() {
         (TrustLevel::Volatile, true),
     ] {
         let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Pure);
-        ctx.lens_registry
-            .register(Box::new(CountingLens(level, Arc::clone(&calls))));
+        ctx.lens_registry.register(Box::new(CountingLens(
+            level,
+            Arc::clone(&calls),
+            Some("network"),
+        )));
         let input = serde_json::json!({
             "lens":{"name":"counted","version":"1"}, "input":"hello","args":[],"named_args":{},
             "facet_version":"2.1.3","host_profile_id":ctx.host_profile_id,
@@ -631,8 +670,11 @@ fn counted_context(
     calls: &Arc<AtomicUsize>,
 ) -> ExecutionContext {
     let mut ctx = ExecutionContext::new_with_mode(1_000, mode);
-    ctx.lens_registry
-        .register(Box::new(CountingLens(level, Arc::clone(calls))));
+    ctx.lens_registry.register(Box::new(CountingLens(
+        level,
+        Arc::clone(calls),
+        Some("network"),
+    )));
     ctx
 }
 
@@ -927,6 +969,7 @@ fn lens_guard_requires_a_name_and_evaluates_only_active_conditions() {
         ctx.lens_registry.register(Box::new(CountingLens(
             TrustLevel::Bounded,
             Arc::clone(&calls),
+            Some("network"),
         )));
         let result = engine.execute(&mut ctx);
         assert_eq!(
@@ -968,8 +1011,11 @@ fn guarded_lens_defaults_never_replace_an_explicit_allow() {
             engine.build(&doc).unwrap();
             let mut ctx = ExecutionContext::new_with_mode(1_000, ExecutionMode::Exec);
             let calls = Arc::new(AtomicUsize::new(0));
-            ctx.lens_registry
-                .register(Box::new(CountingLens(level, Arc::clone(&calls))));
+            ctx.lens_registry.register(Box::new(CountingLens(
+                level,
+                Arc::clone(&calls),
+                Some("network"),
+            )));
             let outcome = engine.execute(&mut ctx);
             assert_eq!(
                 calls.load(Ordering::Relaxed),

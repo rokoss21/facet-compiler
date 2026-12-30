@@ -40,6 +40,9 @@ def check(binary, path, edition, case):
     meta = out["metadata"]
     assert meta["profile"] == "core" and meta["mode"] == "pure"
     assert meta["facet_version"] == edition and meta["budget_units"] == case["budget"]
+    assert meta["policy_version"] == "1"
+    if "policy_hash" in case:
+        assert meta["policy_hash"] == case["policy_hash"], case["id"]
     if "resolved" in case or "@import" not in source:
         resolved = prefix + case.get("resolved", case["source"])
         assert meta["document_hash"] == "sha256:" + sha256(resolved.encode()).hexdigest(), case["id"]
@@ -85,6 +88,44 @@ def source_cases(binary, path, edition):
         check(binary, path, edition, {"id": source, "source": source, "error": code})
 
 
+def policy_cases(binary, path, edition):
+    # The expected envelope is literal, not generated from either merged AST.
+    base = ('@policy\n  allow: [{id: "x", op: "message_emit", when: {all: [false]}}, '
+            '{op: "message_emit", when: false}]\n  deny: [{id: "x", op: "message_emit", unless: false}]\n')
+    path.with_name("rules.facet").write_text(base, encoding="utf-8")
+    overlay = ('@policy\n  allow: [{id: "x", when: {all: [$flags.ready]}}, '
+               '{op: "message_emit", when: false}, {id: "y", op: "message_emit"}]\n'
+               '  deny: [{op: "message_emit", when: false}, {id: "x", unless: true}]\n')
+    envelope = (b'{"policy":{"allow":[{"id":"x","op":"message_emit","when":{"all":["$flags.ready"]}},'
+                b'{"op":"message_emit","when":false},{"op":"message_emit","when":false},'
+                b'{"id":"y","op":"message_emit"}],"deny":[{"id":"x","op":"message_emit","unless":true},'
+                b'{"op":"message_emit","when":false}]},"policy_version":"1"}')
+    for flag in ("true", "false"):
+        variables = '@vars\n  flags: {ready: ' + flag + '}\n'
+        check(binary, path, edition, {"id": "effective-policy-" + flag, "messages": [], "budget": 4096,
+              "source": variables + '@import "rules.facet"\n' + overlay,
+              "resolved": variables + base + overlay, "policy_hash": "sha256:" + sha256(envelope).hexdigest()})
+    cases = [
+        ('{op: "message_emit", when: {any: [true, $missing]}}', None),
+        ('{op: "message_emit", unless: {all: [false, $flags.absent]}}', None),
+        ('{op: "message_emit", when: $flags.absent}', "F405"),
+        ('{op: "message_emit", when: {any: [false, $missing]}}', "F401"),
+        ('{op: "message_emit", unless: $flags.name}', "F451"),
+        ('{op: "message_emit", when: "yes"}', "F451"),
+        ('{op: "message_emit", when: {all: []}}', "F452"),
+        ('{op: "message_emit", unless: @input(type="bool")}', "F452"),
+        ('{op: "message_emit", invalid: true}', "F452"),
+        ('{op: "message_emit", id: null}', "F452"),
+        ('{op: "message_emit", effect: ".*"}', "F452"),
+        ('{op: "message_emit", effect: "x.*.*"}', "F452"),
+    ]
+    for rule, code in cases:
+        source = '@vars\n  flags: {name: "Ada"}\n@policy\n  deny: [' + rule + ']\n'
+        expected = {"error": code} if code else {"messages": [], "budget": 4096}
+        check(binary, path, edition, {"id": rule, "source": source, **expected})
+    return 2 + len(cases)
+
+
 def main(binary, edition):
     binary = Path(binary).resolve()
     with TemporaryDirectory() as temp:
@@ -95,6 +136,7 @@ def main(binary, edition):
             check(binary, path, edition, {"id": path_ref, "error": error, "source":
                   '@vars\n  cfg: {text: "ok"}\n@user(when=$' + path_ref + ')\n  content: "ok"\n'})
         source_cases(binary, path, edition)
+        policy_count = policy_cases(binary, path, edition)
         examples = ROOT / "examples/spec"
         copytree(examples / "imports", path.with_name("imports"))
         for name, expected in [
@@ -125,7 +167,7 @@ def main(binary, edition):
                 else:
                     assert [m["content"][1]["type"] for m in out["messages"]] == ["image", "audio"]
                 path.with_name("execution.json").unlink()
-    print(f'{edition}: {len(SUITE["cases"])} Core vectors, 3 path checks, 21 source cases and 3 examples agreed')
+    print(f'{edition}: {len(SUITE["cases"])} Core vectors, 3 path checks, 21 source cases, {policy_count} policy cases and 3 examples agreed')
 
 
 if __name__ == "__main__":

@@ -51,6 +51,13 @@ pub struct TypeChecker<S: LensSignatureProvider = LensSignatureRegistry> {
     profile: ValidationProfile,
 }
 
+struct PolicySymbols<'a> {
+    tools: HashMap<String, HashSet<String>>,
+    lenses: HashSet<String>,
+    messages: HashSet<String>,
+    vars: HashMap<&'a str, &'a ValueNode>,
+}
+
 impl TypeChecker {
     /// Create a new TypeChecker instance with default lens signature registry
     pub fn new() -> Self {
@@ -1458,17 +1465,27 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
     }
 
     fn validate_policy(&self, doc: &FacetDocument) -> ValidationResult<()> {
-        let known_tool_functions = self.collect_interface_function_index(doc);
-        let known_lenses: HashSet<String> = self._lens_provider.lens_names().into_iter().collect();
-        let known_message_ids = self.collect_message_ids(doc);
+        let symbols = PolicySymbols {
+            tools: self.collect_interface_function_index(doc),
+            lenses: self._lens_provider.lens_names().into_iter().collect(),
+            messages: self.collect_message_ids(doc),
+            vars: doc
+                .blocks
+                .iter()
+                .filter_map(|node| match node {
+                    FacetNode::Vars(vars) => Some(&vars.body),
+                    _ => None,
+                })
+                .flatten()
+                .filter_map(|entry| match entry {
+                    BodyNode::KeyValue(kv) => Some((kv.key.as_str(), &kv.value)),
+                    _ => None,
+                })
+                .collect(),
+        };
         for block in &doc.blocks {
             if let FacetNode::Policy(policy_block) = block {
-                self.validate_policy_block(
-                    policy_block,
-                    &known_tool_functions,
-                    &known_lenses,
-                    &known_message_ids,
-                )?;
+                self.validate_policy_block(policy_block, &symbols)?;
             }
         }
         Ok(())
@@ -1477,9 +1494,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
     fn validate_policy_block(
         &self,
         block: &FacetBlock,
-        known_tool_functions: &HashMap<String, HashSet<String>>,
-        known_lenses: &HashSet<String>,
-        known_message_ids: &HashSet<String>,
+        symbols: &PolicySymbols<'_>,
     ) -> ValidationResult<()> {
         for body_node in &block.body {
             let kv = match body_node {
@@ -1502,13 +1517,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                     }
                     self.validate_policy_defaults(&kv.value)?;
                 }
-                "allow" | "deny" => self.validate_policy_rule_list(
-                    &kv.value,
-                    &kv.key,
-                    known_tool_functions,
-                    known_lenses,
-                    known_message_ids,
-                )?,
+                "allow" | "deny" => self.validate_policy_rule_list(&kv.value, &kv.key, symbols)?,
                 _ => return Err(Self::policy_err("Unknown @policy top-level key", &kv.key)),
             }
         }
@@ -1554,9 +1563,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         &self,
         node: &ValueNode,
         list_name: &str,
-        known_tool_functions: &HashMap<String, HashSet<String>>,
-        known_lenses: &HashSet<String>,
-        known_message_ids: &HashSet<String>,
+        symbols: &PolicySymbols<'_>,
     ) -> ValidationResult<()> {
         let rules = match node {
             ValueNode::List(items) => items,
@@ -1569,7 +1576,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         };
 
         for rule in rules {
-            self.validate_policy_rule(rule, known_tool_functions, known_lenses, known_message_ids)?;
+            self.validate_policy_rule(rule, symbols)?;
         }
         Ok(())
     }
@@ -1577,9 +1584,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
     fn validate_policy_rule(
         &self,
         rule: &ValueNode,
-        known_tool_functions: &HashMap<String, HashSet<String>>,
-        known_lenses: &HashSet<String>,
-        known_message_ids: &HashSet<String>,
+        symbols: &PolicySymbols<'_>,
     ) -> ValidationResult<()> {
         let map = match rule {
             ValueNode::Map(map) => map,
@@ -1630,9 +1635,9 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
             self.validate_name_matcher(
                 name,
                 op,
-                known_tool_functions,
-                known_lenses,
-                known_message_ids,
+                &symbols.tools,
+                &symbols.lenses,
+                &symbols.messages,
             )?;
         }
 
@@ -1650,10 +1655,10 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         }
 
         if let Some(when_val) = map.get("when") {
-            self.validate_policy_cond(when_val)?;
+            self.validate_policy_cond(when_val, symbols, true)?;
         }
         if let Some(unless_val) = map.get("unless") {
-            self.validate_policy_cond(unless_val)?;
+            self.validate_policy_cond(unless_val, symbols, true)?;
         }
 
         Ok(())
@@ -1814,6 +1819,12 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
     }
 
     fn validate_effect_matcher(&self, effect: &str) -> ValidationResult<()> {
+        if matches!(effect, "" | ".*") {
+            return Err(Self::policy_err(
+                "PolicyRule.effect requires a nonempty matcher",
+                effect,
+            ));
+        }
         if effect.chars().any(char::is_whitespace) {
             return Err(Self::policy_err(
                 "PolicyRule.effect must not contain whitespace",
@@ -1842,49 +1853,60 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         Ok(())
     }
 
-    fn validate_policy_cond(&self, cond: &ValueNode) -> ValidationResult<()> {
+    // None means a well-typed condition whose value is only known at runtime.
+    fn validate_policy_cond(
+        &self,
+        cond: &ValueNode,
+        symbols: &PolicySymbols<'_>,
+        reachable: bool,
+    ) -> ValidationResult<Option<bool>> {
+        use crate::types::PrimitiveType;
         match cond {
-            ValueNode::Scalar(ScalarValue::Bool(_)) => Ok(()),
-            ValueNode::Variable(var_ref) => {
-                let base = var_ref.split('.').next().unwrap_or(var_ref);
-                let declared_type = self
-                    .variables
-                    .get(base)
-                    .cloned()
-                    .or_else(|| self.var_types.get(base).map(|decl| decl.var_type.clone()));
-
-                if declared_type.is_none() {
-                    return Err(ValidationError::VariableNotFound {
-                        var: base.to_string(),
-                    });
+            ValueNode::Scalar(ScalarValue::Bool(b)) => Ok(Some(*b)),
+            ValueNode::Variable(path) => {
+                if !reachable {
+                    return Ok(None);
                 }
-
-                if let Some(var_type) = declared_type {
-                    let is_bool_like = matches!(
-                        var_type,
-                        FacetType::Primitive(crate::types::PrimitiveType::Bool)
-                            | FacetType::Primitive(crate::types::PrimitiveType::Any)
-                    );
-                    if !is_bool_like {
-                        return Err(ValidationError::TypeMismatch {
-                            expected: "Primitive(Bool)".to_string(),
-                            got: format!("{:?}", var_type),
-                            location: "policy condition".to_string(),
-                        });
+                let mut parts = path.split('.');
+                let base = parts.next().unwrap_or_default();
+                let mut value = symbols.vars.get(base).copied().ok_or_else(|| {
+                    ValidationError::VariableNotFound {
+                        var: base.to_owned(),
+                    }
+                })?;
+                let invalid_path = || ValidationError::InvalidVariablePath { path: path.clone() };
+                for segment in parts {
+                    if segment.bytes().all(|c| c.is_ascii_digit()) {
+                        return Err(Self::policy_err(
+                            "PolicyCond numeric path indexing is not supported",
+                            path,
+                        ));
+                    }
+                    match value {
+                        ValueNode::Map(map) => value = map.get(segment).ok_or_else(invalid_path)?,
+                        ValueNode::Variable(_)
+                        | ValueNode::Directive(_)
+                        | ValueNode::Pipeline(_) => break,
+                        _ => return Err(invalid_path()),
                     }
                 }
-
-                if var_ref
-                    .split('.')
-                    .skip(1)
-                    .any(|seg| seg.chars().all(|c| c.is_ascii_digit()))
-                {
-                    return Err(Self::policy_err(
-                        "PolicyCond numeric path indexing is not supported",
-                        var_ref,
-                    ));
+                if let ValueNode::Scalar(ScalarValue::Bool(b)) = value {
+                    return Ok(Some(*b));
                 }
-                Ok(())
+                let ty = match value {
+                    ValueNode::Variable(_) | ValueNode::Directive(_) | ValueNode::Pipeline(_) => {
+                        resolve_variable_type(self, path).ok_or_else(invalid_path)?
+                    }
+                    _ => self.infer_type(value)?,
+                };
+                match ty {
+                    FacetType::Primitive(PrimitiveType::Bool | PrimitiveType::Any) => Ok(None),
+                    _ => Err(ValidationError::TypeMismatch {
+                        expected: "Primitive(Bool)".into(),
+                        got: format!("{ty:?}"),
+                        location: "policy condition".into(),
+                    }),
+                }
             }
             ValueNode::Map(map) => {
                 if map.len() != 1 {
@@ -1895,7 +1917,9 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                 }
                 let (op, value) = map.iter().next().expect("len checked");
                 match op.as_str() {
-                    "not" => self.validate_policy_cond(value),
+                    "not" => Ok(self
+                        .validate_policy_cond(value, symbols, reachable)?
+                        .map(|v| !v)),
                     "all" | "any" => {
                         let items = match value {
                             ValueNode::List(items) => items,
@@ -1912,10 +1936,17 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                                 op,
                             ));
                         }
+                        let stop = op == "any";
+                        let mut result = Some(!stop);
                         for item in items {
-                            self.validate_policy_cond(item)?;
+                            // Even a skipped branch must obey the condition grammar (§16.3).
+                            let active = reachable && result != Some(stop);
+                            let part = self.validate_policy_cond(item, symbols, active)?;
+                            if active && part != Some(!stop) {
+                                result = part;
+                            }
                         }
-                        Ok(())
+                        Ok(result)
                     }
                     _ => Err(Self::policy_err("Unknown PolicyCond operator", op)),
                 }
@@ -1924,10 +1955,12 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                 "PolicyCond must not contain pipelines or directives",
                 "cond",
             )),
-            _ => Err(Self::policy_err(
-                "PolicyCond must be bool literal, varref, or map form",
-                "cond",
-            )),
+            ValueNode::String(_) | ValueNode::Scalar(_) => Err(ValidationError::TypeMismatch {
+                expected: "Primitive(Bool)".into(),
+                got: format!("{:?}", self.infer_type(cond)?),
+                location: "policy condition".into(),
+            }),
+            ValueNode::List(_) => Err(Self::policy_err("PolicyCond cannot be a list", "cond")),
         }
     }
 

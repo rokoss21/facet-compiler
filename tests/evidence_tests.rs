@@ -658,6 +658,72 @@ fn test_assertions_and_reports_share_resolved_evidence_even_on_denial() {
 }
 
 #[test]
+fn imported_policy_controls_emission_without_hashing_runtime_values() {
+    let case = Fixture::new("merged-policy");
+    fs::write(
+        case.0.join("rules.facet"),
+        r#"@policy
+  deny: [{id: "block", op: "message_emit", name: "user#1", when: true}]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        case.0.join("main.facet"),
+        r#"@meta
+  facet_version: "2.2.0-alpha.11"
+@import "rules.facet"
+@vars
+  flags: @input(type="struct { ready: bool }")
+@policy
+  deny: [{id: "block", when: {not: $flags.ready}}]
+  allow: [{id: "send", op: "message_emit", when: {any: [true, $unused]}}]
+@user
+  content: "Visible only if approved"
+"#,
+    )
+    .unwrap();
+    let expected = digest(&json!({"policy_version":"1","policy":{
+        "deny":[{"id":"block","op":"message_emit","name":"user#1","when":{"not":"$flags.ready"}}],
+        "allow":[{"id":"send","op":"message_emit","when":{"any":[true,"$unused"]}}]
+    }}));
+    for mode in ["pure", "exec"] {
+        for (ready, decision, rule) in [(false, "denied", "block"), (true, "allowed", "send")] {
+            fs::write(
+                case.0.join("input.json"),
+                json!({"flags":{"ready":ready}}).to_string(),
+            )
+            .unwrap();
+            let request = case.invoke(
+                "run",
+                &["--runtime-input", "input.json", &format!("--{mode}")],
+                true,
+            );
+            let evidence: Value =
+                serde_json::from_slice(&fs::read(case.0.join("execution.json")).unwrap()).unwrap();
+            assert_eq!(request["metadata"]["policy_hash"], expected);
+            assert_eq!(evidence["metadata"]["policy_hash"], expected);
+            assert_eq!(
+                request["messages"].as_array().unwrap().len(),
+                usize::from(ready)
+            );
+            let events = evidence["provenance"]["events"].as_array().unwrap();
+            assert_eq!(events.len(), 1);
+            let event = &events[0];
+            assert_eq!(event["op"], "message_emit");
+            assert_eq!(event["name"], "user#1");
+            assert_eq!(event.get("effect_class"), Some(&Value::Null));
+            assert_eq!(event["mode"], mode);
+            assert_eq!(event["decision"], decision);
+            assert_eq!(event["policy_rule_id"], rule);
+            assert_eq!(
+                evidence["provenance"]["hash_chain"]["head"],
+                replay(&evidence, mode)
+            );
+        }
+    }
+}
+
+#[test]
 fn denied_exposure_and_null_effect_messages_are_bound_to_the_chain() {
     let case = Fixture::new("chain");
     fs::write(case.0.join("tools.facet"), TOOLS).unwrap();

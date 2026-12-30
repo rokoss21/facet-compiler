@@ -559,6 +559,27 @@ def jcs(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def merge_policy_rules(previous: list, incoming: list) -> list:
+    """§16.2.3: only string IDs participate, separately within each rule list."""
+    result = list(previous)
+    positions = {rule["id"]: i for i, rule in enumerate(result)
+                 if isinstance(rule, dict) and isinstance(rule.get("id"), str)}
+    for rule in incoming:
+        if not isinstance(rule, dict) or "id" not in rule:
+            result.append(rule)
+            continue
+        key = rule["id"]
+        if not isinstance(key, str):
+            raise FacetError("F452", "invalid policy rule id")
+        if key in positions:
+            i = positions[key]
+            result[i] = deep_merge(result[i], rule)
+        else:
+            positions[key] = len(result)
+            result.append(rule)
+    return result
+
+
 def merged_singleton(blocks: list[Block], name: str) -> dict[str, Any] | None:
     """§7.4.1 deep merge, first-insertion order preserved."""
     merged: dict[str, Any] | None = None
@@ -567,7 +588,14 @@ def merged_singleton(blocks: list[Block], name: str) -> dict[str, Any] | None:
         if block.name != name:
             continue
         field = block.attributes.get("key", field)
+        if name == "policy" and not isinstance(block.body, dict):
+            raise FacetError("F452", "expected policy map")
         body = block.body or {}
+        if name == "policy" and merged:
+            body = dict(body)
+            for key in ("allow", "deny"):
+                if isinstance(merged.get(key), list) and isinstance(body.get(key), list):
+                    body[key] = merge_policy_rules(merged[key], body[key])
         if merged and isinstance(field, str):
             body = dict(body)
             for key, rows in body.items():
@@ -584,6 +612,7 @@ def merged_singleton(blocks: list[Block], name: str) -> dict[str, Any] | None:
 
 
 def deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    base = dict(base)
     for key, value in overlay.items():
         if key in base and isinstance(base[key], dict) and isinstance(value, dict):
             base[key] = deep_merge(base[key], value)
@@ -622,6 +651,66 @@ def lookup_literal(value: Any, variables: dict[str, Any]) -> Any:
     return result
 
 
+def policy_condition(cond: Any, variables: dict[str, Any], reachable: bool = True) -> bool:
+    if isinstance(cond, VarRef):
+        if not reachable:
+            return False
+        cond = lookup_literal(cond, variables)
+        if not isinstance(cond, bool):
+            raise FacetError("F451", "policy path must select a boolean")
+    if isinstance(cond, bool):
+        return cond
+    if isinstance(cond, (Pipeline, list)):
+        raise FacetError("F452", "expected a policy condition")
+    if not isinstance(cond, dict):
+        raise FacetError("F451", "expected a boolean")
+    if len(cond) != 1:
+        raise FacetError("F452", "expected one condition operator")
+    op, value = next(iter(cond.items()))
+    if op == "not":
+        return not policy_condition(value, variables, reachable)
+    if op not in ("all", "any") or not isinstance(value, list) or not value:
+        raise FacetError("F452", "expected a nonempty all or any")
+    stop = op == "any"
+    result = not stop
+    for child in value:
+        active = reachable and result != stop
+        part = policy_condition(child, variables, active)
+        if active:
+            result = part
+    return result
+
+
+def validate_policy(policy: dict, variables: dict) -> None:
+    """Core checks the merged rules, but never dispatches or filters a call."""
+    if not isinstance(policy, dict) or policy.keys() - {"defaults", "allow", "deny"}:
+        raise FacetError("F452", "invalid policy keys")
+    if not isinstance(policy.get("defaults", {}), dict):
+        raise FacetError("F452", "expected a policy defaults map")
+    for key in ("allow", "deny"):
+        rules = policy.get(key, [])
+        if not isinstance(rules, list):
+            raise FacetError("F452", "expected a policy rule list")
+        for rule in rules:
+            if not isinstance(rule, dict) or rule.keys() - {"op", "id", "name", "effect", "when", "unless"}:
+                raise FacetError("F452", "invalid policy rule")
+            if "id" in rule and not isinstance(rule["id"], str):
+                raise FacetError("F452", "invalid policy rule id")
+            op = rule.get("op")
+            if op not in ("tool_expose", "tool_call", "lens_call", "message_emit"):
+                raise FacetError("F452", "invalid policy operation")
+            if op != "message_emit" and "name" not in rule:
+                raise FacetError("F452", "missing operation name")
+            for field in ("name", "effect"):
+                if field in rule:
+                    matcher = rule[field]
+                    if not isinstance(matcher, str) or not re.fullmatch(r"[^\s*]+(?:\.\*)?", matcher):
+                        raise FacetError("F452", "invalid policy matcher")
+            for field in ("when", "unless"):
+                if field in rule:
+                    policy_condition(rule[field], variables)
+
+
 def render(
     blocks: list[Block],
     resolved_source: str,
@@ -633,16 +722,17 @@ def render(
     context = merged_singleton(blocks, "context") or {}
     budget = context.get("budget", host_budget)
 
+    variables = merged_singleton(blocks, "vars") or {}
     policy = merged_singleton(blocks, "policy")
     policy_hash = None
     if policy is not None:
+        validate_policy(policy, variables)
         effective = strip_refs(policy)
         policy_hash = sha256_prefixed(
             jcs({"policy_version": POLICY_VERSION, "policy": effective}).encode("utf-8")
         )
 
     edition = (merged_singleton(blocks, "meta") or {}).get("facet_version", FACET_VERSION)
-    variables = merged_singleton(blocks, "vars") or {}
 
     # §18.1.2: system blocks, then user, then assistant; source order within each.
     messages = []

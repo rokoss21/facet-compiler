@@ -75,6 +75,30 @@ The named-test count describes this workspace, not certification of every
 profile. In particular, the Python Core checks do not test Hypervisor
 dispatch or imply equivalent coverage in WASM, the SDK or MCP.
 
+## Policy and effect checks
+
+The [policy contract tests](../../tests/policy_contract_tests.rs) compare the
+resolved policy, R-DAG digest and rendered digest against an independently
+constructed version-1 envelope. Rules without IDs append even if identical;
+IDs in different lists do not collide. Changing a referenced input changes
+the decision, not the policy text. The [CLI test](../../tests/evidence_tests.rs)
+checks both decisions, their rule IDs and the resulting chains in Pure and Exec.
+
+The [portable suite](../../conformance/second_impl/check_portable_core.py)
+also checks imported rule overlays and expected errors in both Core
+implementations. Core checks conditions but does not dispatch. The validator
+skips reference resolution after a statically decisive `all` or `any` operand
+while still enforcing the syntax of every branch. Runtime-dependent
+conditions still require guard evaluation.
+
+[Effect tests](../../tests/guard_defaults_tests.rs) require valid effects
+before the first external lens invocation. [Operation tests](../../tests/operation_retry_tests.rs)
+reject non-read effects on the read route, even with a matching grant. They
+cannot prove that a host handler declaring `read` does not mutate external
+state. Tool visibility defaults and tool-call permissions are separate;
+the host's default visibility is not counted as the §16.6.3 default-deny
+recommendation. Full nested key provenance remains open.
+
 ## Risk and paired cases
 
 [Risk inventory](risk.json) assigns each extracted ID to exactly one group:
@@ -151,7 +175,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **188** mapped statements. `--baseline`
+or identical critical pairs and fewer than **210** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 
