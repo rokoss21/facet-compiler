@@ -71,11 +71,11 @@
       "text": "A host MAY include a secondary legacy code in auxiliary diagnostics, but the primary error identifier MUST be namespaced."
     },
     {
-      "id": "a3e50ea95de051ef",
+      "id": "c7ce1e08f0ddb17b",
       "section": "2.3",
       "section_title": "Edition selection (Normative)",
       "strength": "MUST",
-      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.8\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"`, `\"2.2.0-alpha.3\"`, `\"2.2.0-alpha.4\"`, `\"2.2.0-alpha.5\"`, `\"2.2.0-alpha.6\"` and `\"2.2.0-alpha.7\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
+      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.9\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"`, `\"2.2.0-alpha.3\"`, `\"2.2.0-alpha.4\"`, `\"2.2.0-alpha.5\"`, `\"2.2.0-alpha.6\"`, `\"2.2.0-alpha.7\"` and `\"2.2.0-alpha.8\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
     },
     {
       "id": "2050ef539e91b275",
@@ -939,6 +939,55 @@
       "text": "Raw capture or display in this profile MUST be disabled by default and limited to an explicitly requested, independently pinned sanitized offline fixture. Caller-supplied labels, source attributes and provider content cannot authorize this exception. No raw capture in journals, telemetry or guard artifacts. A deliberate local read of verified private evidence is not a public summary."
     },
     {
+      "id": "9e2bef917cd52c33",
+      "section": "13.13",
+      "section_title": "Trusted dispatch (Normative when used)",
+      "strength": "MUST",
+      "text": "This optional host profile (`facet.guard-context/1`) restricts durable Hypervisor exec tool calls (§§13.5–13.9). It adds no FACET source operator, provider option, Appendix F field or v1 policy grant. A host selecting it MUST isolate the handler from weaker routes, validate the entire turn before authorization and require §16 permission first. Keep a decisive base denial even without a snapshot. Record the combined decision before reservation; recording failure stops entry (F455)."
+    },
+    {
+      "id": "d650cb78ef6b0e13",
+      "section": "13.13",
+      "section_title": "Trusted dispatch (Normative when used)",
+      "strength": "MUST",
+      "text": "The trusted host MUST authenticate the actor and scope, verify freshness and pin the exact intended operation independently of provider data. A snapshot contains nonblank strings `actor_id`, `tenant_id`, `environment`, `registry_id`, `state_version`, an explicit integer `observed_at` (Unix seconds) and a `state` map. Rotate registry and state revisions on changes, and revoke stale snapshots. Use no implicit clock. Neither hashes, arguments, variables, model text nor tool results authenticate facts or supply approval."
+    },
+    {
+      "id": "6aee3d7efac2030f",
+      "section": "13.13",
+      "section_title": "Trusted dispatch (Normative when used)",
+      "strength": "MUST",
+      "text": "The host MUST validate the entire typed predicate before use, including skipped branches. A predicate (depth at most 16 including root) is a boolean or single-key object: `not` of a predicate, `all` or `any` of a nonempty predicate list, or a binary operator on a two-element list. Use `eq` on like scalars, `lt` and `lte` on integers, `in` on a string and list of strings. Operands are string, bool or integer literals or exactly `{\"ref\":\"namespace.field\"}` with one §4.1 field: `host` for snapshot scalars, `state` for host-declared fields or `args` for registered parameters. Addressable types are string, bool, int and list<string>. Use exact comparisons, no coercion, and integers in [-9007199254740991,9007199254740991]. Bound decoded data, reject duplicate keys and unknown types or operators."
+    },
+    {
+      "id": "3d8dfba9b0e32862",
+      "section": "13.13",
+      "section_title": "Trusted dispatch (Normative when used)",
+      "strength": "MUST",
+      "text": "On base allow the host MUST compare the immutable §13.7 proposal and the following binding against trusted expectations, using H from §13.7 and the actual registered call, not a provider descriptor. Pin the predicate, declaration and charge convention for this registry. Keep arguments and snapshots private."
+    },
+    {
+      "id": "2082ec8001bdaa08",
+      "section": "13.13",
+      "section_title": "Trusted dispatch (Normative when used)",
+      "strength": "MUST",
+      "text": "Missing, stale or conflicting evidence MUST stop with F455 even for a constant true predicate. Evaluate left to right, stopping all on false and any on true. Check reached values against declared types (including every list member); missing or invalid operands yield F455. A well-defined false yields F454. Only true permits reservation. No decision proves execution."
+    },
+    {
+      "id": "561e355cc79ad3b9",
+      "section": "13.13",
+      "section_title": "Trusted dispatch (Normative when used)",
+      "strength": "MUST",
+      "text": "For the minor-unit payment profile the host MUST reserve exactly the positive safe integer `args.amount_minor` in a single-currency scope, never a rounded number or separate caller charge. Require an exact match of `args.currency` to the pinned currency and reject nonpositive amounts or currency mismatches (F454). Reject malformed amounts before entry. Enforce aggregate capacity in the same atomic decision as the durable claim (§13.9), independently of any snapshot balance."
+    },
+    {
+      "id": "5fdf8e5c89c50a73",
+      "section": "13.13",
+      "section_title": "Trusted dispatch (Normative when used)",
+      "strength": "MUST",
+      "text": "Before entry the host MUST recheck the same frozen proposal and current binding, serialized with revocation through the committed transition to dispatching. Invalidation cancels the pre-entry reservation (F455); an unavailable commit stops entry and requires §13.8 recovery. This is not another grant. Never refund an uncertain effect. This profile does not require retry support or assert control over external state after that transition."
+    },
+    {
       "id": "efcede82f2a66d10",
       "section": "14.1",
       "section_title": "`@vars` (Normative)",
@@ -1023,11 +1072,11 @@
       "text": "Any dependency cycle MUST raise `F505`."
     },
     {
-      "id": "c2287440afbea7b3",
+      "id": "b72c919c2c9397c2",
       "section": "14.8",
       "section_title": "Variable path traversal (Normative)",
       "strength": "MUST",
-      "text": "list indexing is not standardized in v2.2.0-alpha.8; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
+      "text": "list indexing is not standardized in v2.2.0-alpha.9; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
     },
     {
       "id": "0534e54f2886bf3f",
@@ -1548,11 +1597,11 @@
       "text": "Phase 5 MUST produce a provider-agnostic Canonical JSON object with:"
     },
     {
-      "id": "8c25b7e103a67f2b",
+      "id": "db8bb690dda175e8",
       "section": "18.1",
       "section_title": "Canonical JSON model (Normative)",
       "strength": "MUST",
-      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.8. MUST be incremented by the FACET standard if policy semantics change in a future version."
+      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.9. MUST be incremented by the FACET standard if policy semantics change in a future version."
     },
     {
       "id": "ff2962f25dcd294b",

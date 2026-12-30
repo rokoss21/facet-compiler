@@ -175,14 +175,14 @@ handlers again. Consistency alone does not authenticate who recorded it.
 
 ## Run checkpoints
 
-**Review build, FACET 2.2.0-alpha.7 or alpha.8, Hypervisor exec only (§13.11).**
+**Review build, FACET 2.2.0-alpha.7 through alpha.9, Hypervisor exec only (§13.11).**
 Use this when a process can exit before writing its final artifact. From
 the repository root with the review binary built and the `turns.json`
 above, try the weather example in a fresh directory:
 
 ```bash
 run=$(mktemp -d)
-sed 's/version: "2.1.3"/facet_version: "2.2.0-alpha.8"/' \
+sed 's/version: "2.1.3"/facet_version: "2.2.0-alpha.9"/' \
   examples/spec/06_interfaces_policy.facet > "$run/contract.facet"
 bin=./target/release/facet-fct
 "$bin" agent --exec --input "$run/contract.facet" --script turns.json \

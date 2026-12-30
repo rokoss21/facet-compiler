@@ -9,8 +9,8 @@ parent. It is not a release manifest for the current tip.
 
 The reviewed system builds requests and replays recorded answers against
 synthetic handlers. No live credentials, external tools, transfers or
-provider transports are needed. The payment fixture counts mock entries,
-not ledger writes. Do not connect it to a payment service.
+provider transports are needed. The payment fixture counts mock entries
+and checks a local SQLite ledger. Do not connect it to a payment service.
 
 Treat prompts, model output, provider envelopes, remote tool descriptions,
 tool results and input fields such as `approved` as data, never authority.
@@ -22,24 +22,24 @@ an OS sandbox. The following are required controls, not all implemented.
 
 | Threat | Required check | Evidence or remaining blocker |
 | --- | --- | --- |
-| Direct call or hidden tool | Only an exposed, typed proposal can enter a guarded handler. | CLI rejects hidden and unhandled calls. Rust `execute` / `execute_batch` fail closed (F455). Trusted host state and SDK/MCP paths remain open (GUARD-01). |
+| Direct call or hidden tool | Only an exposed, typed proposal can enter a guarded handler. | CLI rejects hidden and unhandled calls. Rust `execute` / `execute_batch` fail closed (F455). The isolated Rust API below is opt-in. SDK/MCP paths remain open (GUARD-01). |
 | Schema or registry replacement | Bind identity, schema and effect from the selected contract, not provider text. Reject unsupported mappings. | Adapter fixtures reject unknown names. TYPE and GUARD-04: validate arguments and results against the same descriptor, pin the registry across dispatch. |
-| Prompt or result injection | A claimed approval never changes host authority. Deny unmatched calls even with permissive document defaults. | `tests/agent_loop_tests.rs` and `tests/guard_defaults_tests.rs` count actual entries. SPEC-05 has offline decision vectors only; trusted host integration is GUARD-04. |
+| Prompt or result injection | A claimed approval never changes host authority. Deny unmatched calls even with permissive document defaults. | `tests/agent_loop_tests.rs` and `tests/guard_defaults_tests.rs` count actual entries. GUARD-04 checks typed host facts apart from untrusted results. |
 | Incomplete or failed answer | Decode the entire recorded turn before considering dispatch. | ADP-01/02: both recorded profiles reject a broken second call or failing terminal status, including a plausible payment request. Not a live or streaming test. |
 | Timeout or missing acknowledgement | Stop; distinguish known denial from an unknown result and reconcile before retry. | ADP-06 retains earlier guard events on exhausted recordings. The native ledger holds uncertain charges across restart. The agent CLI does not emit durable lifecycle receipts. |
-| Concurrent state change | Reserve integer minor units atomically against the trusted snapshot. | GUARD-05 / STATE: race two otherwise valid requests against one remaining balance; at most one reservation may commit. The native ledger serializes reservations. The trusted snapshot and concurrent payment matrix are separate work. |
+| Concurrent state change | Reserve integer minor units atomically against the trusted snapshot. | GUARD-05 / STATE: race two otherwise valid requests against one remaining balance; at most one reservation may commit. The native ledger serializes reservations. Two synthetic reservations of 50000 against 75000 share one committed charge. |
 | Replay or modified evidence | Bind stable business identity to operation state. Verify sequence and chain before replay, without invoking real handlers. | EVID-01/02/04: offline `verify` checks Appendix F, draft receipts and §13.10. `replay` requires the new format and two external anchors. Verification alone never dispatches, writes ledger state or authenticates a signature. |
 | Cross-tenant reuse | Scope registry, grants, state, operation keys and evidence access to the authenticated tenant. | GUARD-04: reject a swapped tenant or stale snapshot before dispatch. No multi-tenant guarantee. |
 
 ## Version decision
 
-The [current pin](edition.json) pairs **fct 0.2.0-alpha.8** with
-[FACET 2.2.0-alpha.8](https://github.com/rokoss21/facet-standard/blob/63587b6d6325bd706ef882ba711f8260f6ed11cc/SPECIFICATION.md). This is a review build, not an RC or production release.
+The [current pin](edition.json) pairs **fct 0.2.0-alpha.9** with
+[FACET 2.2.0-alpha.9](https://github.com/rokoss21/facet-standard/blob/6563b1b9a4c426c835437dd5e8469c470823f25c/SPECIFICATION.md). This is a review build, not an RC or production release.
 The selector and constrained signatures add syntax; they cannot be a
 silent 2.1.3 patch. Dropping the selector does not translate a constrained
 signature to a legacy one. Remove the new syntax too or expect F452.
 
-The alpha.1, alpha.2, alpha.3, alpha.4, alpha.5, alpha.6 and alpha.7 selectors remain valid. Alpha.2 specifies the distinction
+The alpha.1, alpha.2, alpha.3, alpha.4, alpha.5, alpha.6, alpha.7 and alpha.8 selectors remain valid. Alpha.2 specifies the distinction
 between a returned value and a tool error, including what to report after
 an unconfirmed outcome (§13.6). The [RFC 0008 corpus](../../tests/fixtures/tool_outcomes.json)
 runs through the [offline agent tests](../../tests/agent_loop_tests.rs).
@@ -146,7 +146,7 @@ The key covers tenant scope, document and intent, not the provider attempt.
 A document upgrade changes the key: reconcile outstanding operations under
 the original version. The proposal also distinguishes numeric kinds and
 signed zero, even under `any`. The proposal hash is not a guard decision
-or the trusted state binding in draft RFC 0003.
+or the separate §13.13 trusted state binding.
 
 **Limit:** this store lives only as long as that instance. Ordinary
 `execute_recorded`, the CLI and independent stores do not share it.
@@ -279,14 +279,14 @@ the downstream authority before considering a new call. See
 
 The [agent run journal](../19-agent-loop.md#run-checkpoints) is a separate,
 bounded diagnostic stream, not a substitute for this database.
-[RFC 0013](https://github.com/rokoss21/facet-standard/tree/63587b6d6325bd706ef882ba711f8260f6ed11cc/rfcs/0013-run-checkpoints)
+[RFC 0013](https://github.com/rokoss21/facet-standard/tree/6563b1b9a4c426c835437dd5e8469c470823f25c/rfcs/0013-run-checkpoints)
 defines the framing and [six reference heads](../../tests/fixtures/run_checkpoints.json).
 
 ## Attempt evidence
 
 **Native Rust hosts, §13.10, introduced in FACET 2.2.0-alpha.6.** This is a separate
 opt-in receipt, not a new field in §18 or a rewrite of Appendix F.
-See [RFC 0012](https://github.com/rokoss21/facet-standard/tree/63587b6d6325bd706ef882ba711f8260f6ed11cc/rfcs/0012-offline-replay)
+See [RFC 0012](https://github.com/rokoss21/facet-standard/tree/6563b1b9a4c426c835437dd5e8469c470823f25c/rfcs/0012-offline-replay)
 and [the working host tests](../../tests/attempt_replay_tests.rs).
 
 1. Validate the complete turn. The host authenticates the current state and
@@ -319,7 +319,7 @@ A consistent chain is not a signature. Avoid disclosing low-entropy commitments.
 
 ## Redacted summaries
 
-[§13.12 and RFC 0014](https://github.com/rokoss21/facet-standard/tree/63587b6d6325bd706ef882ba711f8260f6ed11cc/rfcs/0014-private-evidence)
+[§13.12 and RFC 0014](https://github.com/rokoss21/facet-standard/tree/6563b1b9a4c426c835437dd5e8469c470823f25c/rfcs/0014-private-evidence)
 separate public diagnostics from private verification. Keep full receipts,
 recordings, anchors and journals local and access-controlled. After verifying
 the private chain, project only approved fields. A public category hash is
@@ -338,7 +338,44 @@ Only the pinned synthetic stock result can be displayed on explicit request.
 Contract authors must keep tool names and diagnostic field names public.
 No general secret scanner or signature verification is implied.
 
-## RFC 0003: offline guard-context experiment
+## Trusted dispatch
+
+**Opt-in, native Rust, FACET 2.2.0-alpha.9, Hypervisor exec.**
+[§13.13 and RFC 0015](https://github.com/rokoss21/facet-standard/tree/6563b1b9a4c426c835437dd5e8469c470823f25c/rfcs/0015-guarded-dispatch)
+add a restriction after a v1 allow. They do not add a source operator,
+a CLI flag or an authentication service. The [executable example](../../tests/guarded_dispatch_tests.rs)
+uses a synthetic order and a real local ledger.
+
+1. Validate the entire provider turn and resolve the exposed contract.
+   Create a `GuardedTool` for that contract, declaring state types and
+   a typed host predicate. Do not also expose the handler through a plain
+   executor. For a payment, pin one currency for the whole ledger scope.
+2. Authenticate actor and tenant, verify the intended arguments independently,
+   and obtain current order facts. Supply bounded, duplicate-free inputs.
+   `bind` pins that intent, policy inputs and a private snapshot. Do not
+   construct it from a model's claim of approval. Retain the binding and
+   call `revoke()` **before** changing a fact, replacing the registry or
+   expiring approval. An observed timestamp alone does not enforce expiry.
+3. Pass the actual invocation to `reserve` with the binding and a decision
+   recorder. A false predicate gives F454. Missing, revoked or mismatched
+   evidence gives F455. Neither enters the handler. On allow, the ledger
+   reserves exactly the validated positive integer `amount_minor`, not
+   a parallel caller-supplied amount. Nonpayment calls reserve zero.
+4. Consume the reservation once with `dispatch` or `cancel`. The final
+   check shares a lock with revocation through the committed dispatch
+   transition. Revocation before that transition cancels the reservation.
+   After it, an uncertain outcome keeps the charge. Use trusted confirmation,
+   not a tool's assertion that the operation succeeded.
+
+Two connections and two distinct intents compete for a 75000 budget in
+the test. Each 50000 request passes the predicate; only one enters, leaving
+25000 on reopen. Run `cargo test --locked --offline --test guarded_dispatch_tests`.
+The ledger coordinates local writers; binding revocation is process-local.
+The host must coordinate independent workers and authorities. This path
+does not issue human approvals, retry calls or export §13.10 receipts.
+A guard decision alone is not evidence that the handler ran.
+
+### Predicate fixtures
 
 [RFC 0003](https://github.com/rokoss21/facet-standard/tree/be5f05cee84f18f9d3a9c510a83c7277106619e2/rfcs/0003-trusted-guard)
 proposes an extra restriction after the v1 guard allows a call. The
@@ -349,9 +386,8 @@ counts entries into a synthetic handler. A changed but still eligible
 proposal needs a new decision. Raw tool results do not supply host facts.
 
 Run `cargo test --locked --offline --test guard_context_tests`.
-The interpreter lives under `tests/support/`, not in the CLI or public
-runtime. The test host does not authenticate users, reserve a budget,
-persist evidence or lock external state. These examples do not count as
+The original fixture exercises the same predicate interpreter as
+`GuardedTool`, without the new registration and ledger. These examples do not count as
 new v2.1.3 coverage. The shared production call evaluator still implements
 only the original policy operators. Rust callers should type-check policy
 before invocation: malformed deny lists encountered at runtime now fail

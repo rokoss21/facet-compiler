@@ -1,4 +1,75 @@
 {
+  "9e2bef917cd52c33": {
+    "tests": [
+      "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+      "guarded_dispatch_tests::base_denial_pure_and_missing_evidence_stop_before_entry",
+      "agent_loop_tests::preview_preflights_the_whole_turn_and_checks_the_return_before_continuation"
+    ],
+    "positive": "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+    "negative": "guarded_dispatch_tests::base_denial_pure_and_missing_evidence_stop_before_entry",
+    "note": "Combined decision and recording failure before entry; full-turn validation is a host prerequisite, exercised separately by the adapter suites."
+  },
+  "d650cb78ef6b0e13": {
+    "tests": [
+      "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+      "guarded_dispatch_tests::changed_call_contract_or_policy_cannot_reuse_a_binding",
+      "guarded_dispatch_tests::unconfirmed_order_denied"
+    ],
+    "positive": "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+    "negative": "guarded_dispatch_tests::changed_call_contract_or_policy_cannot_reuse_a_binding",
+    "note": "Fixed authenticated host fixture only. Wrong actor, tenant, host, identity, missing state or injected approval cannot authorize a call. Authentication itself remains external."
+  },
+  "6aee3d7efac2030f": {
+    "tests": [
+      "guarded_dispatch_tests::typed_predicates_validate_skipped_branches_but_read_lazily",
+      "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+      "guard_context_tests::predicate_depth_and_integer_bounds_are_inclusive"
+    ],
+    "positive": "guarded_dispatch_tests::typed_predicates_validate_skipped_branches_but_read_lazily",
+    "negative": "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+    "note": "Validate even skipped syntax; evaluate only reached typed operands and reject invalid memberships."
+  },
+  "3d8dfba9b0e32862": {
+    "tests": [
+      "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+      "guarded_dispatch_tests::changed_call_contract_or_policy_cannot_reuse_a_binding"
+    ],
+    "positive": "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+    "negative": "guarded_dispatch_tests::changed_call_contract_or_policy_cannot_reuse_a_binding",
+    "note": "Match independent proposal and binding preimages, reject substituted schema, registration, policy, principal or arguments."
+  },
+  "2082ec8001bdaa08": {
+    "tests": [
+      "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+      "guarded_dispatch_tests::typed_predicates_validate_skipped_branches_but_read_lazily",
+      "guarded_dispatch_tests::unconfirmed_order_denied",
+      "guarded_dispatch_tests::base_denial_pure_and_missing_evidence_stop_before_entry"
+    ],
+    "positive": "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+    "negative": "guarded_dispatch_tests::typed_predicates_validate_skipped_branches_but_read_lazily",
+    "note": "Check lazy evaluation, F454 versus F455, untrusted approval and absence of an authorized entry."
+  },
+  "561e355cc79ad3b9": {
+    "tests": [
+      "guarded_dispatch_tests::concurrent_minor_units_share_one_durable_budget",
+      "guarded_dispatch_tests::amount_50001_denied",
+      "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+      "guarded_dispatch_tests::merchant_not_allowed_denied",
+      "guarded_dispatch_tests::unconfirmed_order_denied"
+    ],
+    "positive": "guarded_dispatch_tests::concurrent_minor_units_share_one_durable_budget",
+    "negative": "guarded_dispatch_tests::amount_50001_denied",
+    "note": "Two connections, distinct intents, one committed charge. Also exercise invalid amounts, merchant, currency and stale order."
+  },
+  "5fdf8e5c89c50a73": {
+    "tests": [
+      "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+      "guarded_dispatch_tests::revocation_after_reservation_cancels_without_handler_or_refund_of_unknown"
+    ],
+    "positive": "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
+    "negative": "guarded_dispatch_tests::revocation_after_reservation_cancels_without_handler_or_refund_of_unknown",
+    "note": "Revoke a reserved proposal before entry; cancel it, preserve a later uncertain charge, reject redelivery. Host revocation must precede authoritative changes."
+  },
   "a5d75514a0dfc03e": {
     "tests": [
       "evidence_privacy_tests::private_inputs_change_evidence_not_public_outcomes",
@@ -1127,7 +1198,7 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "8c25b7e103a67f2b": {
+  "db8bb690dda175e8": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
@@ -1135,7 +1206,7 @@
     ],
     "note": "Pin policy_version to string 1 for all supported editions and verify consistency between canonical metadata and evidence."
   },
-  "a3e50ea95de051ef": {
+  "c7ce1e08f0ddb17b": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"

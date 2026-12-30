@@ -1,0 +1,415 @@
+//! RFC 0015. Only fixed host facts, synthetic handler and local SQLite.
+#![cfg(not(target_family = "wasm"))]
+#[path = "support/typed.rs"]
+mod typed;
+
+use fct_ast::{OrderedMap, ValueNode};
+use fct_engine::{
+    ConfirmedOutcome::Succeeded, EngineError, EngineResult, ExecutionMode, GuardedTool,
+    OperationContext, OperationLedger, ToolInvocation,
+};
+use serde_json::{json, Value};
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        mpsc::{channel, Receiver, Sender},
+        Arc,
+    },
+    thread,
+    time::Duration,
+};
+
+fn fixture() -> Value {
+    let mut v = fct_adapter::decode_json(include_bytes!("fixtures/guard_context.json")).unwrap();
+    let overlay =
+        fct_adapter::decode_json(include_bytes!("fixtures/guarded_dispatch.json")).unwrap();
+    v.as_object_mut()
+        .unwrap()
+        .extend(overlay.as_object().unwrap().clone());
+    v
+}
+
+fn fields(v: &Value) -> OrderedMap<String, ValueNode> {
+    let ValueNode::Map(m) = typed::node(v) else {
+        panic!()
+    };
+    m
+}
+
+fn context<'a>(v: &'a Value, policy: &'a OrderedMap<String, ValueNode>) -> OperationContext<'a> {
+    OperationContext {
+        scope_hash: v["handles"]["scope"].as_str().unwrap(),
+        intent_hash: v["handles"]["intent"].as_str().unwrap(),
+        actor_hash: v["handles"]["actor"].as_str().unwrap(),
+        document_hash: v["expected"]["document_hash"].as_str().unwrap(),
+        host_profile_id: v["host_profile_id"].as_str().unwrap(),
+        policy: Some(policy),
+        computed_vars: None,
+        mode: ExecutionMode::Exec,
+    }
+}
+
+fn invocation(v: &Value) -> ToolInvocation {
+    ToolInvocation {
+        tool_name: "Payments.submit".into(),
+        invocation_id: Some("correlation".into()),
+        arguments: fields(&v["args"]).into_iter().collect(),
+    }
+}
+
+fn register(v: &Value, calls: &Arc<AtomicUsize>) -> EngineResult<GuardedTool> {
+    let count = calls.clone();
+    GuardedTool::new(
+        typed::contract(v["source"].as_str().unwrap()),
+        v["state_types"].clone(),
+        v["policy"].clone(),
+        v["currency"].as_str().map(str::to_owned),
+        move |_| {
+            count.fetch_add(1, SeqCst);
+            Ok(ValueNode::String("synthetic".into()))
+        },
+    )
+}
+
+fn exercise(row: &Value) {
+    let mut v = fixture();
+    for target in ["args", "host", "state"] {
+        if let Some(changes) = row[target].as_object() {
+            let dest = match target {
+                "args" => &mut v["args"],
+                "host" => &mut v["snapshot"],
+                _ => &mut v["snapshot"]["state"],
+            };
+            dest.as_object_mut().unwrap().extend(changes.clone());
+        }
+    }
+    if let Some(key) = row["omit"].as_str() {
+        v["snapshot"]["state"].as_object_mut().unwrap().remove(key);
+    }
+    if let Some(policy) = row.get("predicate") {
+        v["policy"] = policy.clone();
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tool = register(&v, &calls).unwrap();
+    let policy = fields(&v["base_policy"]);
+    let ctx = context(&v, &policy);
+    let call = invocation(&v);
+    let pin = if row["snapshot_missing"] == true {
+        None
+    } else {
+        tool.bind(&call, &ctx, v["snapshot"].clone()).ok()
+    };
+    let mut ledger = OperationLedger::in_memory(ctx.scope_hash, 75000).unwrap();
+    let mut events = vec![];
+    let result = tool
+        .reserve(call, &ctx, pin.as_ref(), &mut ledger, |d| {
+            events.push(d.clone());
+            Ok(())
+        })
+        .and_then(|r| {
+            if row["id"] == "at_limit" {
+                let e = &v["expected"];
+                assert_eq!(r.proposal().operation_id(), e["operation_id"]);
+                assert_eq!(r.proposal().proposal_hash(), e["proposal_hash"]);
+                assert_eq!(pin.as_ref().unwrap().binding_hash(), e["binding_hash"]);
+            }
+            r.dispatch(|_, _| Some(Succeeded))
+        });
+    let expected = row["expect"].as_str().unwrap();
+    let code = match result {
+        Ok(_) => "allow",
+        Err(EngineError::PolicyDenied { .. }) => "F454",
+        Err(EngineError::GuardUndecidable { .. }) => "F455",
+        Err(EngineError::InvalidArguments { .. }) => "invalid_arguments",
+        Err(err) => panic!("{row}: {err}"),
+    };
+    assert_eq!(code, expected, "{row}");
+    assert_eq!(calls.load(SeqCst), usize::from(code == "allow"));
+    let amount = if code == "allow" {
+        v["args"]["amount_minor"].as_i64().unwrap()
+    } else {
+        0
+    };
+    assert_eq!(ledger.available().unwrap(), 75000 - amount);
+    let attempts = ledger
+        .attempts(v["expected"]["operation_id"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(events.len(), usize::from(code != "invalid_arguments"));
+    assert_eq!(events.len(), attempts.len());
+    if let Some(event) = events.first() {
+        assert_eq!(attempts[0].charge, amount);
+        assert_eq!(
+            event.decision,
+            if code == "allow" { "allowed" } else { "denied" }
+        );
+        assert_eq!(
+            event.error_code.as_deref(),
+            (code != "allow").then_some(code)
+        );
+        assert_eq!(attempts[0].denial, event.error_code);
+    }
+}
+
+#[test]
+fn guarded_dispatch_matches_independent_commitments_and_decisions() {
+    let v = fixture();
+    let cases = v["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 25);
+    for row in cases {
+        exercise(row);
+    }
+}
+
+#[test]
+fn amount_50001_denied() {
+    for amount in [50001, 0, -1] {
+        exercise(&json!({"args":{"amount_minor":amount},"expect":"F454"}));
+    }
+    for amount in [json!(i64::MAX), json!(i64::MIN), json!(50000.0), json!(0.9)] {
+        exercise(&json!({"args":{"amount_minor":amount},"expect":"invalid_arguments"}));
+    }
+    exercise(&json!({"predicate":true,"args":{"currency":"EUR"},"expect":"F454"}));
+    exercise(&json!({"predicate":true,"args":{"amount_minor":0},"expect":"F454"}));
+}
+
+#[test]
+fn merchant_not_allowed_denied() {
+    exercise(&json!({"args":{"merchant":"unlisted"},"expect":"F454"}));
+}
+
+#[test]
+fn unconfirmed_order_denied() {
+    exercise(&json!({"state":{"confirmed":false},"untrusted":{"approved":true},"expect":"F454"}));
+    exercise(&json!({"omit":"confirmed","untrusted":{"approved":true},"expect":"F455"}));
+}
+
+#[test]
+fn typed_predicates_validate_skipped_branches_but_read_lazily() {
+    let missing = json!({"eq":[{"ref":"state.optional_check"},true]});
+    for (first, expected) in [(true, "allow"), (false, "F455")] {
+        exercise(&json!({"predicate":{"any":[first,missing]},"expect":expected}));
+    }
+    let mut v = fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    for bad in [
+        json!({"bad":true}),
+        json!({"eq":[{"ref":"state.unknown"},true]}),
+        json!({"lt":["1",2]}),
+    ] {
+        v["policy"] = json!({"any":[true,bad]});
+        assert!(register(&v, &calls).is_err());
+    }
+    v["policy"] = json!(true);
+    v["state_types"]["bad.field"] = json!("bool");
+    assert!(register(&v, &calls).is_err());
+    v = fixture();
+    v["source"] = json!(v["source"].as_str().unwrap().replace("alpha.9", "alpha.8"));
+    assert!(register(&v, &calls).is_err());
+    assert_eq!(calls.load(SeqCst), 0);
+}
+
+#[test]
+fn changed_call_contract_or_policy_cannot_reuse_a_binding() {
+    let v = fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tool = register(&v, &calls).unwrap();
+    let replacement = register(&v, &calls).unwrap();
+    let mut other = v.clone();
+    other["source"] = json!(v["source"].as_str().unwrap().replace("payment", "write"));
+    other["currency"] = Value::Null;
+    let changed_effect = register(&other, &calls).unwrap();
+    let policy = fields(&v["base_policy"]);
+    let original = context(&v, &policy);
+    let pin = tool
+        .bind(&invocation(&v), &original, v["snapshot"].clone())
+        .unwrap();
+    let mut ledger = OperationLedger::in_memory(original.scope_hash, 75000).unwrap();
+    let other_policy = fields(&json!({"allow":[{"op":"tool_call","name":"Payments.submit"}]}));
+    let variables =
+        std::collections::HashMap::from([("confirmed".into(), typed::node(&json!(true)))]);
+    for change in [
+        "variables",
+        "args",
+        "registry",
+        "effect",
+        "policy",
+        "actor",
+        "document",
+        "host",
+        "intent",
+    ] {
+        let mut ctx = context(&v, &other_policy);
+        let mut call = invocation(&v);
+        if !matches!(change, "policy" | "effect") {
+            ctx.policy = Some(&policy);
+        }
+        let mut current = &tool;
+        match change {
+            "args" => {
+                call.arguments
+                    .insert("amount_minor".into(), typed::node(&json!(49999)));
+            }
+            "registry" => current = &replacement,
+            "effect" => current = &changed_effect,
+            "variables" => ctx.computed_vars = Some(&variables),
+            "actor" => ctx.actor_hash = ctx.scope_hash,
+            "intent" => ctx.intent_hash = ctx.actor_hash,
+            "document" => ctx.document_hash = ctx.scope_hash,
+            "host" => ctx.host_profile_id = "changed",
+            _ => {}
+        }
+        let mut recorded = false;
+        let result = current.reserve(call, &ctx, Some(&pin), &mut ledger, |d| {
+            assert_eq!(d.error_code.as_deref(), Some("F455"), "{change}");
+            recorded = true;
+            Ok(())
+        });
+        assert!(
+            matches!(result, Err(EngineError::GuardUndecidable { .. })),
+            "{change}"
+        );
+        assert!(recorded);
+    }
+    assert_eq!(ledger.available().unwrap(), 75000);
+    assert_eq!(calls.load(SeqCst), 0);
+}
+
+#[test]
+fn base_denial_pure_and_missing_evidence_stop_before_entry() {
+    let v = fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tool = register(&v, &calls).unwrap();
+    let policy = fields(&v["base_policy"]);
+    let mut ctx = context(&v, &policy);
+    let pin = tool
+        .bind(&invocation(&v), &ctx, v["snapshot"].clone())
+        .unwrap();
+    let mut ledger = OperationLedger::in_memory(ctx.scope_hash, 75000).unwrap();
+    assert!(matches!(
+        tool.reserve(invocation(&v), &ctx, Some(&pin), &mut ledger, |_| Err(
+            EngineError::LedgerUnavailable
+        )),
+        Err(EngineError::GuardUndecidable { .. })
+    ));
+    ctx.policy = None;
+    assert!(matches!(
+        tool.reserve(invocation(&v), &ctx, None, &mut ledger, |d| {
+            assert_eq!(d.error_code.as_deref(), Some("F454"));
+            Ok(())
+        }),
+        Err(EngineError::PolicyDenied { .. })
+    ));
+    ctx.mode = ExecutionMode::Pure;
+    assert!(matches!(
+        tool.reserve(invocation(&v), &ctx, None, &mut ledger, |_| Ok(())),
+        Err(EngineError::ToolIoProhibited { .. })
+    ));
+    assert_eq!(
+        ledger
+            .attempts(v["expected"]["operation_id"].as_str().unwrap())
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(ledger.available().unwrap(), 75000);
+    assert_eq!(calls.load(SeqCst), 0);
+}
+
+#[test]
+fn revocation_after_reservation_cancels_without_handler_or_refund_of_unknown() {
+    let v = fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tool = register(&v, &calls).unwrap();
+    let policy = fields(&v["base_policy"]);
+    let ctx = context(&v, &policy);
+    let bind = || {
+        tool.bind(&invocation(&v), &ctx, v["snapshot"].clone())
+            .unwrap()
+    };
+    let mut ledger = OperationLedger::in_memory(ctx.scope_hash, 75000).unwrap();
+    let pin = bind();
+    let r = tool
+        .reserve(invocation(&v), &ctx, Some(&pin), &mut ledger, |_| Ok(()))
+        .unwrap();
+    let id = r.proposal().operation_id().to_owned();
+    thread::scope(|s| {
+        s.spawn(|| pin.revoke());
+    });
+    assert!(matches!(
+        r.dispatch(|_, _| panic!()),
+        Err(EngineError::GuardUndecidable { .. })
+    ));
+    assert_eq!(
+        ledger.attempts(&id).unwrap()[0].states,
+        ["proposed", "authorized", "reserved", "cancelled"]
+    );
+    assert_eq!(ledger.available().unwrap(), 75000);
+    assert!(matches!(
+        tool.reserve(invocation(&v), &ctx, Some(&pin), &mut ledger, |_| Ok(())),
+        Err(EngineError::GuardUndecidable { .. })
+    ));
+    assert_eq!(calls.load(SeqCst), 0);
+    let fresh = bind();
+    let r = tool
+        .reserve(invocation(&v), &ctx, Some(&fresh), &mut ledger, |_| Ok(()))
+        .unwrap();
+    assert!(matches!(
+        r.dispatch(|_, _| None),
+        Err(EngineError::LedgerOutcomeUnknown)
+    ));
+    fresh.revoke();
+    assert!(matches!(
+        tool.reserve(invocation(&v), &ctx, Some(&bind()), &mut ledger, |_| Ok(())),
+        Err(EngineError::DuplicateOperation)
+    ));
+    assert_eq!(ledger.available().unwrap(), 25000);
+    assert_eq!(calls.load(SeqCst), 1);
+}
+
+#[test]
+fn concurrent_minor_units_share_one_durable_budget() {
+    let v = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guard.db");
+    let scope = v["handles"]["scope"].as_str().unwrap();
+    let budget = v["budget"].as_i64().unwrap();
+    drop(OperationLedger::create(&path, scope, budget).unwrap());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tool = register(&v, &calls).unwrap();
+    let (a_ready, wait_a) = channel();
+    let (b_ready, wait_b) = channel();
+    let outcomes = thread::scope(|s| {
+        let worker = |other: bool, ready: Sender<()>, peer: Receiver<()>| {
+            let policy = fields(&v["base_policy"]);
+            let mut ctx = context(&v, &policy);
+            let second = format!("sha256:{}", "a".repeat(64));
+            if other {
+                ctx.intent_hash = &second;
+            }
+            let mut db = OperationLedger::open(&path, scope, budget).unwrap();
+            let pin = tool
+                .bind(&invocation(&v), &ctx, v["snapshot"].clone())
+                .unwrap();
+            let result = tool
+                .reserve(invocation(&v), &ctx, Some(&pin), &mut db, |d| {
+                    assert_eq!(d.decision, "allowed");
+                    ready.send(()).unwrap();
+                    peer.recv_timeout(Duration::from_secs(5)).unwrap();
+                    Ok(())
+                })
+                .and_then(|r| r.dispatch(|_, _| Some(Succeeded)));
+            match result {
+                Ok(_) => true,
+                Err(EngineError::InsufficientBudget) => false,
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let a = s.spawn(move || worker(false, a_ready, wait_b));
+        let b = s.spawn(move || worker(true, b_ready, wait_a));
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_ne!(outcomes[0], outcomes[1]);
+    assert_eq!(calls.load(SeqCst), 1);
+    let db = OperationLedger::open(&path, scope, budget).unwrap();
+    assert_eq!(db.available().unwrap(), 25000);
+}

@@ -1,6 +1,5 @@
-//! Independent, test-only interpreter for the closed RFC 0003 fixture language.
+//! Closed predicate language for §13.13. No implicit context or I/O.
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 pub const PROFILE: &str = "facet.guard-context/1";
 const HOST_STRINGS: [&str; 5] = [
@@ -11,9 +10,22 @@ const HOST_STRINGS: [&str; 5] = [
     "state_version",
 ];
 
-pub fn digest(value: &Value) -> String {
-    let bytes = serde_json_canonicalizer::to_vec(value).unwrap();
-    format!("sha256:{:x}", Sha256::digest(bytes))
+fn identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+pub(super) fn valid_snapshot(host: &Value) -> bool {
+    host.as_object()
+        .is_some_and(|s| s.len() == HOST_STRINGS.len() + 2)
+        && kind(&host["observed_at"]) == Some(Kind::Int)
+        && host["state"].is_object()
+        && HOST_STRINGS
+            .iter()
+            .all(|k| host[*k].as_str().is_some_and(|s| !s.trim().is_empty()))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -56,6 +68,9 @@ impl<'a> Term<'a> {
             return None;
         };
         let (ns, field) = path.as_str()?.split_once('.')?;
+        if !identifier(field) {
+            return None;
+        }
         let ty = match ns {
             "args" => match schema["properties"][field]["type"].as_str()? {
                 "integer" => Kind::Int,
@@ -107,6 +122,13 @@ pub(super) enum Guard<'a> {
 
 impl<'a> Guard<'a> {
     pub fn compile(node: &'a Value, schema: &Value, types: &Value) -> Option<Self> {
+        for (field, ty) in types.as_object()? {
+            if !identifier(field)
+                || !matches!(ty.as_str()?, "string" | "bool" | "int" | "list<string>")
+            {
+                return None;
+            }
+        }
         Self::parse(node, schema, types, 1)
     }
 
@@ -142,28 +164,7 @@ impl<'a> Guard<'a> {
         Some(Self::Compare(op, left, right))
     }
 
-    pub fn check(
-        &self,
-        args: &Value,
-        host: &Value,
-        expected: &Value,
-        current: &Value,
-    ) -> Option<bool> {
-        if current != expected
-            || kind(&host["observed_at"])? != Kind::Int
-            || !host["state"].is_object()
-        {
-            return None;
-        }
-        for key in HOST_STRINGS {
-            if host[key].as_str()?.is_empty() {
-                return None;
-            }
-        }
-        self.evaluate(args, host)
-    }
-
-    fn evaluate(&self, args: &Value, host: &Value) -> Option<bool> {
+    pub fn evaluate(&self, args: &Value, host: &Value) -> Option<bool> {
         Some(match self {
             Self::Constant(b) => *b,
             Self::Not(inner) => !inner.evaluate(args, host)?,

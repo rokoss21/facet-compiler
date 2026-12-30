@@ -1,0 +1,305 @@
+//! Native §13.13. Only the trusted host creates bindings and owns revocation.
+mod predicate;
+
+use super::{ReservedOperation, ToolExecutor, ToolInvocation};
+use crate::{
+    evidence::digest, r_dag::compute_policy_hash, value_node_map_to_json, EngineError,
+    EngineResult, ExecutionGuardDecision, ExecutionMode, OperationContext, OperationLedger,
+    OperationProposal,
+};
+use fct_ast::{Edition, ValueNode, POLICY_VERSION};
+use fct_validator::ToolContract;
+use predicate::{Guard, PROFILE};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+/// Private host state. Not deserializable and never obtained from a turn.
+/// Revoke before changing any authoritative fact, including registry, scope,
+/// time validity or base policy inputs. A replacement requires a fresh binding.
+pub struct GuardBinding {
+    registration: Arc<()>,
+    vars: Option<HashMap<String, ValueNode>>,
+    proposal: String,
+    binding: String,
+    snapshot: Value,
+    live: Mutex<bool>,
+}
+
+impl GuardBinding {
+    pub fn binding_hash(&self) -> &str {
+        &self.binding
+    }
+
+    pub fn revoke(&self) {
+        *self.live.lock().unwrap_or_else(|e| e.into_inner()) = false;
+    }
+}
+
+/// A single isolated handler. No public access to its plain dispatch routes.
+/// Payment contracts require one pinned currency; other mutations cost zero.
+pub struct GuardedTool {
+    registration: Arc<()>,
+    executor: ToolExecutor,
+    name: String,
+    types: Value,
+    predicate: Value,
+    currency: Option<String>,
+}
+
+impl GuardedTool {
+    /// Inputs are bounded, duplicate-free host data, not a provider projection.
+    pub fn new(
+        contract: ToolContract,
+        types: Value,
+        predicate: Value,
+        currency: Option<String>,
+        handler: impl Fn(&ToolInvocation) -> EngineResult<ValueNode> + Send + Sync + 'static,
+    ) -> EngineResult<Self> {
+        let schema = contract.input_schema();
+        let payment = contract.effect() == "payment";
+        if contract.facet_version() != fct_ast::PREVIEW_VERSION
+            || Guard::compile(&predicate, schema, &types).is_none()
+            || payment != currency.is_some()
+            || payment
+                && (currency.as_ref().is_some_and(|s| s.trim().is_empty())
+                    || schema["properties"]["amount_minor"]["type"] != "integer"
+                    || schema["properties"]["currency"]["type"] != "string")
+        {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        let name = contract.name().to_owned();
+        let mut executor = ToolExecutor::for_edition(Edition::Preview);
+        executor.register_contract(contract, String::new())?;
+        executor.register_handler(name.clone(), handler)?;
+        Ok(Self {
+            registration: Arc::new(()),
+            executor,
+            name,
+            types,
+            predicate,
+            currency,
+        })
+    }
+
+    fn undecidable(&self) -> EngineError {
+        EngineError::GuardUndecidable {
+            name: self.name.clone(),
+        }
+    }
+
+    /// Pin a separately verified intent, not an authorization or an ALLOW.
+    /// The host authenticates and scopes the snapshot and maintains its validity.
+    pub fn bind(
+        &self,
+        intended: &ToolInvocation,
+        context: &OperationContext<'_>,
+        snapshot: Value,
+    ) -> EngineResult<GuardBinding> {
+        if context.mode != ExecutionMode::Exec || !predicate::valid_snapshot(&snapshot) {
+            return Err(self.undecidable());
+        }
+        let proposal = self.executor.propose_operation(intended, context)?;
+        let binding = self.fingerprint(intended, context, &proposal, &snapshot)?;
+        Ok(GuardBinding {
+            registration: self.registration.clone(),
+            vars: context.computed_vars.cloned(),
+            proposal: proposal.proposal_hash().into(),
+            binding,
+            snapshot,
+            live: Mutex::new(true),
+        })
+    }
+
+    fn fingerprint(
+        &self,
+        call: &ToolInvocation,
+        context: &OperationContext<'_>,
+        proposal: &OperationProposal,
+        snapshot: &Value,
+    ) -> EngineResult<String> {
+        let contract = self.executor.operation_contract(call)?;
+        let schema_hash = contract.schema_hash()?;
+        let policy_hash = compute_policy_hash(context.policy)?;
+        let guard_policy_hash = digest(&json!({
+            "guard_profile": PROFILE,"schema_hash":schema_hash,"policy_hash":policy_hash,
+            "state_types": self.types, "predicate": self.predicate
+        }))?;
+        digest(&json!({
+            "guard_profile":PROFILE,"op":"tool_call","profile":"hypervisor","mode":"exec",
+            "facet_version":contract.facet_version(),"host_profile_id":context.host_profile_id,
+            "registry_id":snapshot["registry_id"],"operation_id":proposal.operation_id(),
+            "name":contract.name(),"effect_class":contract.effect(),"schema_hash":schema_hash,
+            "document_hash":context.document_hash,"policy_version":POLICY_VERSION,
+            "policy_hash":policy_hash,"guard_policy_hash":guard_policy_hash,
+            "args_hash":digest(&value_node_map_to_json(&call.arguments)?)?,
+            "state_hash":digest(&snapshot["state"])?,"snapshot_hash":digest(snapshot)?
+        }))
+    }
+
+    fn matches(
+        &self,
+        call: &ToolInvocation,
+        context: &OperationContext<'_>,
+        proposal: &OperationProposal,
+        pin: &GuardBinding,
+    ) -> bool {
+        Arc::ptr_eq(&self.registration, &pin.registration)
+            && context.computed_vars == pin.vars.as_ref()
+            && proposal.proposal_hash() == pin.proposal
+            && self
+                .fingerprint(call, context, proposal, &pin.snapshot)
+                .is_ok_and(|hash| hash == pin.binding)
+    }
+
+    fn check(
+        &self,
+        call: &ToolInvocation,
+        context: &OperationContext<'_>,
+        proposal: &OperationProposal,
+        pin: Option<&GuardBinding>,
+    ) -> Option<bool> {
+        let pin = pin?;
+        if !*pin.live.lock().ok()? || !self.matches(call, context, proposal, pin) {
+            return None;
+        }
+        let args = value_node_map_to_json(&call.arguments).ok()?;
+        if let Some(currency) = &self.currency {
+            if args["currency"].as_str()? != currency || args["amount_minor"].as_i64()? <= 0 {
+                return Some(false);
+            }
+        }
+        let contract = self.executor.contract(&self.name)?;
+        Guard::compile(&self.predicate, contract.input_schema(), &self.types)?
+            .evaluate(&args, &pin.snapshot)
+    }
+
+    /// After complete-turn validation. Records the combined decision once.
+    /// The charge is derived from the same validated arguments the handler sees.
+    pub fn reserve<'a>(
+        &'a self,
+        call: ToolInvocation,
+        context: &'a OperationContext<'a>,
+        pin: Option<&'a GuardBinding>,
+        ledger: &'a mut OperationLedger,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
+    ) -> EngineResult<GuardedReservation<'a>> {
+        if call.tool_name != self.name {
+            return Err(self.undecidable());
+        }
+        let proposal = self.executor.propose_operation(&call, context)?;
+        let contract = self.executor.operation_contract(&call)?;
+        let mode = if context.mode == ExecutionMode::Exec {
+            "exec"
+        } else {
+            "pure"
+        };
+        let mut decision = self.executor.evaluate_tool_call_guard(
+            &call,
+            context.policy,
+            context.computed_vars,
+            mode,
+            context.host_profile_id,
+            Some(contract.effect()),
+        )?;
+        if decision.decision == "allowed" {
+            let verdict = self.check(&call, context, &proposal, pin);
+            if verdict != Some(true) {
+                decision.decision = "denied".into();
+                decision.policy_rule_id = None;
+                decision.error_code = Some(
+                    if verdict == Some(false) {
+                        "F454"
+                    } else {
+                        "F455"
+                    }
+                    .into(),
+                );
+            }
+        }
+        let result = ToolExecutor::record_decision(decision, record);
+        if context.mode == ExecutionMode::Pure {
+            result?;
+            return Err(self.undecidable());
+        }
+        ledger.check_scope(context.scope_hash, 0)?;
+        if let Err(error) = result {
+            let code = if matches!(error, EngineError::PolicyDenied { .. }) {
+                "F454"
+            } else {
+                "F455"
+            };
+            ledger.denied(&proposal, 0, code, None)?;
+            return Err(error);
+        }
+        let pin = pin.ok_or_else(|| self.undecidable())?;
+        let charge = if self.currency.is_some() {
+            match call.arguments.get("amount_minor") {
+                Some(ValueNode::Scalar(fct_ast::ScalarValue::Int(n))) if *n > 0 => *n,
+                _ => return Err(self.undecidable()),
+            }
+        } else {
+            0
+        };
+        let id = ledger.reserve(&proposal, charge, None, None, None)?;
+        let inner = ReservedOperation {
+            executor: &self.executor,
+            invocation: call,
+            ledger,
+            id,
+            proposal,
+            recording: false,
+        };
+        Ok(GuardedReservation {
+            tool: self,
+            context,
+            pin,
+            inner,
+        })
+    }
+}
+
+/// Single-use, tied to one registration and one revocable host binding.
+#[must_use = "dispatch or cancel this reservation"]
+pub struct GuardedReservation<'a> {
+    tool: &'a GuardedTool,
+    context: &'a OperationContext<'a>,
+    pin: &'a GuardBinding,
+    inner: ReservedOperation<'a>,
+}
+
+impl GuardedReservation<'_> {
+    pub fn proposal(&self) -> &OperationProposal {
+        self.inner.proposal()
+    }
+    pub fn cancel(self) -> EngineResult<()> {
+        self.inner.cancel()
+    }
+
+    pub fn dispatch(
+        self,
+        confirm: impl FnOnce(&OperationProposal, &crate::ToolResult) -> Option<crate::ConfirmedOutcome>,
+    ) -> EngineResult<crate::ToolResult> {
+        // Revocation and the committed dispatch transition share a linearization point.
+        {
+            let live = self.pin.live.lock();
+            if !live.as_ref().is_ok_and(|v| **v)
+                || !self.tool.matches(
+                    &self.inner.invocation,
+                    self.context,
+                    &self.inner.proposal,
+                    self.pin,
+                )
+            {
+                self.inner.cancel()?;
+                return Err(self.tool.undecidable());
+            }
+            self.inner
+                .ledger
+                .transition(self.inner.id, "reserved", "dispatching")?;
+        }
+        self.inner.dispatch_after_entry(confirm)
+    }
+}

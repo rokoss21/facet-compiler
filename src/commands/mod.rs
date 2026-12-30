@@ -35,7 +35,7 @@ fn outcome_hash(reason: &str) -> anyhow::Result<String> {
 /// Main CLI structure using clap for argument parsing
 #[derive(Parser)]
 #[command(name = "fct")]
-#[command(about = "FACET compiler: 2.1.3 by default, 2.2.0-alpha.8, alpha.7, alpha.6, alpha.5, alpha.4, alpha.3, alpha.2 or alpha.1 by explicit @meta.facet_version", long_about = None)]
+#[command(about = "FACET compiler: 2.1.3 by default, 2.2.0-alpha.9, alpha.8, alpha.7, alpha.6, alpha.5, alpha.4, alpha.3, alpha.2 or alpha.1 by explicit @meta.facet_version", long_about = None)]
 #[command(version)]
 pub struct Cli {
     /// Enable verbose output
@@ -228,7 +228,7 @@ pub enum Commands {
         #[arg(long)]
         artifact: Option<PathBuf>,
 
-        /// Durable checkpoints (alpha.7 or alpha.8 exec; both paths must be new)
+        /// Durable checkpoints (alpha.7 through alpha.9 exec; both paths must be new)
         #[arg(long, requires = "artifact")]
         journal: Option<PathBuf>,
 

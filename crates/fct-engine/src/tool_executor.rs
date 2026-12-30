@@ -4,6 +4,11 @@
 // Runtime tool calling system for FACET interfaces
 // Supports multiple LLM providers: OpenAI, Anthropic, Llama
 
+#[cfg(not(target_family = "wasm"))]
+mod guarded;
+#[cfg(not(target_family = "wasm"))]
+pub use guarded::{GuardBinding, GuardedReservation, GuardedTool};
+
 use crate::call_guard::{evaluate_call, CallDecision};
 use crate::errors::{EngineError, EngineResult};
 use crate::operation::{OperationClaims, OperationContext, OperationProposal};
@@ -123,6 +128,13 @@ impl ReservedOperation<'_> {
         confirm: impl FnOnce(&OperationProposal, &ToolResult) -> Option<ConfirmedOutcome>,
     ) -> EngineResult<ToolResult> {
         self.ledger.transition(self.id, "reserved", "dispatching")?;
+        self.dispatch_after_entry(confirm)
+    }
+
+    fn dispatch_after_entry(
+        self,
+        confirm: impl FnOnce(&OperationProposal, &ToolResult) -> Option<ConfirmedOutcome>,
+    ) -> EngineResult<ToolResult> {
         let result = self
             .executor
             .dispatch_bound(self.invocation, Some(self.proposal.operation_id()));
@@ -275,6 +287,7 @@ impl ToolExecutor {
             fct_ast::Edition::Alpha5
                 | fct_ast::Edition::Alpha6
                 | fct_ast::Edition::Alpha7
+                | fct_ast::Edition::Alpha8
                 | fct_ast::Edition::Preview
         ) || self.contract(&name).is_none()
             || downstream.service.trim().is_empty()
@@ -488,6 +501,7 @@ impl ToolExecutor {
             fct_ast::Edition::Alpha5
                 | fct_ast::Edition::Alpha6
                 | fct_ast::Edition::Alpha7
+                | fct_ast::Edition::Alpha8
                 | fct_ast::Edition::Preview
         ) || contract.effect() != "read"
         {
@@ -527,6 +541,7 @@ impl ToolExecutor {
             fct_ast::Edition::Alpha5
                 | fct_ast::Edition::Alpha6
                 | fct_ast::Edition::Alpha7
+                | fct_ast::Edition::Alpha8
                 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
@@ -558,7 +573,10 @@ impl ToolExecutor {
     ) -> EngineResult<ReservedOperation<'a>> {
         if !matches!(
             self.edition,
-            fct_ast::Edition::Alpha6 | fct_ast::Edition::Alpha7 | fct_ast::Edition::Preview
+            fct_ast::Edition::Alpha6
+                | fct_ast::Edition::Alpha7
+                | fct_ast::Edition::Alpha8
+                | fct_ast::Edition::Preview
         ) || context.mode != crate::ExecutionMode::Exec
         {
             return Err(EngineError::InvalidOperationContext);
@@ -592,6 +610,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha5
                 | fct_ast::Edition::Alpha6
                 | fct_ast::Edition::Alpha7
+                | fct_ast::Edition::Alpha8
                 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
@@ -666,6 +685,7 @@ impl ToolExecutor {
                 | fct_ast::Edition::Alpha5
                 | fct_ast::Edition::Alpha6
                 | fct_ast::Edition::Alpha7
+                | fct_ast::Edition::Alpha8
                 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
@@ -695,22 +715,29 @@ impl ToolExecutor {
             effect_class,
         )?;
 
+        Self::record_decision(decision, record)
+    }
+
+    fn record_decision(
+        decision: ExecutionGuardDecision,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
+    ) -> EngineResult<ExecutionGuardDecision> {
         record(&decision).map_err(|_| EngineError::GuardUndecidable {
-            name: invocation.tool_name.clone(),
+            name: decision.name.clone(),
         })?;
         if decision.error_code.as_deref() == Some("F801") {
             return Err(EngineError::ToolIoProhibited {
-                name: invocation.tool_name.clone(),
+                name: decision.name.clone(),
             });
         }
         if decision.error_code.as_deref() == Some("F455") {
             return Err(EngineError::GuardUndecidable {
-                name: invocation.tool_name.clone(),
+                name: decision.name.clone(),
             });
         }
         if decision.decision != "allowed" {
             return Err(EngineError::PolicyDenied {
-                name: invocation.tool_name.clone(),
+                name: decision.name.clone(),
             });
         }
 

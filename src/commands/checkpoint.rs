@@ -76,10 +76,14 @@ impl Cursor {
                 ensure!(
                     matches!(
                         m["facet_version"].as_str(),
-                        Some(fct_ast::ALPHA7_VERSION | fct_ast::PREVIEW_VERSION)
+                        Some(
+                            fct_ast::ALPHA7_VERSION
+                                | fct_ast::ALPHA8_VERSION
+                                | fct_ast::PREVIEW_VERSION
+                        )
                     ) && m["profile"] == "hypervisor"
                         && m["mode"] == "exec",
-                    "journal requires FACET alpha.7 or alpha.8 hypervisor exec"
+                    "journal requires FACET alpha.7, alpha.8 or alpha.9 hypervisor exec"
                 );
                 Prefix
             }

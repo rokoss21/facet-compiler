@@ -1,5 +1,5 @@
 //! RFC 0003 offline host. Fixture data is NOT authenticated runtime context.
-#[path = "support/guard_context.rs"]
+#[path = "../crates/fct-engine/src/tool_executor/guarded/predicate.rs"]
 mod guard_context;
 
 use fct_ast::{FacetNode, ScalarValue, ValueNode, FACET_VERSION, POLICY_VERSION};
@@ -7,13 +7,18 @@ use fct_engine::{
     value_node_map_to_json, EngineError, ExecutionContext, RDagEngine, ToolExecutor, ToolInvocation,
 };
 use fct_validator::{ToolContract, TypeChecker};
-use guard_context::{digest, Guard, PROFILE};
+use guard_context::{Guard, PROFILE};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
 };
+
+fn digest(value: &Value) -> String {
+    let bytes = serde_json_canonicalizer::to_vec(value).unwrap();
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
 
 fn fixture() -> Value {
     fct_adapter::decode_json(include_bytes!("fixtures/guard_context.json")).unwrap()
@@ -146,7 +151,10 @@ fn run_case(v: &Value, row: &Value, calls: Arc<AtomicUsize>) -> (&'static str, O
         pinned[field] = json!("replaced");
     }
     let fingerprint = Some(digest(&proposal));
-    match guard.check(&args, &host, &pinned, &proposal) {
+    if pinned != proposal || !guard_context::valid_snapshot(&host) {
+        return ("F455", fingerprint);
+    }
+    match guard.evaluate(&args, &host) {
         None => return ("F455", fingerprint),
         Some(false) => return ("F454", fingerprint),
         Some(true) => {}

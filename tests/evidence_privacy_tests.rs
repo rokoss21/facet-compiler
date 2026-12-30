@@ -28,7 +28,7 @@ const SOURCE: &str = r#"@meta
 fn outcomes() -> Value {
     let vectors: Value =
         serde_json::from_str(include_str!("fixtures/public_outcomes.json")).unwrap();
-    assert_eq!(vectors["edition"], fct_ast::PREVIEW_VERSION);
+    assert_eq!(vectors["edition"], fct_ast::ALPHA8_VERSION);
     vectors["outcomes"].clone()
 }
 

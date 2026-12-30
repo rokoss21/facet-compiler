@@ -5,7 +5,7 @@ title: Documentation Hub
 
 # FACET Documentation (Spec-First)
 
-**fct 0.2.0-alpha.8** targets FACET 2.1.3 by default and [FACET 2.2.0-alpha.8](https://github.com/rokoss21/facet-standard/blob/63587b6d6325bd706ef882ba711f8260f6ed11cc/SPECIFICATION.md) by opt-in.
+**fct 0.2.0-alpha.9** targets FACET 2.1.3 by default and [FACET 2.2.0-alpha.9](https://github.com/rokoss21/facet-standard/blob/6563b1b9a4c426c835437dd5e8469c470823f25c/SPECIFICATION.md) by opt-in.
 If any page conflicts with the spec, the spec is authoritative.
 
 ## Source of Truth

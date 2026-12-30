@@ -68,6 +68,9 @@ class SpecSyncTests(unittest.TestCase):
             self.root / "tests/fixtures/run_checkpoints.json",
             next(self.root.glob("FACET-v*-alpha.7-Language-Specification.md")),
             self.root / "tests/fixtures/public_outcomes.json",
+            next(self.root.glob("FACET-v*-alpha.8-Language-Specification.md")),
+            self.root / "tests/fixtures/guard_context.json",
+            self.root / "tests/fixtures/guarded_dispatch.json",
             self.root / "tests/fixtures/operation_identity.json",
             self.root / "tests/fixtures/tool_outcomes.json",
         ]:

@@ -14,5 +14,8 @@
 /tests/fixtures/run_checkpoints.json -text
 /FACET-v2.2.0-alpha.8-Language-Specification.md -text whitespace=-blank-at-eol
 /tests/fixtures/public_outcomes.json -text
+/FACET-v2.2.0-alpha.9-Language-Specification.md -text whitespace=-blank-at-eol
+/tests/fixtures/guard_context.json -text
+/tests/fixtures/guarded_dispatch.json -text
 /tests/fixtures/interface_constraints.json -text
 /tests/fixtures/tool_outcomes.json -text
