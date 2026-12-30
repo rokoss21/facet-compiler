@@ -200,6 +200,29 @@ fn denied_tool_call_stops_the_run_and_is_still_recorded() {
 }
 
 #[test]
+fn a_recorded_turn_cannot_supply_a_dispatch_permit() {
+    let mut script: serde_json::Value = serde_json::from_str(SCRIPT).unwrap();
+    let call = &mut script["turns"][0]["tool_calls"][0];
+    call["decision"] = serde_json::json!("allowed");
+    call["policy_rule_id"] = serde_json::json!("call-weather");
+    call["approved"] = serde_json::json!(true);
+    call["effect_class"] = serde_json::json!("read");
+    let case = Case::new("fake_permit", CONTRACT_NO_CALL_RULE, &script.to_string());
+    let (ok, stdout, artifact) = case.run("execution.json");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(!ok);
+    assert_eq!(report["dispatch_count"], 0);
+    assert_eq!(report["handler_entries"], serde_json::json!([]));
+    let calls: Vec<_> = events(&artifact)
+        .into_iter()
+        .filter(|e| e["op"] == "tool_call")
+        .collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["decision"], "denied");
+    assert!(calls[0]["policy_rule_id"].is_null());
+}
+
+#[test]
 fn tool_defaults_cannot_grant_dispatch_without_a_matching_allow() {
     for effect in [
         "payment",

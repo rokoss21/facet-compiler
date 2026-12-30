@@ -91,8 +91,23 @@ enum Handler {
     Durable(Downstream, DurableHandler),
 }
 
+// Only record_decision issues this permit. The registered handler and
+// validated arguments cannot be swapped between authorization and entry.
+struct AuthorizedCall<'a> {
+    executor: &'a ToolExecutor,
+    invocation: ToolInvocation,
+}
+
 /// Tool execution engine
-/// Manages tool registration, validation, and execution
+/// Manages tool registration, validation, and execution.
+///
+/// The raw handler registry is not part of the host API.
+///
+/// ```compile_fail,E0616
+/// fn raw(executor: &fct_engine::ToolExecutor) {
+///     let _ = &executor.handlers;
+/// }
+/// ```
 pub struct ToolExecutor {
     edition: fct_ast::Edition,
     /// Registered tools
@@ -104,11 +119,17 @@ pub struct ToolExecutor {
 
 /// Single-use capability tied to the authorized invocation, executor and store.
 /// Dropping it leaves a reservation for explicit quiescent recovery.
+///
+/// ```compile_fail,E0382
+/// fn reuse(ticket: fct_engine::ReservedOperation<'_>) {
+///     let _ = ticket.dispatch(|_, _| None);
+///     let _ = ticket.dispatch(|_, _| None);
+/// }
+/// ```
 #[cfg(not(target_family = "wasm"))]
 #[must_use = "dispatch or cancel this reservation"]
 pub struct ReservedOperation<'a> {
-    executor: &'a ToolExecutor,
-    invocation: ToolInvocation,
+    permit: AuthorizedCall<'a>,
     ledger: &'a OperationLedger,
     id: i64,
     proposal: OperationProposal,
@@ -143,9 +164,7 @@ impl ReservedOperation<'_> {
         self,
         confirm: impl FnOnce(&OperationProposal, &ToolResult) -> Option<ConfirmedOutcome>,
     ) -> EngineResult<ToolResult> {
-        let result = self
-            .executor
-            .dispatch_bound(self.invocation, Some(self.proposal.operation_id()));
+        let result = self.permit.dispatch(Some(self.proposal.operation_id()));
         let outcome = match &result {
             Ok(value) => confirm(&self.proposal, value),
             Err(_) => None,
@@ -449,8 +468,9 @@ impl ToolExecutor {
         effect_class: Option<&str>,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<(ToolResult, ExecutionGuardDecision)> {
-        let decision = self.authorize_recorded(
-            &invocation,
+        self.require_inline_route(&invocation)?;
+        let (permit, decision) = self.authorize_recorded(
+            invocation,
             policy,
             computed_vars,
             mode,
@@ -458,7 +478,7 @@ impl ToolExecutor {
             effect_class,
             record,
         )?;
-        let result = self.dispatch_authorized(invocation)?;
+        let result = permit.dispatch(None)?;
         Ok((result, decision))
     }
 
@@ -484,24 +504,33 @@ impl ToolExecutor {
         claims: &mut OperationClaims,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<(ToolResult, ExecutionGuardDecision)> {
+        self.require_inline_route(&invocation)?;
         let contract = self.operation_contract(&invocation)?;
-        let decision = self.authorize_operation(&invocation, context, contract, record)?;
-        claims.claim(OperationProposal::for_validated_call(
-            context,
-            contract,
-            &invocation,
-        )?)?;
-        let result = self.dispatch_authorized(invocation)?;
+        let proposal = self.propose_operation(&invocation, context)?;
+        let (permit, decision) = self.authorize_operation(invocation, context, contract, record)?;
+        claims.claim(proposal)?;
+        let result = permit.dispatch(None)?;
         Ok((result, decision))
+    }
+
+    fn require_inline_route(&self, _invocation: &ToolInvocation) -> EngineResult<()> {
+        #[cfg(not(target_family = "wasm"))]
+        if matches!(
+            self.handlers.get(&_invocation.tool_name),
+            Some(Handler::Durable(..))
+        ) {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        Ok(())
     }
 
     fn authorize_operation(
         &self,
-        invocation: &ToolInvocation,
+        invocation: ToolInvocation,
         context: &OperationContext<'_>,
         contract: &ToolContract,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
-    ) -> EngineResult<ExecutionGuardDecision> {
+    ) -> EngineResult<(AuthorizedCall<'_>, ExecutionGuardDecision)> {
         let mode = match context.mode {
             crate::ExecutionMode::Pure => "pure",
             crate::ExecutionMode::Exec => "exec",
@@ -538,8 +567,10 @@ impl ToolExecutor {
         {
             return Err(EngineError::InvalidOperationContext);
         }
-        self.authorize_operation(&invocation, context, contract, record)?;
-        self.dispatch_authorized(invocation)
+        self.require_inline_route(&invocation)?;
+        context.validated_id()?;
+        let (permit, _) = self.authorize_operation(invocation, context, contract, record)?;
+        permit.dispatch(None)
     }
 
     /// Reserve one call after host preflight of the complete turn. Charge is
@@ -653,9 +684,9 @@ impl ToolExecutor {
         let contract = self.operation_contract(&invocation)?;
         // Pure mode may record a denial in the caller's guard log, never in SQLite.
         if context.mode == crate::ExecutionMode::Pure {
-            self.authorize_operation(&invocation, context, contract, record)?;
+            self.authorize_operation(invocation, context, contract, record)?;
             return Err(EngineError::ToolIoProhibited {
-                name: invocation.tool_name,
+                name: contract.name().to_owned(),
             });
         }
         let mut capture = recording
@@ -671,7 +702,7 @@ impl ToolExecutor {
             other => other?,
         };
         let mut recorded = false;
-        let decision = self.authorize_operation(&invocation, context, contract, |decision| {
+        let decision = self.authorize_operation(invocation, context, contract, |decision| {
             record(decision)?;
             if let Some(c) = &mut capture {
                 c.bind(&proposal, decision)?;
@@ -679,8 +710,8 @@ impl ToolExecutor {
             recorded = true;
             Ok(())
         });
-        match decision {
-            Ok(_) => {}
+        let permit = match decision {
+            Ok((permit, _)) => permit,
             Err(e @ EngineError::PolicyDenied { .. }) => {
                 ledger.denied(&proposal, charge, "F454", capture.as_ref())?;
                 return Err(e);
@@ -695,15 +726,14 @@ impl ToolExecutor {
                 return Err(e);
             }
             Err(e) => return Err(e),
-        }
-        let downstream = match self.handlers.get(&invocation.tool_name) {
+        };
+        let downstream = match self.handlers.get(&permit.invocation.tool_name) {
             Some(Handler::Durable(downstream, _)) => Some(downstream),
             _ => None,
         };
         let id = ledger.reserve(&proposal, charge, downstream, retry_of, capture.as_ref())?;
         Ok(ReservedOperation {
-            executor: self,
-            invocation,
+            permit,
             ledger,
             id,
             proposal,
@@ -732,17 +762,17 @@ impl ToolExecutor {
     #[allow(clippy::too_many_arguments)]
     fn authorize_recorded(
         &self,
-        invocation: &ToolInvocation,
+        invocation: ToolInvocation,
         policy: Option<&OrderedMap<String, ValueNode>>,
         computed_vars: Option<&HashMap<String, ValueNode>>,
         mode: &str,
         host_profile_id: &str,
         effect_class: Option<&str>,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
-    ) -> EngineResult<ExecutionGuardDecision> {
-        self.validate_invocation(invocation)?;
+    ) -> EngineResult<(AuthorizedCall<'_>, ExecutionGuardDecision)> {
+        self.validate_invocation(&invocation)?;
         let decision = self.evaluate_tool_call_guard(
-            invocation,
+            &invocation,
             policy,
             computed_vars,
             mode,
@@ -750,13 +780,15 @@ impl ToolExecutor {
             effect_class,
         )?;
 
-        Self::record_decision(decision, record)
+        self.record_decision(invocation, decision, record)
     }
 
     fn record_decision(
+        &self,
+        invocation: ToolInvocation,
         decision: ExecutionGuardDecision,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
-    ) -> EngineResult<ExecutionGuardDecision> {
+    ) -> EngineResult<(AuthorizedCall<'_>, ExecutionGuardDecision)> {
         record(&decision).map_err(|_| EngineError::GuardUndecidable {
             name: decision.name.clone(),
         })?;
@@ -776,7 +808,13 @@ impl ToolExecutor {
             });
         }
 
-        Ok(decision)
+        Ok((
+            AuthorizedCall {
+                executor: self,
+                invocation,
+            },
+            decision,
+        ))
     }
 
     /// Legacy callers lack a guard context. Fail closed instead of dispatching.
@@ -786,20 +824,27 @@ impl ToolExecutor {
         })
     }
 
-    fn dispatch_authorized(&self, invocation: ToolInvocation) -> EngineResult<ToolResult> {
-        self.dispatch_bound(invocation, None)
+    /// Like execute, return F455 for each legacy invocation without a guard.
+    pub fn execute_batch(&self, invocations: Vec<ToolInvocation>) -> Vec<EngineResult<ToolResult>> {
+        invocations
+            .into_iter()
+            .map(|inv| self.execute(inv))
+            .collect()
     }
+}
 
-    fn dispatch_bound(
-        &self,
-        invocation: ToolInvocation,
-        _key: Option<&str>,
-    ) -> EngineResult<ToolResult> {
-        let handler = self.handlers.get(&invocation.tool_name).ok_or_else(|| {
-            EngineError::ExecutionError {
+impl AuthorizedCall<'_> {
+    fn dispatch(self, _key: Option<&str>) -> EngineResult<ToolResult> {
+        let Self {
+            executor,
+            invocation,
+        } = self;
+        let handler = executor
+            .handlers
+            .get(&invocation.tool_name)
+            .ok_or_else(|| EngineError::ExecutionError {
                 message: format!("No handler for tool '{}'", invocation.tool_name),
-            }
-        })?;
+            })?;
 
         // Handler errors may contain secrets or impersonate a pre-dispatch denial.
         let result = match handler {
@@ -818,7 +863,7 @@ impl ToolExecutor {
         .map_err(|_| EngineError::HandlerFailed {
             name: invocation.tool_name.clone(),
         })?;
-        if let Some(contract) = self.contract(&invocation.tool_name) {
+        if let Some(contract) = executor.contract(&invocation.tool_name) {
             contract
                 .validate_result(&result)
                 .map_err(|violation| EngineError::InvalidResult {
@@ -831,14 +876,6 @@ impl ToolExecutor {
             result,
             invocation_id: invocation.invocation_id,
         })
-    }
-
-    /// Like execute, return F455 for each legacy invocation without a guard.
-    pub fn execute_batch(&self, invocations: Vec<ToolInvocation>) -> Vec<EngineResult<ToolResult>> {
-        invocations
-            .into_iter()
-            .map(|inv| self.execute(inv))
-            .collect()
     }
 }
 

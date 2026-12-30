@@ -346,6 +346,104 @@ fn racing_retries_consume_a_failed_predecessor_only_once_even_if_successor_fails
 }
 
 #[test]
+fn read_rejects_incomplete_host_commitments_before_allow_or_entry() {
+    let v = fixture();
+    let policy =
+        object(&json!({"allow":[{"op":"tool_call","name":"Stock.reserve","effect":"read"}]}));
+    let source = v["retry"]["source"]
+        .as_str()
+        .unwrap()
+        .replace("write", "read");
+    let mut read = ToolExecutor::for_edition(Edition::Alpha5);
+    read.register_contract(typed::contract(&source), String::new())
+        .unwrap();
+    let calls = Calls::default();
+    let log = calls.clone();
+    read.register_handler("Stock.reserve".into(), move |_| {
+        log.lock().unwrap().push(None);
+        Ok(ValueNode::String("available".into()))
+    })
+    .unwrap();
+    let mut recorded = 0;
+    for field in ["scope", "actor", "document", "intent", "host"] {
+        let mut ctx = context(&v, &policy);
+        match field {
+            "scope" => ctx.scope_hash = "",
+            "actor" => ctx.actor_hash = "unverified",
+            "document" => ctx.document_hash = "sha256:bad",
+            "intent" => ctx.intent_hash = "",
+            _ => ctx.host_profile_id = " ",
+        }
+        let result = read.execute_read(request("check"), &ctx, |_| {
+            recorded += 1;
+            Ok(())
+        });
+        assert!(
+            matches!(result, Err(EngineError::InvalidOperationContext)),
+            "{field}: {result:?}"
+        );
+    }
+    assert_eq!(recorded, 0);
+    assert!(calls.lock().unwrap().is_empty());
+    read.execute_read(request("check"), &context(&v, &policy), |_| Ok(()))
+        .unwrap();
+    assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn durable_calls_cannot_claim_or_enter_through_nonledger_routes() {
+    let v = fixture();
+    let policy = object(&v["policy"]);
+    let ctx = context(&v, &policy);
+    for keyed in [true, false] {
+        let calls = Calls::default();
+        let exec = executor(&v, service("inventory", keyed, 1), &calls);
+        let proposal = exec.propose_operation(&request("a"), &ctx).unwrap();
+        let mut claims = fct_engine::OperationClaims::new(1);
+        let mut recorded = 0;
+        for result in [
+            exec.execute_with_guard(
+                request("a"),
+                Some(&policy),
+                None,
+                "exec",
+                ctx.host_profile_id,
+                Some("write"),
+            ),
+            exec.execute_recorded(
+                request("a"),
+                Some(&policy),
+                None,
+                "exec",
+                ctx.host_profile_id,
+                Some("write"),
+                |_| {
+                    recorded += 1;
+                    Ok(())
+                },
+            ),
+            exec.execute_operation(request("a"), &ctx, &mut claims, |_| {
+                recorded += 1;
+                Ok(())
+            }),
+        ] {
+            assert!(matches!(result, Err(EngineError::InvalidOperationContext)));
+        }
+        assert!(claims.proposal_hash(proposal.operation_id()).is_none());
+        assert_eq!(recorded, 0);
+        assert!(calls.lock().unwrap().is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let mut ledger =
+            OperationLedger::create(&dir.path().join("scope.db"), ctx.scope_hash, 10).unwrap();
+        exec.reserve_operation(request("a"), &ctx, &mut ledger, 4, |_| Ok(()))
+            .unwrap()
+            .dispatch(|_, _| Some(Succeeded))
+            .unwrap();
+        assert_eq!(calls.lock().unwrap().len(), 1);
+    }
+}
+
+#[test]
 fn read_path_checks_effect_and_guard_and_durable_handlers_need_a_reservation() {
     let v = fixture();
     let mut policy = object(&v["policy"]);

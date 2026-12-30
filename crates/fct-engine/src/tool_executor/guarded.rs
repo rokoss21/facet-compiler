@@ -19,6 +19,12 @@ use std::{
 /// Private host state. Not deserializable and never obtained from a turn.
 /// Revoke before changing any authoritative fact, including registry, scope,
 /// time validity or base policy inputs. A replacement requires a fresh binding.
+///
+/// ```compile_fail,E0616
+/// fn substitute(binding: &mut fct_engine::GuardBinding) {
+///     binding.snapshot = serde_json::Value::Null;
+/// }
+/// ```
 pub struct GuardBinding {
     registration: Arc<()>,
     vars: Option<HashMap<String, ValueNode>>,
@@ -98,6 +104,12 @@ pub fn execute_guarded_turn<'a>(
 
 /// A single isolated handler. No public access to its plain dispatch routes.
 /// Payment contracts require one pinned currency; other mutations cost zero.
+///
+/// ```compile_fail,E0616
+/// fn bypass(tool: &fct_engine::GuardedTool) -> &fct_engine::ToolExecutor {
+///     &tool.executor
+/// }
+/// ```
 pub struct GuardedTool {
     registration: Arc<()>,
     executor: ToolExecutor,
@@ -341,7 +353,7 @@ impl GuardedTool {
             _ => None,
         };
         let mut recorded = false;
-        let result = ToolExecutor::record_decision(decision, |decision| {
+        let result = self.executor.record_decision(call, decision, |decision| {
             record(decision)?;
             if let Some(c) = &mut capture {
                 c.bind(&proposal, decision)?;
@@ -354,18 +366,21 @@ impl GuardedTool {
             return Err(self.undecidable());
         }
         ledger.check_scope(context.scope_hash, 0)?;
-        if let Err(error) = result {
-            let code = if matches!(error, EngineError::PolicyDenied { .. }) {
-                "F454"
-            } else {
-                "F455"
-            };
-            ledger.denied(&proposal, 0, code, capture.as_ref().filter(|_| recorded))?;
-            return Err(error);
-        }
+        let permit = match result {
+            Ok((permit, _)) => permit,
+            Err(error) => {
+                let code = if matches!(error, EngineError::PolicyDenied { .. }) {
+                    "F454"
+                } else {
+                    "F455"
+                };
+                ledger.denied(&proposal, 0, code, capture.as_ref().filter(|_| recorded))?;
+                return Err(error);
+            }
+        };
         let pin = pin.ok_or_else(|| self.undecidable())?;
         let charge = if self.currency.is_some() {
-            match call.arguments.get("amount_minor") {
+            match permit.invocation.arguments.get("amount_minor") {
                 Some(ValueNode::Scalar(fct_ast::ScalarValue::Int(n))) if *n > 0 => *n,
                 _ => return Err(self.undecidable()),
             }
@@ -374,8 +389,7 @@ impl GuardedTool {
         };
         let id = ledger.reserve(&proposal, charge, None, None, capture.as_ref())?;
         let inner = ReservedOperation {
-            executor: &self.executor,
-            invocation: call,
+            permit,
             ledger,
             id,
             proposal,
@@ -391,6 +405,19 @@ impl GuardedTool {
 }
 
 /// Single-use, tied to one registration and one revocable host binding.
+///
+/// ```compile_fail,E0616
+/// fn detach<'a>(ticket: fct_engine::GuardedReservation<'a>) -> fct_engine::ReservedOperation<'a> {
+///     ticket.inner
+/// }
+/// ```
+///
+/// ```compile_fail,E0382
+/// fn reuse(ticket: fct_engine::GuardedReservation<'_>) {
+///     let _ = ticket.cancel();
+///     let _ = ticket.dispatch(|_, _| None);
+/// }
+/// ```
 #[must_use = "dispatch or cancel this reservation"]
 pub struct GuardedReservation<'a> {
     tool: &'a GuardedTool,
@@ -420,7 +447,7 @@ impl GuardedReservation<'_> {
             }
             if !live.as_ref().is_ok_and(|v| **v)
                 || !self.tool.matches(
-                    &self.inner.invocation,
+                    &self.inner.permit.invocation,
                     self.context,
                     &self.inner.proposal,
                     self.pin,

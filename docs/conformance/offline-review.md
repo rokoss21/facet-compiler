@@ -357,6 +357,30 @@ Run `cargo test --locked --offline --test adapter_profile_tests`.
 
 ## Trusted dispatch
 
+### Who can enter a handler?
+
+Only a private, single-use permit can enter a registered Rust handler. It
+owns the validated call and borrows the same executor. A serialized
+decision, an operation ID and a provider's `approved` field are not
+permits. Recording an ALLOW is necessary but not evidence of entry.
+
+| Route | Boundary |
+| --- | --- |
+| `execute`, `execute_batch` | Compatibility stubs return F455, even for registered handlers. |
+| `execute_with_guard`, `execute_recorded` | Immediate call with trusted host policy. No tenant authentication, ledger or retry protection. |
+| `execute_operation`, `execute_read` | Check the §13.7 host commitments. Reads require a registered read effect; only the former claims a logical operation. |
+| `register_downstream` | Ledger only. Immediate and in-memory paths reject the registration before recording an ALLOW or consuming a claim. |
+| `GuardedTool`, `execute_guarded_turn` | Isolated registration, revocable binding and durable reservation (below). |
+| CLI `agent` / `test` | Recorded or mock handlers only. No authority from the recording. |
+
+Run `cargo test -p fct-engine --doc` for API privacy and single-use checks,
+then `cargo test --test operation_retry_tests --test agent_loop_tests --test guard_defaults_tests --test guarded_dispatch_tests --test test_runner_tests`.
+Host commitments are checked for well-formedness, not authenticated by Rust.
+The independent Python Core is not a dispatch SDK. These tests do not cover
+a Python wrapper or an MCP gateway.
+
+### Binding an isolated handler
+
 Run the [guarded procurement example](../../examples/guarded-procurement/README.md)
 to compare two recorded provider dialects, a refused second reservation and a
 retry after a lost acknowledgement. The example uses no live services.

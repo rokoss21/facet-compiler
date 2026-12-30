@@ -20,6 +20,16 @@ pub struct OperationContext<'a> {
     pub computed_vars: Option<&'a HashMap<String, ValueNode>>,
 }
 
+impl OperationContext<'_> {
+    pub(crate) fn validated_id(&self) -> EngineResult<String> {
+        check_digest(self.actor_hash)?;
+        if self.host_profile_id.trim().is_empty() {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        operation_id(self.scope_hash, self.document_hash, self.intent_hash)
+    }
+}
+
 pub(crate) fn check_digest(value: &str) -> EngineResult<()> {
     if value.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
@@ -96,15 +106,7 @@ impl OperationProposal {
         contract: &ToolContract,
         invocation: &ToolInvocation,
     ) -> EngineResult<Self> {
-        let id = operation_id(
-            context.scope_hash,
-            context.document_hash,
-            context.intent_hash,
-        )?;
-        check_digest(context.actor_hash)?;
-        if context.host_profile_id.trim().is_empty() {
-            return Err(EngineError::InvalidOperationContext);
-        }
+        let id = context.validated_id()?;
         let args = value_node_map_to_json(&invocation.arguments)?;
         let mut tags = vec![];
         collect_floats(&args, "", &mut tags);
