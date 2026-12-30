@@ -1,5 +1,6 @@
 //! Native §§13.8-13.9 ledger. One trusted scope and fixed budget per store.
 //! All writers use short transactions; no transaction spans a handler call.
+use crate::attempt_evidence::Capture;
 use crate::operation::check_digest;
 use crate::{EngineError, EngineResult, OperationProposal};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
@@ -135,6 +136,7 @@ impl OperationLedger {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(include_str!("ledger.sql"))?;
         tx.execute_batch(include_str!("ledger_v2.sql"))?;
+        tx.execute_batch(include_str!("ledger_v3.sql"))?;
         tx.execute(
             "INSERT INTO config VALUES(1, ?1, ?2)",
             params![scope, budget],
@@ -157,15 +159,20 @@ impl OperationLedger {
             params![scope, budget],
             |r| r.get(0),
         )?;
-        if !matches!(version, 1 | 2) || !valid {
+        if !matches!(version, 1..=3) || !valid {
             return Err(EngineError::LedgerUnavailable);
         }
-        if version == 1 {
+        if version < 3 {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
-                1 => tx.execute_batch(include_str!("ledger_v2.sql"))?,
-                2 => (),
-                _ => return Err(EngineError::LedgerUnavailable),
+            let current = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
+            if !(1..=3).contains(&current) {
+                return Err(EngineError::LedgerUnavailable);
+            }
+            if current == 1 {
+                tx.execute_batch(include_str!("ledger_v2.sql"))?;
+            }
+            if current <= 2 {
+                tx.execute_batch(include_str!("ledger_v3.sql"))?;
             }
             tx.commit()?;
         }
@@ -217,13 +224,35 @@ impl OperationLedger {
         Ok(())
     }
 
-    pub(crate) fn denied(
+    /// Export the last committed prefix without dispatch, recovery or reconciliation.
+    pub fn attempt_evidence(
         &self,
+        run: &str,
+        turn: u64,
+        call: &str,
+    ) -> EngineResult<serde_json::Value> {
+        crate::attempt_evidence::export(&self.db, run, turn, call)
+    }
+
+    pub(crate) fn rejected(&self, capture: &Capture) -> EngineResult<()> {
+        capture.persist(&self.db, None)
+    }
+
+    pub(crate) fn denied(
+        &mut self,
         proposal: &OperationProposal,
         charge: i64,
         code: &str,
+        capture: Option<&Capture>,
     ) -> EngineResult<()> {
-        insert(&self.db, proposal, charge, "denied", Some(code))?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = insert(&tx, proposal, charge, "denied", Some(code))?;
+        if let Some(c) = capture {
+            c.persist(&tx, Some(id))?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -233,6 +262,7 @@ impl OperationLedger {
         charge: i64,
         downstream: Option<&Downstream>,
         retry_of: Option<i64>,
+        capture: Option<&Capture>,
     ) -> EngineResult<i64> {
         let service = downstream.map(|d| d.service.as_str());
         let keyed = downstream.is_some_and(|d| d.idempotency == Idempotency::OperationKey);
@@ -273,7 +303,10 @@ impl OperationLedger {
             _ => return Err(EngineError::RetryRejected),
         };
         if charge > balance(&tx)? {
-            insert(&tx, proposal, charge, "cancelled", None)?;
+            let id = insert(&tx, proposal, charge, "cancelled", None)?;
+            if let Some(c) = capture {
+                c.persist(&tx, Some(id))?;
+            }
             tx.commit()?;
             return Err(EngineError::InsufficientBudget);
         }
@@ -283,14 +316,27 @@ impl OperationLedger {
             params![proposal.operation_id(),proposal.proposal_hash(),charge,service,keyed,limit,call_no],
         )?;
         let id = tx.last_insert_rowid();
+        if let Some(c) = capture {
+            c.persist(&tx, Some(id))?;
+        }
         tx.commit()?;
         Ok(id)
     }
 
     pub(crate) fn transition(&self, id: i64, from: &str, to: &str) -> EngineResult<()> {
+        self.commit_state(id, from, to, None)
+    }
+
+    pub(crate) fn commit_state(
+        &self,
+        id: i64,
+        from: &str,
+        to: &str,
+        result_hash: Option<&str>,
+    ) -> EngineResult<()> {
         let changed = self.db.execute(
-            "UPDATE attempts SET state=?3 WHERE id=?1 AND state=?2",
-            params![id, from, to],
+            "UPDATE attempts SET state=?3,result_hash=?4 WHERE id=?1 AND state=?2",
+            params![id, from, to, result_hash],
         )?;
         if changed != 1 {
             return Err(EngineError::LedgerStateMismatch);
@@ -435,6 +481,34 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
         Arc,
     };
+
+    #[test]
+    fn v2_upgrade_never_backfills_evidence_or_reopens_an_existing_claim() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        let scope = format!("sha256:{}", "4".repeat(64));
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(include_str!("ledger.sql")).unwrap();
+        old.execute_batch(include_str!("ledger_v2.sql")).unwrap();
+        old.execute("INSERT INTO config VALUES(1,?1,10)", [&scope])
+            .unwrap();
+        old.execute("INSERT INTO attempts(operation_id,proposal_hash,charge,state,service,keyed,max_calls) VALUES(?1,?1,4,'unknown','inventory',1,2)",[&scope]).unwrap();
+        drop(old);
+        let mut db = OperationLedger::open(&path, &scope, 10).unwrap();
+        assert_eq!(
+            db.db
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
+        assert!(db.attempt_evidence("run-1", 1, "call-1").is_err());
+        assert_eq!(db.recover_quiescent().unwrap(), 0);
+        assert_eq!(db.available().unwrap(), 6);
+        assert_eq!(
+            db.attempts(&scope).unwrap()[0].states.last().unwrap(),
+            "unknown"
+        );
+    }
 
     #[test]
     fn migration_preserves_pending_v1_claims_and_contention_stops_before_dispatch() {

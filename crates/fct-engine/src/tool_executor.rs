@@ -6,10 +6,13 @@
 
 use crate::call_guard::{evaluate_call, CallDecision};
 use crate::errors::{EngineError, EngineResult};
-#[cfg(not(target_family = "wasm"))]
-use crate::ledger::{ConfirmedOutcome, Downstream, Idempotency, OperationLedger};
 use crate::operation::{OperationClaims, OperationContext, OperationProposal};
 use crate::r_dag::ExecutionGuardDecision;
+#[cfg(not(target_family = "wasm"))]
+use crate::{
+    ledger::{ConfirmedOutcome, Downstream, Idempotency, OperationLedger},
+    AttemptRecording,
+};
 #[cfg(test)]
 use fct_ast::FACET_VERSION;
 use fct_ast::{FunctionSignature, OrderedMap, ValueNode};
@@ -96,6 +99,7 @@ pub struct ReservedOperation<'a> {
     ledger: &'a OperationLedger,
     id: i64,
     proposal: OperationProposal,
+    recording: bool,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -126,11 +130,20 @@ impl ReservedOperation<'_> {
             Ok(value) => confirm(&self.proposal, value),
             Err(_) => None,
         };
+        let result_hash = match (&result, outcome) {
+            (Ok(tool), Some(ConfirmedOutcome::Succeeded)) if self.recording => Some(
+                value_node_to_json(&tool.result)
+                    .and_then(|v| crate::evidence::digest(&v))
+                    .map_err(|_| EngineError::LedgerOutcomeUnknown)?,
+            ),
+            _ => None,
+        };
         self.ledger
-            .transition(
+            .commit_state(
                 self.id,
                 "dispatching",
                 outcome.map_or("unknown", ConfirmedOutcome::state),
+                result_hash.as_deref(),
             )
             .map_err(|_| EngineError::LedgerOutcomeUnknown)?;
         let result = result?;
@@ -257,8 +270,10 @@ impl ToolExecutor {
     where
         F: Fn(&ToolInvocation, Option<&str>) -> EngineResult<ValueNode> + Send + Sync + 'static,
     {
-        if self.edition != fct_ast::Edition::Preview
-            || self.contract(&name).is_none()
+        if !matches!(
+            self.edition,
+            fct_ast::Edition::Alpha5 | fct_ast::Edition::Preview
+        ) || self.contract(&name).is_none()
             || downstream.service.trim().is_empty()
             || downstream.limit() == 0
         {
@@ -465,7 +480,11 @@ impl ToolExecutor {
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<ToolResult> {
         let contract = self.operation_contract(&invocation)?;
-        if self.edition != fct_ast::Edition::Preview || contract.effect() != "read" {
+        if !matches!(
+            self.edition,
+            fct_ast::Edition::Alpha5 | fct_ast::Edition::Preview
+        ) || contract.effect() != "read"
+        {
             return Err(EngineError::InvalidOperationContext);
         }
         self.authorize_operation(&invocation, context, contract, record)?;
@@ -483,7 +502,7 @@ impl ToolExecutor {
         charge: i64,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<ReservedOperation<'a>> {
-        self.reserve_attempt(invocation, context, ledger, charge, None, record)
+        self.reserve_attempt(invocation, context, ledger, charge, None, None, record)
     }
 
     /// Only after authoritative confirmation of no effect. No automatic redelivery.
@@ -497,7 +516,10 @@ impl ToolExecutor {
         failed_attempt: i64,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<ReservedOperation<'a>> {
-        if self.edition != fct_ast::Edition::Preview {
+        if !matches!(
+            self.edition,
+            fct_ast::Edition::Alpha5 | fct_ast::Edition::Preview
+        ) {
             return Err(EngineError::InvalidOperationContext);
         }
         self.reserve_attempt(
@@ -506,11 +528,41 @@ impl ToolExecutor {
             ledger,
             charge,
             Some(failed_attempt),
+            None,
+            record,
+        )
+    }
+
+    /// Opt in to §13.10 for a correlated call (including an explicit retry).
+    /// The host verifies turn completeness and snapshot authority first.
+    #[cfg(not(target_family = "wasm"))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn reserve_recorded<'a>(
+        &'a self,
+        invocation: ToolInvocation,
+        context: &OperationContext<'_>,
+        ledger: &'a mut OperationLedger,
+        charge: i64,
+        retry_of: Option<i64>,
+        recording: &AttemptRecording<'_>,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
+    ) -> EngineResult<ReservedOperation<'a>> {
+        if self.edition != fct_ast::Edition::Preview || context.mode != crate::ExecutionMode::Exec {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        self.reserve_attempt(
+            invocation,
+            context,
+            ledger,
+            charge,
+            retry_of,
+            Some(recording),
             record,
         )
     }
 
     #[cfg(not(target_family = "wasm"))]
+    #[allow(clippy::too_many_arguments)]
     fn reserve_attempt<'a>(
         &'a self,
         invocation: ToolInvocation,
@@ -518,11 +570,12 @@ impl ToolExecutor {
         ledger: &'a mut OperationLedger,
         charge: i64,
         retry_of: Option<i64>,
+        recording: Option<&AttemptRecording<'_>>,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<ReservedOperation<'a>> {
         if !matches!(
             self.edition,
-            fct_ast::Edition::Alpha4 | fct_ast::Edition::Preview
+            fct_ast::Edition::Alpha4 | fct_ast::Edition::Alpha5 | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
         }
@@ -535,15 +588,40 @@ impl ToolExecutor {
                 name: invocation.tool_name,
             });
         }
-        let proposal = self.propose_operation(&invocation, context)?;
-        match self.authorize_operation(&invocation, context, contract, record) {
+        let mut capture = recording
+            .map(|r| r.prepare(context, contract, invocation.invocation_id.as_deref()))
+            .transpose()?;
+        let proposal = match self.propose_operation(&invocation, context) {
+            Err(e @ EngineError::InvalidArguments { .. }) => {
+                if let Some(c) = &capture {
+                    ledger.rejected(c)?;
+                }
+                return Err(e);
+            }
+            other => other?,
+        };
+        let mut recorded = false;
+        let decision = self.authorize_operation(&invocation, context, contract, |decision| {
+            record(decision)?;
+            if let Some(c) = &mut capture {
+                c.bind(&proposal, decision)?;
+            }
+            recorded = true;
+            Ok(())
+        });
+        match decision {
             Ok(_) => {}
             Err(e @ EngineError::PolicyDenied { .. }) => {
-                ledger.denied(&proposal, charge, "F454")?;
+                ledger.denied(&proposal, charge, "F454", capture.as_ref())?;
                 return Err(e);
             }
             Err(e @ EngineError::GuardUndecidable { .. }) => {
-                ledger.denied(&proposal, charge, "F455")?;
+                ledger.denied(
+                    &proposal,
+                    charge,
+                    "F455",
+                    capture.as_ref().filter(|_| recorded),
+                )?;
                 return Err(e);
             }
             Err(e) => return Err(e),
@@ -552,20 +630,24 @@ impl ToolExecutor {
             Some(Handler::Durable(downstream, _)) => Some(downstream),
             _ => None,
         };
-        let id = ledger.reserve(&proposal, charge, downstream, retry_of)?;
+        let id = ledger.reserve(&proposal, charge, downstream, retry_of, capture.as_ref())?;
         Ok(ReservedOperation {
             executor: self,
             invocation,
             ledger,
             id,
             proposal,
+            recording: capture.is_some(),
         })
     }
 
     fn operation_contract(&self, invocation: &ToolInvocation) -> EngineResult<&ToolContract> {
         if !matches!(
             self.edition,
-            fct_ast::Edition::Alpha3 | fct_ast::Edition::Alpha4 | fct_ast::Edition::Preview
+            fct_ast::Edition::Alpha3
+                | fct_ast::Edition::Alpha4
+                | fct_ast::Edition::Alpha5
+                | fct_ast::Edition::Preview
         ) {
             return Err(EngineError::InvalidOperationContext);
         }

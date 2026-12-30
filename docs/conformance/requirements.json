@@ -71,11 +71,11 @@
       "text": "A host MAY include a secondary legacy code in auxiliary diagnostics, but the primary error identifier MUST be namespaced."
     },
     {
-      "id": "b1b00358d65cf07b",
+      "id": "248f8832aa49f393",
       "section": "2.3",
       "section_title": "Edition selection (Normative)",
       "strength": "MUST",
-      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.5\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"`, `\"2.2.0-alpha.3\"` and `\"2.2.0-alpha.4\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
+      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.6\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"`, `\"2.2.0-alpha.3\"`, `\"2.2.0-alpha.4\"` and `\"2.2.0-alpha.5\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
     },
     {
       "id": "2050ef539e91b275",
@@ -855,6 +855,34 @@
       "text": "Workers sharing a scope MUST serialize the predecessor check, claim and aggregate budget reservation as one atomic decision. At most one dispatched successor can consume a given failure. Contention without a committed reservation or dispatch transition stops before handler entry; uncertainty after entry follows §13.8. Only a trusted registered read effect may use a guarded read-only path outside mutation accounting. A zero charge does not make a mutation a read."
     },
     {
+      "id": "c8d8d3f8b0e55a72",
+      "section": "13.10",
+      "section_title": "Attempt evidence and offline replay (Normative when used)",
+      "strength": "MUST",
+      "text": "The optional Hypervisor exec attempt profile MUST emit a separate closed JCS object `{version:\"facet.evidence/3\", metadata, guard, provenance}` per correlated call. It does not change Appendix F or upgrade older records. Use H from §13.7. Metadata contains exactly:"
+    },
+    {
+      "id": "5604a452bdf399c7",
+      "section": "13.10",
+      "section_title": "Attempt evidence and offline replay (Normative when used)",
+      "strength": "MUST",
+      "text": "An emitter MUST bind the actual typed call, committed guard and ordered lifecycle before reporting an outcome. For invalid arguments to a known contract, guard is null and the sole event is `rejected` with validation \"invalid\". Otherwise guard is one local §F.3 tool_call decision with seq 1, declared effect, and required error_code (null for allow; F454 or F455 for denial). Sequence numbers in the separate Appendix F log are unchanged. A recorder failure is not evidence of a committed decision."
+    },
+    {
+      "id": "7d58bb95c1fd6089",
+      "section": "13.10",
+      "section_title": "Attempt evidence and offline replay (Normative when used)",
+      "strength": "MUST",
+      "text": "The verifier MUST check the exact fields, operation identity, edition, guard agreement, transitions, sequence and chain, including incomplete prefixes. Use Appendix F.4 provenance shape, with H0 = H({domain:\"facet.evidence/3\",metadata,guard}) and Hi = H({prev:H(i-1),event:Ei}). Compare independently supplied anchors when available. Chain consistency alone authenticates neither the producer nor completeness."
+    },
+    {
+      "id": "fc349bec095c2242",
+      "section": "13.10",
+      "section_title": "Attempt evidence and offline replay (Normative when used)",
+      "strength": "MUST",
+      "text": "Offline replay MUST require a matching independently retained head and expected snapshot hash, verify the entire receipt and project only recorded decisions and outcomes. A succeeded event additionally requires a separate recorded JSON result matching result_hash. Reject an extra result in every other state. Never execute a handler, perform network I/O, access a live ledger, retry, settle, or infer a result from a reconciliation. Recovery is a distinct host action under §§13.8–13.9."
+    },
+    {
       "id": "efcede82f2a66d10",
       "section": "14.1",
       "section_title": "`@vars` (Normative)",
@@ -939,11 +967,11 @@
       "text": "Any dependency cycle MUST raise `F505`."
     },
     {
-      "id": "f70d38be96511a76",
+      "id": "5fbf0f7909279d6e",
       "section": "14.8",
       "section_title": "Variable path traversal (Normative)",
       "strength": "MUST",
-      "text": "list indexing is not standardized in v2.2.0-alpha.5; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
+      "text": "list indexing is not standardized in v2.2.0-alpha.6; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
     },
     {
       "id": "0534e54f2886bf3f",
@@ -1464,11 +1492,11 @@
       "text": "Phase 5 MUST produce a provider-agnostic Canonical JSON object with:"
     },
     {
-      "id": "6138e395d79f695a",
+      "id": "e3c20d2a5c0bf01c",
       "section": "18.1",
       "section_title": "Canonical JSON model (Normative)",
       "strength": "MUST",
-      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.5. MUST be incremented by the FACET standard if policy semantics change in a future version."
+      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.6. MUST be incremented by the FACET standard if policy semantics change in a future version."
     },
     {
       "id": "ff2962f25dcd294b",

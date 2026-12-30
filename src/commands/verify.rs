@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 const RECEIPT: &str = "facet.evidence/2";
+const ATTEMPT: &str = "facet.evidence/3";
 
 pub fn execute_verify(
     path: &Path,
@@ -27,13 +28,18 @@ pub fn execute_verify(
             );
             (format, head, None)
         }
-        Some(version) if version == RECEIPT => {
+        Some(version) if version == RECEIPT || version == ATTEMPT => {
             ensure!(
                 context.is_none() || context == Some(("hypervisor", "exec")),
                 "receipt context mismatch"
             );
-            let (head, state) = receipt(&artifact)?;
-            (RECEIPT.to_string(), head, Some(state))
+            if version == ATTEMPT {
+                let (head, state) = attempt(&artifact)?;
+                (ATTEMPT.to_string(), head, Some(state))
+            } else {
+                let (head, state) = receipt(&artifact)?;
+                (RECEIPT.to_string(), head, Some(state))
+            }
         }
         _ => bail!("unsupported evidence version"),
     };
@@ -137,64 +143,197 @@ fn legacy(v: &Value, profile: &str, mode: &str) -> Result<String> {
     seed["mode"] = mode.into();
     let (head, events) = chain(&v["provenance"], &seed)?;
     for e in events {
-        // run/agent omit absent error_code; @test historically emits null.
-        let mut keys = vec![
-            "seq",
-            "op",
-            "name",
-            "effect_class",
-            "mode",
-            "decision",
-            "policy_rule_id",
-            "input_hash",
-        ];
-        if e.get("error_code").is_some() {
-            keys.push("error_code");
-        }
-        fields(e, &keys)?;
-        ensure!(e["mode"] == mode, "guard mode mismatch");
-        let name = label(&e["name"])?;
-        ensure!(!name.chars().any(char::is_whitespace), "invalid guard name");
-        match e["op"].as_str() {
-            Some("tool_expose" | "tool_call") => {
-                ensure!(
-                    e["decision"] != "allowed" || !e["effect_class"].is_null(),
-                    "allowed tool requires an effect"
-                );
-                let identifier = |s: &str| {
-                    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                        && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-                };
-                ensure!(
-                    name.split_once('.')
-                        .is_some_and(|(a, b)| identifier(a) && identifier(b)),
-                    "invalid tool identifier"
-                );
-            }
-            Some("message_emit" | "lens_call") => {}
-            _ => bail!("unknown guard operation"),
-        }
-        ensure!(
-            e["effect_class"].is_null()
-                || e["effect_class"]
-                    .as_str()
-                    .is_some_and(fct_validator::is_valid_effect_class),
-            "invalid effect"
-        );
-        ensure!(
-            e["policy_rule_id"].is_null() || e["policy_rule_id"].is_string(),
-            "invalid rule ID"
-        );
-        match e["decision"].as_str() {
-            Some("allowed") if e["error_code"].is_null() => {}
-            Some("denied")
-                if e["error_code"].is_null()
-                    || matches!(e["error_code"].as_str(), Some("F454" | "F455" | "F801")) => {}
-            _ => bail!("invalid guard decision"),
-        }
-        hash(&e["input_hash"])?;
+        guard_event(e, mode)?;
     }
     Ok(head)
+}
+
+fn guard_event(e: &Value, mode: &str) -> Result<()> {
+    // run/agent omit absent error_code; @test historically emits null.
+    let mut keys = vec![
+        "seq",
+        "op",
+        "name",
+        "effect_class",
+        "mode",
+        "decision",
+        "policy_rule_id",
+        "input_hash",
+    ];
+    if e.get("error_code").is_some() {
+        keys.push("error_code");
+    }
+    fields(e, &keys)?;
+    ensure!(e["mode"] == mode, "guard mode mismatch");
+    let name = label(&e["name"])?;
+    ensure!(!name.chars().any(char::is_whitespace), "invalid guard name");
+    match e["op"].as_str() {
+        Some("tool_expose" | "tool_call") => {
+            ensure!(
+                e["decision"] != "allowed" || !e["effect_class"].is_null(),
+                "allowed tool requires an effect"
+            );
+            let identifier = |s: &str| {
+                s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            };
+            ensure!(
+                name.split_once('.')
+                    .is_some_and(|(a, b)| identifier(a) && identifier(b)),
+                "invalid tool identifier"
+            );
+        }
+        Some("message_emit" | "lens_call") => {}
+        _ => bail!("unknown guard operation"),
+    }
+    ensure!(
+        e["effect_class"].is_null()
+            || e["effect_class"]
+                .as_str()
+                .is_some_and(fct_validator::is_valid_effect_class),
+        "invalid effect"
+    );
+    ensure!(
+        e["policy_rule_id"].is_null() || e["policy_rule_id"].is_string(),
+        "invalid rule ID"
+    );
+    match e["decision"].as_str() {
+        Some("allowed") if e["error_code"].is_null() => {}
+        Some("denied")
+            if e["error_code"].is_null()
+                || matches!(e["error_code"].as_str(), Some("F454" | "F455" | "F801")) => {}
+        _ => bail!("invalid guard decision"),
+    }
+    hash(&e["input_hash"])
+}
+
+fn attempt(v: &Value) -> Result<(String, &str)> {
+    ensure!(v["version"] == ATTEMPT, "unsupported replay version");
+    fields(v, &["version", "metadata", "guard", "provenance"])?;
+    let m = &v["metadata"];
+    let guard = &v["guard"];
+    let hashes = [
+        "canonical_request_hash",
+        "provider_request_hash",
+        "provider_response_hash",
+        "snapshot_hash",
+        "operation_id",
+        "scope_hash",
+        "intent_hash",
+        "schema_hash",
+        "document_hash",
+    ];
+    let labels = [
+        "run_id",
+        "call_id",
+        "host_profile_id",
+        "provider_id",
+        "provider_version",
+    ];
+    let mut keys = vec![
+        "facet_version",
+        "profile",
+        "mode",
+        "turn",
+        "policy_version",
+        "policy_hash",
+        "proposal_hash",
+    ];
+    keys.extend(hashes);
+    keys.extend(labels);
+    fields(m, &keys)?;
+    ensure!(
+        m["facet_version"] == "2.2.0-alpha.6"
+            && m["policy_version"] == "1"
+            && m["profile"] == "hypervisor"
+            && m["mode"] == "exec",
+        "wrong attempt context"
+    );
+    ensure!(
+        matches!(m["turn"].as_u64(), Some(1..=9_007_199_254_740_991)),
+        "invalid turn"
+    );
+    for key in labels {
+        label(&m[key])?;
+    }
+    for key in hashes {
+        hash(&m[key])?;
+    }
+    if !m["policy_hash"].is_null() {
+        hash(&m["policy_hash"])?;
+    }
+    ensure!(
+        m["operation_id"]
+            == operation_id(
+                label(&m["scope_hash"])?,
+                label(&m["document_hash"])?,
+                label(&m["intent_hash"])?
+            )?,
+        "operation identity mismatch"
+    );
+    let (head, events) = chain(
+        &v["provenance"],
+        &json!({"domain":ATTEMPT,"metadata":m,"guard":guard}),
+    )?;
+    if guard.is_null() {
+        ensure!(
+            m["proposal_hash"].is_null()
+                && events == [json!({"seq":1,"state":"rejected","validation":"invalid"})],
+            "invalid rejection"
+        );
+        return Ok((head, "rejected"));
+    }
+    hash(&m["proposal_hash"])?;
+    guard_event(guard, "exec")?;
+    ensure!(
+        guard["seq"].as_u64() == Some(1)
+            && guard["op"] == "tool_call"
+            && !guard["effect_class"].is_null()
+            && guard.get("error_code").is_some()
+            && (guard["decision"] == "allowed"
+                || matches!(guard["error_code"].as_str(), Some("F454" | "F455"))),
+        "invalid attempt guard"
+    );
+    let state = lifecycle(events, guard, true)?;
+    Ok((head, state))
+}
+
+/// No executor, provider adapter, contract resolver or ledger is constructed.
+pub fn execute_replay(
+    path: &Path,
+    expected: &str,
+    snapshot: &str,
+    result: Option<&Path>,
+) -> Result<()> {
+    let artifact =
+        read_bounded_json(path).map_err(|_| anyhow::anyhow!("invalid attempt recording"))?;
+    let (head, state) = attempt(&artifact)?;
+    ensure!(expected == head, "expected head mismatch");
+    let m = &artifact["metadata"];
+    ensure!(m["snapshot_hash"] == snapshot, "snapshot mismatch");
+    let events = &artifact["provenance"]["events"];
+    let mut report = json!({"format":ATTEMPT,"head":head,"operation_id":m["operation_id"],
+        "run_id":m["run_id"],"turn":m["turn"],"call_id":m["call_id"],"decision":artifact["guard"]["decision"],
+        "recorded_state":state,"incomplete":matches!(state,"reserved"|"dispatching"),
+        "events":events,"execution_attested":false});
+    if state == "succeeded" {
+        let path = result.context("recorded success requires --result")?;
+        let value =
+            read_bounded_json(path).map_err(|_| anyhow::anyhow!("invalid recorded result"))?;
+        let last = events
+            .as_array()
+            .and_then(|e| e.last())
+            .context("missing outcome")?;
+        ensure!(
+            last["result_hash"] == execution_chain_head(&value, &[])?,
+            "result mismatch"
+        );
+        report["result"] = value;
+    } else {
+        ensure!(result.is_none(), "unexpected result for this state");
+    }
+    println!("{}", serde_json_canonicalizer::to_string(&report)?);
+    Ok(())
 }
 
 fn receipt(v: &Value) -> Result<(String, &str)> {
@@ -260,10 +399,10 @@ fn receipt(v: &Value) -> Result<(String, &str)> {
     )?;
     ensure!(m["operation_id"] == identity, "operation identity mismatch");
     let (head, events) = chain(&v["provenance"], &json!({"domain":RECEIPT,"metadata":m}))?;
-    Ok((head, lifecycle(events, last)?))
+    Ok((head, lifecycle(events, last, false)?))
 }
 
-fn lifecycle<'a>(events: &'a [Value], guard: &Value) -> Result<&'a str> {
+fn lifecycle<'a>(events: &'a [Value], guard: &Value, attempt_profile: bool) -> Result<&'a str> {
     let mut previous = "";
     for event in events {
         let state = label(&event["state"])?;
@@ -293,6 +432,12 @@ fn lifecycle<'a>(events: &'a [Value], guard: &Value) -> Result<&'a str> {
             ("dispatching", "unknown" | "failed_confirmed") => {
                 fields(event, &["seq", "state", "error_hash"])?;
                 hash(&event["error_hash"])?;
+                if attempt_profile {
+                    ensure!(
+                        event["error_hash"] == execution_chain_head(&json!({"state":state}), &[])?,
+                        "invalid outcome commitment"
+                    );
+                }
             }
             ("unknown", "reconciled") => {
                 fields(event, &["seq", "state", "outcome", "receipt_hash"])?;
@@ -310,10 +455,16 @@ fn lifecycle<'a>(events: &'a [Value], guard: &Value) -> Result<&'a str> {
         previous = state;
     }
     ensure!(
-        matches!(
-            previous,
-            "denied" | "cancelled" | "succeeded" | "failed_confirmed" | "unknown" | "reconciled"
-        ),
+        (attempt_profile && matches!(previous, "reserved" | "dispatching"))
+            || matches!(
+                previous,
+                "denied"
+                    | "cancelled"
+                    | "succeeded"
+                    | "failed_confirmed"
+                    | "unknown"
+                    | "reconciled"
+            ),
         "incomplete operation receipt"
     );
     Ok(previous)

@@ -1,4 +1,45 @@
 {
+  "c8d8d3f8b0e55a72": {
+    "tests": [
+      "attempt_replay_tests::documented_attempt_is_the_canonical_native_export",
+      "attempt_replay_tests::capture_conflicts_and_recorder_errors_cannot_dispatch_or_replace_history",
+      "attempt_replay_tests::guard_undecidable_and_retry_remain_distinct_recordings"
+    ],
+    "positive": "attempt_replay_tests::documented_attempt_is_the_canonical_native_export",
+    "negative": "attempt_replay_tests::capture_conflicts_and_recorder_errors_cannot_dispatch_or_replace_history",
+    "note": "Compare the canonical exported receipt to the documented fixture and reject invalid correlation or capture overwrite. Check distinct retry attempts."
+  },
+  "5604a452bdf399c7": {
+    "tests": [
+      "attempt_replay_tests::native_prefixes_match_rfc_heads_and_verify_without_synthesizing_outcomes",
+      "attempt_replay_tests::capture_conflicts_and_recorder_errors_cannot_dispatch_or_replace_history",
+      "attempt_replay_tests::guard_undecidable_and_retry_remain_distinct_recordings",
+      "attempt_replay_tests::interrupted_dispatch_replays_only_the_prefix_then_recovery_marks_unknown"
+    ],
+    "positive": "attempt_replay_tests::native_prefixes_match_rfc_heads_and_verify_without_synthesizing_outcomes",
+    "negative": "attempt_replay_tests::capture_conflicts_and_recorder_errors_cannot_dispatch_or_replace_history",
+    "note": "Bind actual guard decisions to committed outcomes; no fabricated guard for invalid arguments or receipt on recorder failure. Observe interrupted dispatch."
+  },
+  "7d58bb95c1fd6089": {
+    "tests": [
+      "attempt_replay_tests::native_prefixes_match_rfc_heads_and_verify_without_synthesizing_outcomes",
+      "attempt_replay_tests::recomputed_heads_do_not_excuse_invalid_lifecycle_or_identity",
+      "attempt_replay_tests::interrupted_dispatch_replays_only_the_prefix_then_recovery_marks_unknown"
+    ],
+    "positive": "attempt_replay_tests::native_prefixes_match_rfc_heads_and_verify_without_synthesizing_outcomes",
+    "negative": "attempt_replay_tests::recomputed_heads_do_not_excuse_invalid_lifecycle_or_identity",
+    "note": "Check all eight RFC 0012 golden heads including a killed worker; reject invalid lifecycle and identity even after recomputing the head."
+  },
+  "fc349bec095c2242": {
+    "tests": [
+      "attempt_replay_tests::replay_is_anchored_deterministic_and_never_dispatches",
+      "attempt_replay_tests::replay_rejects_wrong_state_head_and_result_including_missing_and_extra",
+      "attempt_replay_tests::interrupted_dispatch_replays_only_the_prefix_then_recovery_marks_unknown"
+    ],
+    "positive": "attempt_replay_tests::replay_is_anchored_deterministic_and_never_dispatches",
+    "negative": "attempt_replay_tests::replay_rejects_wrong_state_head_and_result_including_missing_and_extra",
+    "note": "Replay without tool or ledger access; require independent head, snapshot and matching result only on success. Verify the live store is unchanged."
+  },
   "076d94375911f605": {
     "tests": [
       "operation_retry_tests::rfc_0011_restarts_query_or_stop_and_retry_only_confirmed_failures",
@@ -1014,7 +1055,7 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "6138e395d79f695a": {
+  "e3c20d2a5c0bf01c": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
@@ -1022,7 +1063,7 @@
     ],
     "note": "Pin policy_version to string 1 for all supported editions and verify consistency between canonical metadata and evidence."
   },
-  "b1b00358d65cf07b": {
+  "248f8832aa49f393": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"

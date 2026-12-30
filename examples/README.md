@@ -4,6 +4,10 @@ This directory contains runnable FACET examples aligned with the v2.1.3 producti
 
 Primary suite: `examples/spec/` (ordered from simple to complex).
 
+Separate preview fixture: [attempt receipt](replay/attempt.json) and
+[sanitized result](replay/result.json) for the [offline replay walkthrough](../docs/06-cli.md#offline-replay).
+These are not FACET 2.1.3 language examples.
+
 ## Quick Start
 
 ```bash

@@ -5,8 +5,8 @@ title: CLI Reference
 
 # 06. CLI Reference (`facet-fct`)
 
-Review build: **fct 0.2.0-alpha.5**. The default language is **FACET 2.1.3**.
-The [2.2.0-alpha.5 preview](04-type-system.html#preview-constrained-interfaces)
+Review build: **fct 0.2.0-alpha.6**. The default language is **FACET 2.1.3**.
+The [2.2.0-alpha.6 preview](04-type-system.html#preview-constrained-interfaces)
 is selected in the entry document, not with a CLI flag. The tracked-call (§13.7) and native ledger (§§13.8–13.9) APIs are for Rust hosts. Selecting the edition does not give separate CLI invocations a shared operation store.
 
 ## Install from the default branch
@@ -28,7 +28,7 @@ alias fct=facet-fct
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
   --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.5
+# fct 0.2.0-alpha.6
 ```
 
 Use the full path above instead of `facet-fct` to test the preview without
@@ -49,6 +49,7 @@ Commands:
 - `test` — run `@test` blocks
 - [`agent`](19-agent-loop.md) replays recorded turns with synthetic handlers
 - `verify` checks a recorded artifact offline (review build only)
+- [`replay`](#offline-replay) reads one anchored attempt without dispatch (review build only)
 - `codegen` — generate SDK from interfaces
 
 ## `build`
@@ -166,6 +167,41 @@ valid report of an uncertain outcome, not permission to retry. Legacy
 artifacts return `recorded_state: null`. The reviewed agent still emits
 Appendix F only. Run `cargo test --test artifact_verify_tests` for golden
 and negative examples of both formats.
+
+## Offline replay
+
+The review build reads **one** `facet.evidence/3` receipt (FACET 2.2.0-alpha.6 §13.10).
+Use `verify` to check its structure and chain. Use `replay` to recover the recorded
+decision, events and, for a confirmed success, the matching recorded result.
+Unlike `agent`, neither command executes handlers. Neither command recovers a live store.
+
+From the review repository root, try the sanitized stock reservation:
+
+```bash
+cargo build --locked --release --bin facet-fct
+bin=./target/release/facet-fct
+"$bin" verify --artifact examples/replay/attempt.json
+"$bin" replay --artifact examples/replay/attempt.json \
+  --expected-head sha256:27785d0be8b91fa5c59417ff46c8639afd4eb5923e1d8b894283e9c8d37e74c6 \
+  --expected-snapshot sha256:d4ee5cc99591b36423afe51bf9243f28d208c0dce949f36c33a888f17b67061e \
+  --result examples/replay/result.json
+```
+
+Expect `"decision":"allowed"`, `"recorded_state":"succeeded"` and
+`"result":"reserved"`. The result file contains one JSON value, not an envelope.
+Treat stdout like that input: a successful replay prints the supplied value.
+
+- In your own system, retain the head and expected snapshot digest separately.
+  The public example values are test expectations, not trust anchors for real calls.
+  Copying the head from an untrusted receipt does not authenticate it.
+- Supply `--result` **only** for `succeeded`, including a file containing
+  JSON `null` if that was the actual result. Missing, extra and mismatched
+  results fail before emitting a report. The ledger does not retain raw results.
+- `reserved` and `dispatching` are incomplete prefixes. `unknown` is an
+  uncertain effect. `reconciled` describes the receipt, not a reconstructed
+  response. None authorizes a retry.
+- See the [native recording API](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/docs/conformance/offline-review.md#attempt-evidence).
+  This command does not accept a conversation, a database or legacy guard-only artifacts.
 
 ## Common workflows
 

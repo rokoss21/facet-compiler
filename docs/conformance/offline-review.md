@@ -28,26 +28,25 @@ an OS sandbox. The following are required controls, not all implemented.
 | Incomplete or failed answer | Decode the entire recorded turn before considering dispatch. | ADP-01/02: both recorded profiles reject a broken second call or failing terminal status, including a plausible payment request. Not a live or streaming test. |
 | Timeout or missing acknowledgement | Stop; distinguish known denial from an unknown result and reconcile before retry. | ADP-06 retains earlier guard events on exhausted recordings. The native ledger holds uncertain charges across restart. The agent CLI does not emit durable lifecycle receipts. |
 | Concurrent state change | Reserve integer minor units atomically against the trusted snapshot. | GUARD-05 / STATE: race two otherwise valid requests against one remaining balance; at most one reservation may commit. The native ledger serializes reservations. The trusted snapshot and concurrent payment matrix are separate work. |
-| Replay or modified evidence | Bind stable business identity to operation state. Verify sequence and chain before replay, without invoking real handlers. | EVID-01/04: offline `verify` checks Appendix F and draft operation receipts, optionally against a retained head. Verification alone never dispatches, writes ledger state or authenticates a signature. |
+| Replay or modified evidence | Bind stable business identity to operation state. Verify sequence and chain before replay, without invoking real handlers. | EVID-01/02/04: offline `verify` checks Appendix F, draft receipts and §13.10. `replay` requires the new format and two external anchors. Verification alone never dispatches, writes ledger state or authenticates a signature. |
 | Cross-tenant reuse | Scope registry, grants, state, operation keys and evidence access to the authenticated tenant. | GUARD-04: reject a swapped tenant or stale snapshot before dispatch. No multi-tenant guarantee. |
 
 ## Version decision
 
-The [current pin](edition.json) pairs **fct 0.2.0-alpha.5** with
-[FACET 2.2.0-alpha.5](https://github.com/rokoss21/facet-standard/blob/2d62d534236a8b6b5018dd7551553998490271df/SPECIFICATION.md). This is a review build, not an RC or production release.
+The [current pin](edition.json) pairs **fct 0.2.0-alpha.6** with
+[FACET 2.2.0-alpha.6](https://github.com/rokoss21/facet-standard/blob/d790022dd9c00e519a14be205559f95a41c8d151/SPECIFICATION.md). This is a review build, not an RC or production release.
 The selector and constrained signatures add syntax; they cannot be a
 silent 2.1.3 patch. Dropping the selector does not translate a constrained
 signature to a legacy one. Remove the new syntax too or expect F452.
 
-The alpha.1, alpha.2, alpha.3 and alpha.4 selectors remain valid. Alpha.2 specifies the distinction
+The alpha.1, alpha.2, alpha.3, alpha.4 and alpha.5 selectors remain valid. Alpha.2 specifies the distinction
 between a returned value and a tool error, including what to report after
 an unconfirmed outcome (§13.6). The [RFC 0008 corpus](../../tests/fixtures/tool_outcomes.json)
 runs through the [offline agent tests](../../tests/agent_loop_tests.rs).
 The review implementation does not synthesize a successful null on any edition.
 
 Unversioned contracts still target 2.1.3. Keep historical artifacts and
-version-separated caches. Policy version stays `"1"`: trusted predicates,
-continuation and lifecycle receipts have not become normative by this change.
+version-separated caches. Policy version stays `"1"`: the optional §13.10 recording profile adds no new policy rules or guard decisions.
 The independent Python Core implements edition selection, not tool execution.
 Test both compilers with `python3 conformance/second_impl/check_editions.py ./target/release/facet-fct`.
 The [RFC 0007 vectors](../../tests/fixtures/interface_constraints.json) and
@@ -244,14 +243,49 @@ checks the registered read effect and the guard without claiming mutation funds.
 The host must ensure that the implementation actually is read-only.
 
 **Storage upgrade:** stop old workers and back up the store first. On opening
-a matching v1 store the new engine upgrades it transactionally to v2. Old
-claims stay single-shot. Do not mix binaries or switch the document version
+a matching v1 or v2 store this engine upgrades it transactionally to v3.
+Existing bindings are retained. V1 claims stay single-shot; no provider evidence is backfilled. Do not mix binaries or switch the document version
 of an outstanding intent: the document hash participates in the key.
 
 Run `cargo test --locked --offline --test operation_retry_tests` for
 [the synthetic host and worker races](../../tests/operation_retry_tests.rs)
 using [RFC 0011 vectors](../../tests/fixtures/operation_retry.json).
 These checks do not certify a live service or a distributed database.
+
+## Attempt evidence
+
+**Native Rust hosts, §13.10, FACET 2.2.0-alpha.6 only.** This is a separate
+opt-in receipt, not a new field in §18 or a rewrite of Appendix F.
+See [RFC 0012](https://github.com/rokoss21/facet-standard/tree/d790022dd9c00e519a14be205559f95a41c8d151/rfcs/0012-offline-replay)
+and [the working host tests](../../tests/attempt_replay_tests.rs).
+
+1. Validate the complete turn. The host authenticates the current state and
+   supplies `AttemptRecording` with its verified JSON snapshot, canonical
+   request, native request, decoded provider response, run, turn, provider
+   ID and version. Bind the actual call ID to `ToolInvocation.invocation_id`.
+   Supply opaque identifiers. Never include credentials in any example.
+2. Instead of ordinary reservation, call
+   `reserve_recorded(invocation, &ctx, &mut db, charge, retry_of, &recording, record)`.
+   Use `None` for the first dispatch. A retry needs the failed predecessor ID
+   and **new** correlation under §13.9. The recorder must commit the guard
+   before returning success. Dispatch or cancel the ticket as above.
+3. Read `db.attempt_evidence(run_id, turn, call_id)` for the last committed
+   prefix. Serialize it with `serde_json_canonicalizer::to_vec`. Persist its
+   head independently. Store any sanitized replay result separately by explicit
+   choice. The receipt contains commitments, not the original payloads.
+4. Use [offline replay](../06-cli.md#offline-replay). Do not construct a tool
+   executor to replay. Only the host's separate quiescent recovery can advance
+   an interrupted operation. Export the new prefix under a new anchor.
+
+An invalid argument for a registered call records `rejected` with no guard.
+A committed deny records its actual code. No grant is fabricated when the
+recorder fails. Duplicate claims, invalid correlation, unknown tools and
+unavailable stores do not produce a new attempt receipt. This is not a full
+run log: provider transport errors before a correlated call and automatic
+terminal report delivery are outside this API. Result digests bind validated
+JSON. Error digests distinguish outcome categories, not secret exception text.
+Snapshot verification and credential handling are host responsibilities.
+A consistent chain is not a signature. Avoid disclosing low-entropy commitments.
 
 ## RFC 0003: offline guard-context experiment
 

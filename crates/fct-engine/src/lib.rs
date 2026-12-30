@@ -75,9 +75,13 @@
 // MODULE DECLARATIONS
 // ============================================================================
 
+#[cfg(not(target_family = "wasm"))]
+mod attempt_evidence;
 mod box_model;
 mod call_guard;
 mod errors;
+#[cfg(not(target_family = "wasm"))]
+pub use attempt_evidence::AttemptRecording;
 mod evidence;
 #[cfg(not(target_family = "wasm"))]
 mod ledger;

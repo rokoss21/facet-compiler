@@ -25,7 +25,7 @@ pub mod verify;
 /// Main CLI structure using clap for argument parsing
 #[derive(Parser)]
 #[command(name = "fct")]
-#[command(about = "FACET compiler: 2.1.3 by default, 2.2.0-alpha.5, alpha.4, alpha.3, alpha.2 or alpha.1 by explicit @meta.facet_version", long_about = None)]
+#[command(about = "FACET compiler: 2.1.3 by default, 2.2.0-alpha.6, alpha.5, alpha.4, alpha.3, alpha.2 or alpha.1 by explicit @meta.facet_version", long_about = None)]
 #[command(version)]
 pub struct Cli {
     /// Enable verbose output
@@ -151,9 +151,24 @@ pub enum Commands {
         exec: bool,
     },
 
+    /// Replay a recorded attempt without a provider, tool or ledger
+    Replay {
+        #[arg(long)]
+        artifact: PathBuf,
+        /// Independently retained receipt head
+        #[arg(long)]
+        expected_head: String,
+        /// Expected digest of the verified state snapshot
+        #[arg(long)]
+        expected_snapshot: String,
+        /// Sanitized recorded JSON value (only for a successful result)
+        #[arg(long)]
+        result: Option<PathBuf>,
+    },
+
     /// Check an offline evidence chain, not its signature or actual execution
     Verify {
-        /// Appendix F artifact or a draft facet.evidence/2 receipt
+        /// Appendix F artifact or facet.evidence/2 or /3 receipt
         #[arg(long)]
         artifact: PathBuf,
 

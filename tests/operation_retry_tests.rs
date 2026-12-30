@@ -51,7 +51,7 @@ fn service(name: &str, keyed: bool, limit: u32) -> Downstream {
 type Calls = Arc<Mutex<Vec<Option<String>>>>;
 
 fn executor(v: &Value, config: Downstream, calls: &Calls) -> ToolExecutor {
-    let mut exec = ToolExecutor::for_edition(Edition::Preview);
+    let mut exec = ToolExecutor::for_edition(Edition::Alpha5);
     exec.register_contract(
         typed::contract(v["retry"]["source"].as_str().unwrap()),
         String::new(),
@@ -369,7 +369,7 @@ fn read_path_checks_effect_and_guard_and_durable_handlers_need_a_reservation() {
         Err(EngineError::InvalidOperationContext)
     ));
     assert!(calls.lock().unwrap().is_empty());
-    let mut read = ToolExecutor::for_edition(Edition::Preview);
+    let mut read = ToolExecutor::for_edition(Edition::Alpha5);
     let source = v["retry"]["source"]
         .as_str()
         .unwrap()

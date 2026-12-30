@@ -24,6 +24,17 @@ fn main() -> anyhow::Result<()> {
 
     // Execute command
     match cli.command {
+        Commands::Replay {
+            artifact,
+            expected_head,
+            expected_snapshot,
+            result,
+        } => commands::verify::execute_replay(
+            &artifact,
+            &expected_head,
+            &expected_snapshot,
+            result.as_deref(),
+        ),
         Commands::Verify {
             artifact,
             profile,
