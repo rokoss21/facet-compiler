@@ -18,6 +18,22 @@ fn both_dialects_match_the_matrix_and_preserve_unknown_attempts() {
     let dir = tmp.path().join("evidence");
     assert_eq!(demo::run(Some(&dir)).unwrap(), 16);
     let rows = read(&dir, "summary.json");
+    let mut metrics = read(&dir, "metrics.json");
+    for (key, expected) in [("compile_us", 32), ("guard_us", 32)] {
+        let h = metrics.as_object_mut().unwrap().remove(key).unwrap();
+        let buckets = ["le_100", "le_1000", "le_10000", "count"].map(|k| h[k].as_u64().unwrap());
+        assert_eq!(h.as_object().unwrap().len(), buckets.len());
+        assert!(buckets.is_sorted());
+        assert_eq!(buckets[3], expected);
+    }
+    // Exact allowlist: no case names, arguments, identifiers or digests.
+    assert_eq!(
+        metrics,
+        json!({
+            "attempted": 40, "validated": 32, "allowed": 20, "denied": 8, "undecidable": 4,
+            "dispatch_count": 14, "unknown": 8, "reconciled": 0, "succeeded": 6
+        })
+    );
     let cases: std::collections::HashSet<_> = rows
         .as_array()
         .unwrap()

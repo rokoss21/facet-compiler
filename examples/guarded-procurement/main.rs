@@ -1,4 +1,6 @@
 //! Offline only. The adapter owns wire parsing; the host owns authorization.
+mod metrics;
+use self::metrics::Metrics;
 use anyhow::{ensure, Result};
 use fct_adapter::{decode_json, AnthropicMessagesAdapter, OpenAiCompatAdapter, ProviderAdapter};
 use fct_ast::{BodyNode, FacetNode, ScalarValue, ValueNode};
@@ -11,12 +13,14 @@ use fct_render::{RenderContext, Renderer};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    cell::Cell,
     fs,
     path::Path,
     sync::{
         atomic::{AtomicUsize, Ordering::SeqCst},
         Arc,
     },
+    time::Instant,
 };
 
 const SOURCE: &str = include_str!("order.facet");
@@ -154,6 +158,7 @@ fn run_case(
     chat: bool,
     case: &str,
     dir: Option<&Path>,
+    metrics: &mut Metrics,
 ) -> Result<Value> {
     let mut host = decode_json(include_bytes!("host.json"))?;
     // Fixture approvals and trusted state are not derived from provider arguments.
@@ -175,11 +180,13 @@ fn run_case(
         .collect::<Vec<_>>()
         .join("\n")
         + "\n";
+    let start = Instant::now();
     let (mut output, ctx) = compile(
         &source,
         adapter.provider_id(),
         host["host_profile_id"].as_str().unwrap(),
     )?;
+    metrics.compile_us.observe(start.elapsed());
     let canonical = serde_json::to_value(&output.payload)?;
     let request = adapter.render_request(&output.payload)?;
     let metadata = &output.payload.metadata;
@@ -230,6 +237,19 @@ fn run_case(
             db = OperationLedger::open(&path, &scope, BUDGET)?;
         }
         let response = wire(chat, case, round == 2)?;
+        metrics.attempted += if chat {
+            response["choices"][0]["message"]["tool_calls"]
+                .as_array()
+                .unwrap()
+                .len()
+        } else {
+            response["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|block| block["type"] == "tool_use")
+                .count()
+        };
         let turn = match adapter.parse_response(&output.payload, &response) {
             Ok(turn) => turn,
             Err(err) => {
@@ -250,10 +270,13 @@ fn run_case(
                 (&tool, inv)
             })
             .collect();
+        let guard_start = Cell::new(None::<Instant>);
+        let mut validated = 0;
         let result = execute_guarded_turn(
             calls,
             &mut db,
             |i, _| {
+                validated += 1;
                 let context = OperationContext {
                     scope_hash: &scope,
                     intent_hash: &intents[i],
@@ -269,6 +292,7 @@ fn run_case(
                     &context,
                     host["snapshot"].clone(),
                 )?;
+                guard_start.set(Some(Instant::now()));
                 Ok(GuardedAttempt {
                     context,
                     binding: Some(Arc::new(pin)),
@@ -285,11 +309,13 @@ fn run_case(
                 })
             },
             |_, d| {
+                metrics.decision(d, guard_start.take().expect("prepared call").elapsed());
                 decisions.push(d.error_code.clone().unwrap_or_else(|| d.decision.clone()));
                 Ok(())
             },
             |_, _, _| (!matches!(case, "lost_ack" | "retry_unknown")).then_some(Succeeded),
         );
+        metrics.validated += validated;
         reason = match result {
             Ok(results) => {
                 let ValueNode::String(receipt) = &results[0].result else {
@@ -317,18 +343,26 @@ fn run_case(
         .to_string();
     }
     let mut dispatched = 0;
+    let mut refusals = vec![];
     for intent in &intents {
         let op = fct_engine::operation_id(&scope, &metadata.document_hash, intent)?;
-        dispatched += db
-            .attempts(&op)?
-            .iter()
-            .filter(|a| a.states.iter().any(|s| s == "dispatching"))
-            .count();
+        for attempt in db.attempts(&op)? {
+            metrics.outcome(&attempt);
+            if let Some(code) = attempt.denial {
+                refusals.push(code);
+            }
+            dispatched += usize::from(attempt.states.iter().any(|s| s == "dispatching"));
+        }
     }
     ensure!(
-        dispatched == count.load(SeqCst),
-        "dispatch count mismatch: {case}"
+        refusals
+            .iter()
+            .eq(decisions.iter().filter(|d| *d != "allowed")),
+        "denial mismatch: {case}"
     );
+    let entries = count.load(SeqCst);
+    metrics.dispatch_count += entries;
+    ensure!(dispatched == entries, "dispatch count mismatch: {case}");
     if !decisions.is_empty() {
         let evidence = db.attempt_evidence("fixture", 1, "call-1")?;
         if let Some(dir) = dir {
@@ -355,12 +389,13 @@ pub fn run(dir: Option<&Path>) -> Result<usize> {
     let messages = AnthropicMessagesAdapter::new("fixture", 128);
     let expected = decode_json(include_bytes!("expected.json"))?;
     let mut rows = vec![];
+    let mut metrics = Metrics::default();
     println!("case | outcome | calls | available_minor | decisions (both dialects)");
     for row in expected.as_array().unwrap() {
         let case = row[0].as_str().unwrap();
-        let actual = run_case(&chat, true, case, dir)?;
+        let actual = run_case(&chat, true, case, dir, &mut metrics)?;
         ensure!(&actual == row, "chat: expected {row}, got {actual}");
-        let other = run_case(&messages, false, case, dir)?;
+        let other = run_case(&messages, false, case, dir, &mut metrics)?;
         ensure!(&other == row, "messages: expected {row}, got {other}");
         println!(
             "{case} | {} | {} | {} | {}",
@@ -372,6 +407,10 @@ pub fn run(dir: Option<&Path>) -> Result<usize> {
         rows.push(actual);
     }
     if let Some(dir) = dir {
+        fs::write(
+            dir.join("metrics.json"),
+            serde_json_canonicalizer::to_vec(&metrics)?,
+        )?;
         fs::write(
             dir.join("summary.json"),
             serde_json_canonicalizer::to_vec(&rows)?,

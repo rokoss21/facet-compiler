@@ -36,6 +36,31 @@ dispatches. In the aggregate case, two distinct intents use the same observed
 balance; the ledger is authoritative. The restart cases reuse one intent.
 A handler error or invalid return does not prove that nothing happened.
 
+## Read the local counters
+
+When you request an output directory, `metrics.json` aggregates **both**
+dialects. Nothing is sent over the network. There are no per-user,
+per-tool or prompt labels. The counters describe the synthetic run,
+not production reliability, money saved or a comparison with retries.
+
+| Counter | Expected | Measurement |
+| --- | ---: | --- |
+| `attempted` | 40 | Proposed wire calls, including hidden tools, malformed arguments and repeated proposals. |
+| `validated` | 32 | Calls reaching host preparation after whole-turn checks. An invalid tail excludes the whole turn. |
+| `allowed` / `denied` / `undecidable` | 20 / 8 / 4 | Recorded decisions: ALLOW, F454 and F455. An ALLOW can still fail reservation. |
+| `dispatch_count` | 14 | Actual synthetic handler entries, checked against each final ledger history. |
+| `unknown` / `reconciled` | 8 / 0 | Transitions counted once, not current balances. Reconciliation does not erase an earlier unknown. |
+| `succeeded` | 6 | Confirmed successes only, including any reconciled success. |
+
+`compile_us` measures the fixture compile and render function. `guard_us`
+runs from preparation of a bound call to the decision callback, excluding
+the ledger write and handler. Both are cumulative histograms in microseconds
+with inclusive bounds of 100, 1000 and 10000; `count` includes slower calls.
+These local timings vary. The file is **not** evidence, is not hashed into
+any receipt and must not be used for replay. Run
+`cargo test --locked --offline --test guarded_procurement_tests` to check
+counts, bucket boundaries and both outcomes of a separate reconciliation.
+
 ## Inspect a single attempt
 
 ```sh
