@@ -9,11 +9,11 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = json.loads((ROOT / "tests/fixtures/portable_core.json").read_text(encoding="utf-8"))
-HEADER = f'@meta\n  facet_version: "{SUITE["edition"]}"\n'
 
 
-def check(binary, path, case):
-    source = HEADER + case["source"]
+
+def check(binary, path, edition, case):
+    source = f'@meta\n  facet_version: "{edition}"\n' + case["source"]
     path.write_text(source, encoding="utf-8")
     outputs = []
     for command in ([binary, "core", "--input", path],
@@ -36,19 +36,19 @@ def check(binary, path, case):
     assert out["messages"] == case["messages"] and out["tools"] == [], case
     meta = out["metadata"]
     assert meta["profile"] == "core" and meta["mode"] == "pure"
-    assert meta["facet_version"] == SUITE["edition"] and meta["budget_units"] == case["budget"]
+    assert meta["facet_version"] == edition and meta["budget_units"] == case["budget"]
     if "@import" not in source:
         assert meta["document_hash"] == "sha256:" + sha256(source.encode()).hexdigest()
 
 
-def main(binary):
+def main(binary, edition):
     binary = Path(binary).resolve()
     with TemporaryDirectory() as temp:
         path = Path(temp) / "entry.facet"
         for case in SUITE["cases"]:
-            check(binary, path, case)
+            check(binary, path, edition, case)
         for path_ref, error in [("cfg.missing", "F405"), ("cfg.text", "F451"), ("cfg.0", "F452")]:
-            check(binary, path, {"id": path_ref, "error": error, "source":
+            check(binary, path, edition, {"id": path_ref, "error": error, "source":
                   '@vars\n  cfg: {text: "ok"}\n@user(when=$' + path_ref + ')\n  content: "ok"\n'})
         examples = ROOT / "examples/spec"
         copytree(examples / "imports", path.with_name("imports"))
@@ -67,7 +67,7 @@ def main(binary):
                          if line.startswith("  content: ")]
                 expected["messages"] = [{"role": role, "content": text}
                                         for role, text in zip(("system", "user", "assistant"), texts, strict=True)]
-            check(binary, path, {"id": name, "source": source, **expected})
+            check(binary, path, edition, {"id": name, "source": source, **expected})
             if name != "05_imports_merge":
                 hyper = subprocess.run([binary, "run", "--input", path, "--pure"],
                                        cwd=temp, check=True, capture_output=True, timeout=10)
@@ -80,8 +80,9 @@ def main(binary):
                 else:
                     assert [m["content"][1]["type"] for m in out["messages"]] == ["image", "audio"]
                 path.with_name("execution.json").unlink()
-    print(f'{len(SUITE["cases"])} Core vectors, 3 path checks and 3 examples agreed')
+    print(f'{edition}: {len(SUITE["cases"])} Core vectors, 3 path checks and 3 examples agreed')
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    for version in (SUITE["edition"], "2.2.0-alpha.11"):
+        main(sys.argv[1], version)

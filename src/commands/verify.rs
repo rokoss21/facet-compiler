@@ -250,6 +250,7 @@ fn attempt(v: &Value) -> Result<(String, &str)> {
                     | fct_ast::ALPHA7_VERSION
                     | fct_ast::ALPHA8_VERSION
                     | fct_ast::ALPHA9_VERSION
+                    | fct_ast::ALPHA10_VERSION
                     | fct_ast::PREVIEW_VERSION
             )
         ) && m["policy_version"] == "1"

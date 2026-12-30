@@ -85,11 +85,11 @@
       "text": "A host MAY include a secondary legacy code in auxiliary diagnostics, but the primary error identifier MUST be namespaced."
     },
     {
-      "id": "f4fff72df3bfbd44",
+      "id": "cfba4186d13049cd",
       "section": "2.3",
       "section_title": "Edition selection (Normative)",
       "strength": "MUST",
-      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.10\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"`, `\"2.2.0-alpha.3\"`, `\"2.2.0-alpha.4\"`, `\"2.2.0-alpha.5\"`, `\"2.2.0-alpha.6\"`, `\"2.2.0-alpha.7\"`, `\"2.2.0-alpha.8\"` and `\"2.2.0-alpha.9\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
+      "text": "The entry document MUST select this edition with exactly one `facet_version: \"2.2.0-alpha.11\"` in `@meta`. An absent selector or `\"2.1.3\"` selects the frozen 2.1.3 edition, not this preview. The explicit `\"2.2.0-alpha.1\"`, `\"2.2.0-alpha.2\"`, `\"2.2.0-alpha.3\"`, `\"2.2.0-alpha.4\"`, `\"2.2.0-alpha.5\"`, `\"2.2.0-alpha.6\"`, `\"2.2.0-alpha.7\"`, `\"2.2.0-alpha.8\"`, `\"2.2.0-alpha.9\"` and `\"2.2.0-alpha.10\"` selectors retain their respective archived editions. A duplicate selector, non-string value or unsupported version MUST raise `F452`. The application metadata key `version` is not a selector."
     },
     {
       "id": "2050ef539e91b275",
@@ -1009,6 +1009,41 @@
       "text": "Before entry the host MUST recheck the same frozen proposal and current binding, serialized with revocation through the committed transition to dispatching. Invalidation cancels the pre-entry reservation (F455); an unavailable commit stops entry and requires §13.8 recovery. This is not another grant. Never refund an uncertain effect. This profile does not require retry support or assert control over external state after that transition."
     },
     {
+      "id": "abf39222a564b890",
+      "section": "13.14",
+      "section_title": "One-use human approval (Normative when used)",
+      "strength": "MUST",
+      "text": "The optional native Hypervisor exec profile `facet.human-approval/1` adds a restriction to §13.13, not a grant. A trusted host policy selects it for an entire isolated registration; it is off by default. A selected registration MUST require approval on every route after base policy and predicate checks. Preserve a prior denial. Never accept approval, verification keys or time from a provider, tool result or source document. No new syntax, §16 rules or Appendix F fields."
+    },
+    {
+      "id": "a70cfc3c97805643",
+      "section": "13.14",
+      "section_title": "One-use human approval (Normative when used)",
+      "strength": "MUST",
+      "text": "For the intended action the host MUST authenticate the human decision independently, pin the authorized Ed25519 public key and verify a 64-byte signature over the exact UTF-8 JCS bytes below. The key ID is a nonempty ASCII identifier of at most 128 bytes using letters, digits, dot, underscore or hyphen. The signed proposal and binding are the §13.7 and §13.13 digests of the actual call, including its typed arguments, actor, scope, intent, document, registry, policy and snapshot. Use no bearer token or key supplied by the model."
+    },
+    {
+      "id": "f5da395413d648a9",
+      "section": "13.14",
+      "section_title": "One-use human approval (Normative when used)",
+      "strength": "MUST",
+      "text": "The host MUST require a fresh 16-byte nonce (32 lowercase hex digits), an exclusive expiry and a trusted explicit current time (nonnegative safe integer Unix seconds). Reject missing, mismatched, expired, untrusted or unverifiable evidence with F455. An authentic, current decision of `\"deny\"` yields F454; only `\"allow\"` passes. Keep the envelope private. A signed choice does not prove that a human reviewed it; the host owns that ceremony."
+    },
+    {
+      "id": "617ded7c3d6e0336",
+      "section": "13.14",
+      "section_title": "One-use human approval (Normative when used)",
+      "strength": "MUST",
+      "text": "The host MUST consume the nonce once per tenant ledger in the same durable transaction as a successful reservation, even across different intents, keys and restarts. A collision stops reservation without entry or a second charge. A failed reservation does not consume a new nonce. Cancellation or recovery after reservation never restores one. Reuse is a reservation failure, not a second guard decision or proof of dispatch."
+    },
+    {
+      "id": "5f5639d800088b01",
+      "section": "13.14",
+      "section_title": "One-use human approval (Normative when used)",
+      "strength": "MUST",
+      "text": "Before committing dispatch the host MUST recheck expiry and signer trust under the §13.13 revocation boundary; loss of authority cancels the reservation with F455. No automatic retry. Use a single authoritative store per scope. Loss or rollback of that store requires trusted recovery, not a fresh ledger."
+    },
+    {
       "id": "efcede82f2a66d10",
       "section": "14.1",
       "section_title": "`@vars` (Normative)",
@@ -1093,11 +1128,11 @@
       "text": "Any dependency cycle MUST raise `F505`."
     },
     {
-      "id": "31dd997173a19b90",
+      "id": "0053fd3b41e25b46",
       "section": "14.8",
       "section_title": "Variable path traversal (Normative)",
       "strength": "MUST",
-      "text": "list indexing is not standardized in v2.2.0-alpha.10; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
+      "text": "list indexing is not standardized in v2.2.0-alpha.11; any numeric indexing MUST raise `F452` unless a namespaced host extension is enabled"
     },
     {
       "id": "0534e54f2886bf3f",
@@ -1618,11 +1653,11 @@
       "text": "Phase 5 MUST produce a provider-agnostic Canonical JSON object with:"
     },
     {
-      "id": "213667989b6c4462",
+      "id": "4bf534d56138e5da",
       "section": "18.1",
       "section_title": "Canonical JSON model (Normative)",
       "strength": "MUST",
-      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.10. MUST be incremented by the FACET standard if policy semantics change in a future version."
+      "text": "`policy_version`: string — version identifier for the `@policy` DSL and guard evaluation semantics in use, independent of `facet_version`. MUST be `\"1\"` for v2.2.0-alpha.11. MUST be incremented by the FACET standard if policy semantics change in a future version."
     },
     {
       "id": "ff2962f25dcd294b",

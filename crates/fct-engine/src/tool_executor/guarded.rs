@@ -1,5 +1,8 @@
 //! Native §13.13. Only the trusted host creates bindings and owns revocation.
+mod approval;
 mod predicate;
+
+pub use approval::{ApprovalDecision, ApprovalPolicy, HumanApproval};
 
 use super::{bounds, ActionLimits, ReservedOperation, ToolExecutor, ToolInvocation};
 use crate::{
@@ -31,6 +34,7 @@ pub struct GuardBinding {
     proposal: String,
     binding: String,
     snapshot: Value,
+    approval: Option<HumanApproval>,
     live: Mutex<bool>,
 }
 
@@ -118,6 +122,7 @@ pub struct GuardedTool {
     types: Value,
     predicate: Value,
     currency: Option<String>,
+    approval: Option<Arc<ApprovalPolicy>>,
 }
 
 impl GuardedTool {
@@ -151,8 +156,10 @@ impl GuardedTool {
         let payment = contract.effect() == "payment";
         let edition = Edition::from_version(contract.facet_version())
             .ok_or(EngineError::InvalidOperationContext)?;
-        if !matches!(edition, Edition::Alpha9 | Edition::Preview)
-            || Guard::compile(&predicate, schema, &types).is_none()
+        if !matches!(
+            edition,
+            Edition::Alpha9 | Edition::Alpha10 | Edition::Preview
+        ) || Guard::compile(&predicate, schema, &types).is_none()
             || payment != currency.is_some()
             || payment
                 && (currency.as_ref().is_some_and(|s| s.trim().is_empty())
@@ -173,6 +180,7 @@ impl GuardedTool {
             types,
             predicate,
             currency,
+            approval: None,
         })
     }
 
@@ -210,6 +218,7 @@ impl GuardedTool {
             proposal: proposal.proposal_hash().into(),
             binding,
             snapshot,
+            approval: None,
             live: Mutex::new(true),
         })
     }
@@ -273,8 +282,15 @@ impl GuardedTool {
             }
         }
         let contract = self.executor.contract(&self.name)?;
-        Guard::compile(&self.predicate, contract.input_schema(), &self.types)?
-            .evaluate(&args, &pin.snapshot)
+        if !Guard::compile(&self.predicate, contract.input_schema(), &self.types)?
+            .evaluate(&args, &pin.snapshot)?
+        {
+            return Some(false);
+        }
+        match &self.approval {
+            Some(authority) => authority.verify(pin),
+            None => Some(true),
+        }
     }
 
     /// After complete-turn validation. Records the combined decision once.
@@ -387,7 +403,16 @@ impl GuardedTool {
         } else {
             0
         };
-        let id = ledger.reserve(&proposal, charge, None, None, capture.as_ref())?;
+        let nonce = match &self.approval {
+            Some(_) => Some(
+                &pin.approval
+                    .as_ref()
+                    .ok_or_else(|| self.undecidable())?
+                    .nonce,
+            ),
+            None => None,
+        };
+        let id = ledger.reserve(&proposal, charge, None, None, capture.as_ref(), nonce)?;
         let inner = ReservedOperation {
             permit,
             ledger,
@@ -456,9 +481,18 @@ impl GuardedReservation<'_> {
                 self.inner.cancel()?;
                 return Err(self.tool.undecidable());
             }
-            self.inner
-                .ledger
-                .transition(self.inner.id, "reserved", "dispatching")?;
+            if let Some(authority) = &self.tool.approval {
+                let trusted = authority.trusted.lock();
+                if !self.inner.ledger.enter_approved(self.inner.id, || {
+                    trusted.as_ref().is_ok_and(|v| **v) && authority.current(self.pin)
+                })? {
+                    return Err(self.tool.undecidable());
+                }
+            } else {
+                self.inner
+                    .ledger
+                    .transition(self.inner.id, "reserved", "dispatching")?;
+            }
         }
         self.inner.dispatch_after_entry(confirm)
     }

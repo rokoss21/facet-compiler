@@ -206,7 +206,7 @@ impl OperationLedger {
         Self::open_with_migration_limit(path, scope, budget, Self::DEFAULT_LIMIT_BYTES)
     }
 
-    /// Limit for upgrading v1-v3 stores only. A v4 store always uses its persisted cap.
+    /// Limit for upgrading v1-v3 only. Later stores use the persisted cap.
     pub fn open_with_migration_limit(
         path: &Path,
         scope: &str,
@@ -222,13 +222,13 @@ impl OperationLedger {
             params![scope, budget],
             |r| r.get(0),
         )?;
-        if !matches!(version, 1..=4) || !valid {
+        if !matches!(version, 1..=5) || !valid {
             return Err(EngineError::LedgerUnavailable);
         }
         if version < 4 {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let current = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
-            if !(1..=4).contains(&current) {
+            if !(1..=5).contains(&current) {
                 return Err(EngineError::LedgerUnavailable);
             }
             if current < 4 {
@@ -365,6 +365,7 @@ impl OperationLedger {
         downstream: Option<&Downstream>,
         retry_of: Option<i64>,
         capture: Option<&Capture>,
+        approval_nonce: Option<&[u8; 16]>,
     ) -> EngineResult<i64> {
         let service = downstream.map(|d| d.service.as_str());
         let keyed = downstream.is_some_and(|d| d.idempotency == Idempotency::OperationKey);
@@ -412,6 +413,22 @@ impl OperationLedger {
             tx.commit()?;
             return Err(EngineError::InsufficientBudget);
         }
+        if let Some(nonce) = approval_nonce {
+            // Upgrade only inside the first approved reservation. A missing
+            // nonce table on v5 is an error, never an empty replay history.
+            match tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
+                4 => tx.execute_batch(include_str!("ledger_v5.sql"))?,
+                5 => {}
+                _ => return Err(EngineError::LedgerUnavailable),
+            }
+            if tx.execute(
+                "INSERT INTO approvals(nonce) VALUES(?1) ON CONFLICT(nonce) DO NOTHING",
+                [nonce.as_slice()],
+            )? != 1
+            {
+                return Err(EngineError::ApprovalConsumed);
+            }
+        }
         tx.execute(
             "INSERT INTO attempts(operation_id,proposal_hash,charge,state,service,keyed,max_calls,call_no)
              VALUES(?1,?2,?3,'reserved',?4,?5,?6,?7)",
@@ -423,6 +440,27 @@ impl OperationLedger {
         }
         tx.commit()?;
         Ok(id)
+    }
+
+    /// Check expiry after waiting for the writer lock. A failed check and
+    /// cancellation commit together; the consumed nonce remains spent.
+    pub(crate) fn enter_approved(
+        &self,
+        id: i64,
+        current: impl FnOnce() -> bool,
+    ) -> EngineResult<bool> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        let allowed = current();
+        let state = if allowed { "dispatching" } else { "cancelled" };
+        if tx.execute(
+            "UPDATE attempts SET state=?1 WHERE id=?2 AND state='reserved'",
+            params![state, id],
+        )? != 1
+        {
+            return Err(EngineError::LedgerStateMismatch);
+        }
+        tx.commit()?;
+        Ok(allowed)
     }
 
     pub(crate) fn transition(&self, id: i64, from: &str, to: &str) -> EngineResult<()> {
@@ -725,6 +763,69 @@ mod tests {
                 .storage_limit_bytes(),
             524288
         );
+    }
+
+    #[test]
+    fn failed_approval_commit_rolls_back_migration_and_nonce_but_recovery_keeps_both() {
+        let hash = format!("sha256:{}", "8".repeat(64));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scope.db");
+        let mut ledger = OperationLedger::create(&path, &hash, 8).unwrap();
+        let (exec, calls, policy) = tasks();
+        let ctx = OperationContext {
+            scope_hash: &hash,
+            document_hash: &hash,
+            intent_hash: &hash,
+            actor_hash: &hash,
+            host_profile_id: "fixture",
+            mode: ExecutionMode::Exec,
+            policy: policy.as_ref(),
+            computed_vars: None,
+        };
+        let proposal = exec
+            .propose_operation(
+                &ToolInvocation {
+                    tool_name: "Tasks.run".into(),
+                    arguments: Default::default(),
+                    invocation_id: None,
+                },
+                &ctx,
+            )
+            .unwrap();
+        let reserve =
+            |db: &mut OperationLedger| db.reserve(&proposal, 4, None, None, None, Some(&[1; 16]));
+        let version = |db: &OperationLedger| {
+            db.db
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap()
+        };
+        ledger.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let reader = Connection::open(&path).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT * FROM config;")
+            .unwrap();
+        assert!(matches!(reserve(&mut ledger), Err(EngineError::LedgerBusy)));
+        reader.execute_batch("ROLLBACK;").unwrap();
+        assert_eq!(version(&ledger), 4);
+        assert_eq!(ledger.available().unwrap(), 8);
+        reserve(&mut ledger).unwrap();
+        assert_eq!(version(&ledger), 5);
+        drop(ledger);
+
+        let mut ledger = OperationLedger::open(&path, &hash, 8).unwrap();
+        assert_eq!(ledger.available().unwrap(), 4);
+        assert_eq!(ledger.recover_quiescent().unwrap(), 1);
+        assert!(matches!(
+            reserve(&mut ledger),
+            Err(EngineError::ApprovalConsumed)
+        ));
+        assert_eq!(ledger.available().unwrap(), 8);
+        ledger.db.execute_batch("DROP TABLE approvals").unwrap();
+        assert!(matches!(
+            reserve(&mut ledger),
+            Err(EngineError::LedgerUnavailable)
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]

@@ -5,9 +5,9 @@ mod typed;
 
 use fct_ast::{OrderedMap, ValueNode};
 use fct_engine::{
-    execute_guarded_turn, ActionLimit, ActionLimits, ConfirmedOutcome::Succeeded, EngineError,
-    EngineResult, ExecutionMode, GuardedAttempt, GuardedTool, OperationContext, OperationLedger,
-    ToolInvocation,
+    execute_guarded_turn, ActionLimit, ActionLimits, ApprovalDecision, ApprovalPolicy,
+    ConfirmedOutcome::Succeeded, EngineError, EngineResult, ExecutionMode, GuardBinding,
+    GuardedAttempt, GuardedTool, HumanApproval, OperationContext, OperationLedger, ToolInvocation,
 };
 use serde_json::{json, Value};
 use std::{
@@ -856,4 +856,335 @@ fn guarded_turn_stops_on_uncertainty_and_rejects_detached_snapshots() {
             );
         }
     }
+}
+
+// RFC 0017 uses the same synthetic order as RFC 0015, under its own edition.
+fn approval_fixture() -> (Value, Value) {
+    let mut v = fixture();
+    let rows = fct_adapter::decode_json(include_bytes!("fixtures/human_approval.json")).unwrap();
+    v["source"] = json!(v["source"].as_str().unwrap().replace("alpha.9", "alpha.11"));
+    v["expected"]["document_hash"] = rows[0]["document_hash"].clone();
+    (v, rows)
+}
+
+fn octets<const N: usize>(text: &Value) -> [u8; N] {
+    let s = text.as_str().unwrap();
+    assert_eq!(s.len(), N * 2);
+    std::array::from_fn(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap())
+}
+
+fn reviewer(pk: [u8; 32], time: Arc<AtomicUsize>) -> Arc<ApprovalPolicy> {
+    Arc::new(
+        ApprovalPolicy::new("reviewer-1".into(), pk, move || {
+            Some(time.load(SeqCst) as u64)
+        })
+        .unwrap(),
+    )
+}
+
+fn signed_binding(
+    tool: &GuardedTool,
+    ctx: &OperationContext<'_>,
+    v: &Value,
+    row: &Value,
+) -> GuardBinding {
+    let pin = tool
+        .bind(&invocation(v), ctx, v["snapshot"].clone())
+        .unwrap();
+    let decision = if row["decision"] == "deny" {
+        ApprovalDecision::Deny
+    } else {
+        ApprovalDecision::Allow
+    };
+    let approval = HumanApproval {
+        nonce: [0xab; 16],
+        expires_at: 100,
+        decision,
+        signature: octets(&row["signature"]),
+    };
+    pin.with_approval(approval)
+}
+
+#[test]
+fn signed_approval_matches_rfc_0017_and_only_enters_once() {
+    let (v, rows) = approval_fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let policy = fields(&v["base_policy"]);
+    let ctx = context(&v, &policy);
+    let reviewer = reviewer(
+        octets(&rows[0]["public_key"]),
+        Arc::new(AtomicUsize::new(99)),
+    );
+    assert!(register(&fixture(), &calls)
+        .unwrap()
+        .require_approval(reviewer.clone())
+        .is_err());
+    let tool = register(&v, &calls)
+        .unwrap()
+        .require_approval(reviewer.clone())
+        .unwrap();
+    let mut db = OperationLedger::in_memory(ctx.scope_hash, 150000).unwrap();
+    for (i, expected) in [(1, ApprovalDecision::Deny), (0, ApprovalDecision::Allow)] {
+        let pin = signed_binding(&tool, &ctx, &v, &rows[i]);
+        assert_eq!(
+            pin.approval_message(&reviewer, [0xab; 16], 100, expected)
+                .unwrap(),
+            rows[i]["message"].as_str().unwrap().as_bytes()
+        );
+        let result = tool
+            .reserve(invocation(&v), &ctx, Some(&pin), &mut db, |d| {
+                assert_eq!(d.error_code.as_deref(), (i == 1).then_some("F454"));
+                Ok(())
+            })
+            .and_then(|t| t.dispatch(|_, _| Some(Succeeded)));
+        if i == 1 {
+            assert!(matches!(result, Err(EngineError::PolicyDenied { .. })));
+            assert_eq!(calls.load(SeqCst), 0);
+        } else {
+            result.unwrap();
+            assert!(matches!(
+                tool.reserve(invocation(&v), &ctx, Some(&pin), &mut db, |_| Ok(())),
+                Err(EngineError::DuplicateOperation)
+            ));
+        }
+    }
+    assert_eq!(calls.load(SeqCst), 1);
+    assert_eq!(db.available().unwrap(), 100000);
+}
+
+#[test]
+fn approval_is_required_on_every_route_and_cannot_override_policy() {
+    let (v, rows) = approval_fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let policy = fields(&v["base_policy"]);
+    let authority = reviewer(
+        octets(&rows[0]["public_key"]),
+        Arc::new(AtomicUsize::new(45)),
+    );
+    let tool = register(&v, &calls)
+        .unwrap()
+        .require_approval(authority)
+        .unwrap();
+    let mut ctx = context(&v, &policy);
+    let mut db = OperationLedger::in_memory(ctx.scope_hash, 75000).unwrap();
+    let pin = tool
+        .bind(&invocation(&v), &ctx, v["snapshot"].clone())
+        .unwrap();
+    assert!(matches!(
+        tool.reserve(invocation(&v), &ctx, Some(&pin), &mut db, |_| Ok(())),
+        Err(EngineError::GuardUndecidable { .. })
+    ));
+    let mut forged = invocation(&v);
+    forged.arguments.insert(
+        "approved".into(),
+        ValueNode::Scalar(fct_ast::ScalarValue::Bool(true)),
+    );
+    assert!(matches!(
+        tool.reserve(forged, &ctx, Some(&pin), &mut db, |_| Ok(())),
+        Err(EngineError::InvalidArguments { .. })
+    ));
+    let pin = Arc::new(pin);
+    let result = execute_guarded_turn(
+        vec![(&tool, invocation(&v))],
+        &mut db,
+        |_, _| {
+            Ok(GuardedAttempt {
+                context: context(&v, &policy),
+                binding: Some(pin.clone()),
+                recording: None,
+            })
+        },
+        |_, d| {
+            assert_eq!(d.error_code.as_deref(), Some("F455"));
+            Ok(())
+        },
+        |_, _, _| Some(Succeeded),
+    );
+    assert!(matches!(result, Err(EngineError::GuardUndecidable { .. })));
+    ctx.policy = None;
+    let signed = signed_binding(&tool, &ctx, &v, &rows[0]);
+    assert!(matches!(
+        tool.reserve(invocation(&v), &ctx, Some(&signed), &mut db, |_| Ok(())),
+        Err(EngineError::PolicyDenied { .. })
+    ));
+    assert_eq!(calls.load(SeqCst), 0);
+    assert_eq!(db.available().unwrap(), 75000);
+}
+
+#[test]
+fn altered_or_untrusted_approval_never_authorizes_a_new_binding() {
+    let (v, rows) = approval_fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    for field in [
+        "key",
+        "signature",
+        "decision",
+        "expiry",
+        "time",
+        "scope",
+        "actor",
+        "document",
+        "policy",
+        "state",
+        "amount",
+        "merchant",
+    ] {
+        let mut v = v.clone();
+        let mut row = rows[0].clone();
+        let mut pk: [u8; 32] = octets(&row["public_key"]);
+        let mut now = 99;
+        match field {
+            "key" => pk = [7; 32],
+            "signature" => row["signature"] = json!("00".repeat(64)),
+            "decision" => row["decision"] = json!("deny"),
+            "expiry" => now = 100,
+            "time" => now = 101,
+            "scope" => v["handles"]["scope"] = v["handles"]["actor"].clone(),
+            "actor" => v["handles"]["actor"] = v["handles"]["scope"].clone(),
+            "document" => v["expected"]["document_hash"] = v["handles"]["actor"].clone(),
+            "policy" => v["base_policy"]["allow"][1]["id"] = json!("changed"),
+            "state" => v["snapshot"]["state_version"] = json!("next"),
+            "amount" => v["args"]["amount_minor"] = json!(49999),
+            "merchant" => v["args"]["merchant"] = json!("store-2"),
+            _ => unreachable!(),
+        }
+        let tool = register(&v, &calls)
+            .unwrap()
+            .require_approval(reviewer(pk, Arc::new(AtomicUsize::new(now))))
+            .unwrap();
+        let policy = fields(&v["base_policy"]);
+        let ctx = context(&v, &policy);
+        let mut db = OperationLedger::in_memory(ctx.scope_hash, 75000).unwrap();
+        let pin = signed_binding(&tool, &ctx, &v, &row);
+        let r = tool
+            .reserve(invocation(&v), &ctx, Some(&pin), &mut db, |d| {
+                assert_eq!(d.error_code.as_deref(), Some("F455"), "{field}");
+                Ok(())
+            })
+            .and_then(|t| t.dispatch(|_, _| Some(Succeeded)));
+        assert!(
+            matches!(r, Err(EngineError::GuardUndecidable { .. })),
+            "{field}"
+        );
+        assert_eq!(db.available().unwrap(), 75000);
+    }
+    assert_eq!(calls.load(SeqCst), 0);
+}
+
+#[test]
+fn revoked_or_expired_approval_cancels_without_recycling_the_nonce() {
+    let (v, rows) = approval_fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let policy = fields(&v["base_policy"]);
+    let ctx = context(&v, &policy);
+    for revoke in [true, false] {
+        let clock = Arc::new(AtomicUsize::new(99));
+        let authority = reviewer(octets(&rows[0]["public_key"]), clock.clone());
+        let tool = register(&v, &calls)
+            .unwrap()
+            .require_approval(authority.clone())
+            .unwrap();
+        let pin = signed_binding(&tool, &ctx, &v, &rows[0]);
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("approvals.db");
+        let mut db = OperationLedger::create(&path, ctx.scope_hash, 75000).unwrap();
+        let ticket = tool
+            .reserve(invocation(&v), &ctx, Some(&pin), &mut db, |_| Ok(()))
+            .unwrap();
+        if revoke {
+            authority.revoke();
+        } else {
+            clock.store(100, SeqCst);
+        }
+        assert!(matches!(
+            ticket.dispatch(|_, _| Some(Succeeded)),
+            Err(EngineError::GuardUndecidable { .. })
+        ));
+        assert_eq!(db.available().unwrap(), 75000);
+        drop(db);
+        let mut db = OperationLedger::open(&path, ctx.scope_hash, 75000).unwrap();
+        let fresh = register(&v, &calls)
+            .unwrap()
+            .require_approval(reviewer(
+                octets(&rows[0]["public_key"]),
+                Arc::new(AtomicUsize::new(99)),
+            ))
+            .unwrap();
+        let pin = signed_binding(&fresh, &ctx, &v, &rows[0]);
+        assert!(matches!(
+            fresh.reserve(invocation(&v), &ctx, Some(&pin), &mut db, |_| Ok(())),
+            Err(EngineError::ApprovalConsumed)
+        ));
+        assert_eq!(db.available().unwrap(), 75000);
+    }
+    assert_eq!(calls.load(SeqCst), 0);
+}
+
+#[test]
+fn two_authenticated_intents_cannot_consume_one_nonce_concurrently() {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let (v, _) = approval_fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let policy = fields(&v["base_policy"]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scope.db");
+    let scope = v["handles"]["scope"].as_str().unwrap();
+    drop(OperationLedger::create(&path, scope, 150000).unwrap());
+    let (a_ready, wait_a) = channel();
+    let (b_ready, wait_b) = channel();
+    let run = |seed: u8, ready: Sender<()>, peer: Receiver<()>| {
+        let keys = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+        let trusted = reviewer(
+            keys.public_key().as_ref().try_into().unwrap(),
+            Arc::new(AtomicUsize::new(90)),
+        );
+        let tool = register(&v, &calls)
+            .unwrap()
+            .require_approval(trusted.clone())
+            .unwrap();
+        let mut ctx = context(&v, &policy);
+        let intent = format!("sha256:{}", format!("{seed:02x}").repeat(32));
+        ctx.intent_hash = &intent;
+        let pin = tool
+            .bind(&invocation(&v), &ctx, v["snapshot"].clone())
+            .unwrap();
+        let nonce = [4; 16];
+        let decision = ApprovalDecision::Allow;
+        let bytes = pin
+            .approval_message(&trusted, nonce, 100, decision)
+            .unwrap();
+        let pin = pin.with_approval(HumanApproval {
+            nonce,
+            expires_at: 100,
+            decision,
+            signature: keys.sign(&bytes).as_ref().try_into().unwrap(),
+        });
+        let mut db = OperationLedger::open(&path, scope, 150000).unwrap();
+        let result = tool
+            .reserve(invocation(&v), &ctx, Some(&pin), &mut db, |d| {
+                assert_eq!(d.decision, "allowed");
+                ready.send(()).unwrap();
+                peer.recv_timeout(Duration::from_secs(5)).unwrap();
+                Ok(())
+            })
+            .and_then(|ticket| ticket.dispatch(|_, _| Some(Succeeded)));
+        match result {
+            Ok(_) => true,
+            Err(EngineError::ApprovalConsumed) => false,
+            Err(e) => panic!("{e}"),
+        }
+    };
+    thread::scope(|s| {
+        let first = s.spawn(move || run(1, a_ready, wait_b));
+        let second = s.spawn(move || run(2, b_ready, wait_a));
+        assert_ne!(first.join().unwrap(), second.join().unwrap());
+    });
+    assert_eq!(calls.load(SeqCst), 1);
+    assert_eq!(
+        OperationLedger::open(&path, scope, 150000)
+            .unwrap()
+            .available()
+            .unwrap(),
+        100000
+    );
 }

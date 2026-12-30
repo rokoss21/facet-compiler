@@ -33,13 +33,13 @@ an OS sandbox. The following are required controls, not all implemented.
 
 ## Version decision
 
-The [current pin](edition.json) pairs **fct 0.2.0-alpha.10** with
-[FACET 2.2.0-alpha.10](https://github.com/rokoss21/facet-standard/blob/565e5231749e123561ca7f96781df28ae663c151/SPECIFICATION.md). This is a review build, not an RC or production release.
+The [current pin](edition.json) pairs **fct 0.2.0-alpha.11** with
+[FACET 2.2.0-alpha.11](https://github.com/rokoss21/facet-standard/blob/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/SPECIFICATION.md). This is a review build, not an RC or production release.
 The selector and constrained signatures add syntax; they cannot be a
 silent 2.1.3 patch. Dropping the selector does not translate a constrained
 signature to a legacy one. Remove the new syntax too or expect F452.
 
-The alpha.1, alpha.2, alpha.3, alpha.4, alpha.5, alpha.6, alpha.7, alpha.8 and alpha.9 selectors remain valid. Alpha.2 specifies the distinction
+The alpha.1, alpha.2, alpha.3, alpha.4, alpha.5, alpha.6, alpha.7, alpha.8, alpha.9 and alpha.10 selectors remain valid. Alpha.2 specifies the distinction
 between a returned value and a tool error, including what to report after
 an unconfirmed outcome (§13.6). The [RFC 0008 corpus](../../tests/fixtures/tool_outcomes.json)
 runs through the [offline agent tests](../../tests/agent_loop_tests.rs).
@@ -264,7 +264,7 @@ temporary files, backups, agent journals and output artifacts.
   128 KiB through 1 TiB, subject to SQLite's effective page ceiling.
 - For a large legacy file use `open_with_migration_limit(path, scope, budget, bytes)`.
   If the cap cannot accommodate the upgrade, migration fails without changing
-  the schema. Reopening v4 always uses its stored limit.
+  the schema. Reopening v4 or v5 always uses its stored limit.
 - Check `storage_limit_bytes()`. For planned growth, stop every worker,
   back up the store and use `raise_limit_quiescent(bytes)` on one handle.
   Reopen all workers. This never credits the business budget.
@@ -279,14 +279,14 @@ the downstream authority before considering a new call. See
 
 The [agent run journal](../19-agent-loop.md#run-checkpoints) is a separate,
 bounded diagnostic stream, not a substitute for this database.
-[RFC 0013](https://github.com/rokoss21/facet-standard/tree/565e5231749e123561ca7f96781df28ae663c151/rfcs/0013-run-checkpoints)
+[RFC 0013](https://github.com/rokoss21/facet-standard/tree/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/rfcs/0013-run-checkpoints)
 defines the framing and [six reference heads](../../tests/fixtures/run_checkpoints.json).
 
 ## Attempt evidence
 
 **Native Rust hosts, §13.10, introduced in FACET 2.2.0-alpha.6.** This is a separate
 opt-in receipt, not a new field in §18 or a rewrite of Appendix F.
-See [RFC 0012](https://github.com/rokoss21/facet-standard/tree/565e5231749e123561ca7f96781df28ae663c151/rfcs/0012-offline-replay)
+See [RFC 0012](https://github.com/rokoss21/facet-standard/tree/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/rfcs/0012-offline-replay)
 and [the working host tests](../../tests/attempt_replay_tests.rs).
 
 1. Validate the complete turn. The host authenticates the current state and
@@ -319,7 +319,7 @@ A consistent chain is not a signature. Avoid disclosing low-entropy commitments.
 
 ## Redacted summaries
 
-[§13.12 and RFC 0014](https://github.com/rokoss21/facet-standard/tree/565e5231749e123561ca7f96781df28ae663c151/rfcs/0014-private-evidence)
+[§13.12 and RFC 0014](https://github.com/rokoss21/facet-standard/tree/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/rfcs/0014-private-evidence)
 separate public diagnostics from private verification. Keep full receipts,
 recordings, anchors and journals local and access-controlled. After verifying
 the private chain, project only approved fields. A public category hash is
@@ -385,8 +385,8 @@ Run the [guarded procurement example](../../examples/guarded-procurement/README.
 to compare two recorded provider dialects, a refused second reservation and a
 retry after a lost acknowledgement. The example uses no live services.
 
-**Opt-in, native Rust, FACET 2.2.0-alpha.10, Hypervisor exec.**
-[§13.13 and RFC 0015](https://github.com/rokoss21/facet-standard/tree/565e5231749e123561ca7f96781df28ae663c151/rfcs/0015-guarded-dispatch)
+**Opt-in, native Rust, FACET 2.2.0-alpha.11, Hypervisor exec.**
+[§13.13 and RFC 0015](https://github.com/rokoss21/facet-standard/tree/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/rfcs/0015-guarded-dispatch)
 add a restriction after a v1 allow. They do not add a source operator,
 a CLI flag or an authentication service. The [executable example](../../tests/guarded_dispatch_tests.rs)
 uses a synthetic order and a real local ledger.
@@ -419,6 +419,44 @@ The ledger coordinates local writers; binding revocation is process-local.
 The host must coordinate independent workers and authorities. This path
 does not issue human approvals or retry calls. A guard decision alone is
 not evidence that the handler ran.
+
+### One-use human approval
+
+**Alpha.11, native Rust hosts only.** [RFC 0017](https://github.com/rokoss21/facet-standard/tree/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/rfcs/0017-human-approval)
+adds a restriction to an isolated registration, not a FACET source field,
+CLI switch, new v1 grant or evidence signature. It is off by default.
+
+1. For a protected tool, call `require_approval` once with an
+   `Arc<ApprovalPolicy>` holding the host's trusted reviewer key ID,
+   Ed25519 public key and a local, nonblocking Unix-seconds clock.
+   Do not register the same handler elsewhere. Authenticate and scope the
+   reviewer separately. Revoke the policy before key rotation and invalidate
+   all workers; the local revocation lock does not propagate across processes.
+2. Bind the **intended** action from trusted facts. Show the reviewer the
+   actor, tenant, exact recipient, amount, intent, policy and deadline.
+   Have the approval service sign the bytes of `GuardBinding::approval_message`
+   for that choice with a fresh 16-byte nonce. Keep the signing key outside
+   the agent. A signature alone cannot prove that a person reviewed the action.
+3. Attach the returned `HumanApproval` using `with_approval`. Use the same
+   `reserve` or `execute_guarded_turn` as above. An authentic refusal yields
+   F454. Missing, stale, mismatched or unverifiable authority yields F455.
+   Expiry is exclusive. Revocation or expiry before the dispatch transition
+   cancels the pending reservation; an uncertain outcome after entry stays held.
+4. The first approved reservation upgrades the ledger from v4 to v5 in the
+   same transaction as claiming the nonce and budget. **Back up and stop old
+   workers before enabling this profile.** Older engines cannot reopen v5.
+   Keep one authoritative ledger per scope, including across key rotation.
+   Do not revert a store or discard its nonce history. A reused nonce fails
+   reservation (`ApprovalConsumed`), even for another intent. Repeating an
+   existing operation may fail its operation check first. Neither starts a
+   second call. A failed commit rolls back the claim; cancellation after
+   commit never restores the nonce. Keep the ledger and approvals private.
+
+See [the executable purchase tests](../../tests/guarded_dispatch_tests.rs)
+and [public synthetic vectors](../../tests/fixtures/human_approval.json).
+Run `cargo test --locked --offline --test guarded_dispatch_tests` and
+`cargo test --locked --offline -p fct-engine --lib failed_approval_commit`.
+This profile does not implement Appendix F attestation or an external mandate.
 
 ### Sequential tool turns
 

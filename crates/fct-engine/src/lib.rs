@@ -124,8 +124,9 @@ pub use tokenizer::{
 };
 #[cfg(not(target_family = "wasm"))]
 pub use tool_executor::{
-    execute_guarded_turn, ActionLimits, Cancellation, GuardBinding, GuardedAttempt,
-    GuardedReservation, GuardedTool, ReservedOperation,
+    execute_guarded_turn, ActionLimits, ApprovalDecision, ApprovalPolicy, Cancellation,
+    GuardBinding, GuardedAttempt, GuardedReservation, GuardedTool, HumanApproval,
+    ReservedOperation,
 };
 pub use tool_executor::{
     value_node_map_to_json, value_node_to_json, ToolDefinition, ToolExecutor, ToolHandler,

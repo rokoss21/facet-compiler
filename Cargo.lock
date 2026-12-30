@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "facet-compiler"
-version = "0.2.0-alpha.10"
+version = "0.2.0-alpha.11"
 dependencies = [
  "anyhow",
  "atty",
@@ -590,6 +590,7 @@ dependencies = [
  "nom_locate",
  "nonzero_ext",
  "regex",
+ "ring",
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
@@ -632,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "fct-ast"
-version = "0.2.0-alpha.10"
+version = "0.2.0-alpha.11"
 dependencies = [
  "indexmap",
  "serde",
@@ -641,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "fct-engine"
-version = "0.2.0-alpha.10"
+version = "0.2.0-alpha.11"
 dependencies = [
  "fct-ast",
  "fct-parser",
@@ -650,6 +651,7 @@ dependencies = [
  "getrandom 0.2.17",
  "once_cell",
  "regex",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
@@ -717,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "fct-validator"
-version = "0.2.0-alpha.10"
+version = "0.2.0-alpha.11"
 dependencies = [
  "fct-ast",
  "fct-resolver",

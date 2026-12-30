@@ -1,6 +1,6 @@
 [package]
 name = "facet-compiler"
-version = "0.2.0-alpha.10"
+version = "0.2.0-alpha.11"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -81,6 +81,9 @@ fct-std = { path = "crates/fct-std" }
 fct-wasm = { path = "crates/fct-wasm" }
 
 tempfile = "3"
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+ring = "0.17.14"
 
 [dev-dependencies]
 wasm-pack = "0.12"

@@ -35,7 +35,8 @@ ALPHA6_VERSION = "2.2.0-alpha.6"
 ALPHA7_VERSION = "2.2.0-alpha.7"
 ALPHA8_VERSION = "2.2.0-alpha.8"
 ALPHA9_VERSION = "2.2.0-alpha.9"
-PREVIEW_VERSION = "2.2.0-alpha.10"
+ALPHA10_VERSION = "2.2.0-alpha.10"
+PREVIEW_VERSION = "2.2.0-alpha.11"
 POLICY_VERSION = "1"
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -437,7 +438,7 @@ def parse_document(source: str, base_dir: Path) -> tuple[list[Block], str]:
         index += 1
         body, index = parse_body(lines, index, 2, meta=name == "meta")
         if name == "meta" and isinstance(body, dict) and "facet_version" in body:
-            if selected or body["facet_version"] not in (FACET_VERSION, ALPHA1_VERSION, ALPHA2_VERSION, ALPHA3_VERSION, ALPHA4_VERSION, ALPHA5_VERSION, ALPHA6_VERSION, ALPHA7_VERSION, ALPHA8_VERSION, ALPHA9_VERSION, PREVIEW_VERSION):
+            if selected or body["facet_version"] not in (FACET_VERSION, ALPHA1_VERSION, ALPHA2_VERSION, ALPHA3_VERSION, ALPHA4_VERSION, ALPHA5_VERSION, ALPHA6_VERSION, ALPHA7_VERSION, ALPHA8_VERSION, ALPHA9_VERSION, ALPHA10_VERSION, PREVIEW_VERSION):
                 raise FacetError("F452", "duplicate or unsupported edition selector")
             selected = True
         blocks.append(Block(name=name, attributes=attributes, body=body))
@@ -611,7 +612,7 @@ def render(
                 continue
             body = block.body or {}
             when = block.attributes.get("when", body.get("when", True))
-            if edition == PREVIEW_VERSION:
+            if edition in (ALPHA10_VERSION, PREVIEW_VERSION):
                 if any(isinstance(v, Pipeline) for v in body.values()) or isinstance(body.get("content"), list):
                     raise FacetError("F801", "unsupported Core message")
                 gates = [lookup_literal(source.get("when", True), variables)
@@ -624,7 +625,7 @@ def render(
             if "content" not in body:
                 raise FacetError("F452", f"@{role} requires content")
             content = body["content"]
-            if edition == PREVIEW_VERSION:
+            if edition in (ALPHA10_VERSION, PREVIEW_VERSION):
                 content = lookup_literal(content, variables)
                 if not isinstance(content, (str, list)):
                     raise FacetError("F451", "expected text content")

@@ -16,6 +16,7 @@
 /tests/fixtures/public_outcomes.json -text
 /FACET-v2.2.0-alpha.9-Language-Specification.md -text whitespace=-blank-at-eol
 /FACET-v2.2.0-alpha.10-Language-Specification.md -text whitespace=-blank-at-eol
+/FACET-v2.2.0-alpha.11-Language-Specification.md -text whitespace=-blank-at-eol
 /tests/fixtures/portable_core.json -text
 /tests/fixtures/guard_context.json -text
 /tests/fixtures/guarded_dispatch.json -text

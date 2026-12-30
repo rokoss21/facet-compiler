@@ -28,6 +28,8 @@ pub enum EngineError {
     InvalidOperationContext,
     #[error("duplicate operation; check the previous outcome before retrying")]
     DuplicateOperation,
+    #[error("human approval already consumed; request a new approval")]
+    ApprovalConsumed,
     #[error("operation conflict: the original proposal does not match")]
     OperationConflict,
     #[error("operation claim limit reached; no entry was evicted")]

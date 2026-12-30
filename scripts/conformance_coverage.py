@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "conformance"
-BASELINE = 158
+BASELINE = 163
 CATEGORIES = ("safety", "interoperability", "other")
 # F.5 applies only to non-null attestations. Keep both visible in the backlog.
 ATTESTATION_ONLY = {"560efd3b725b6046", "2782554ab62437f5"}
@@ -44,7 +44,7 @@ def classify(requirements, inventory):
         raise ValueError(f"Invalid risk inventory: missing or stale IDs {sorted(mismatch)}")
     guard_scope = {
         rid for rid, req in requirements.items()
-        if req["section"] in ("13.13", "Appendix F") or req["section"].startswith(("16.6.", "17."))
+        if req["section"] in ("13.13", "13.14", "Appendix F") or req["section"].startswith(("16.6.", "17."))
     }
     misplaced = sorted(rid for rid in guard_scope if risk[rid] != "safety")
     if misplaced:
@@ -131,7 +131,7 @@ def render(requirements, risk, critical, covered, waived, edition):
         "Mapping is not a conformance verdict. See [scope and verification](README.md).",
         "",
         f"All {len(critical)} applicable guard, I/O and evidence MUST / MUST NOT statements "
-        "in §13.13, §16.6, §17 and Appendix F have distinct named positive and negative cases. Conditional signing "
+        "in §13.13, §13.14, §16.6, §17 and Appendix F have distinct named positive and negative cases. Conditional signing "
         "requirements (F.5) remain in the backlog, not waived.",
         "",
     ]

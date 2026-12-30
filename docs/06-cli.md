@@ -5,8 +5,8 @@ title: CLI Reference
 
 # 06. CLI Reference (`facet-fct`)
 
-Review build: **fct 0.2.0-alpha.10**. The default language is **FACET 2.1.3**.
-The [2.2.0-alpha.10 preview](04-type-system.html#preview-constrained-interfaces)
+Review build: **fct 0.2.0-alpha.11**. The default language is **FACET 2.1.3**.
+The [2.2.0-alpha.11 preview](04-type-system.html#preview-constrained-interfaces)
 is selected in the entry document, not with a CLI flag. The tracked-call (§13.7) and native ledger (§§13.8–13.9) APIs are for Rust hosts. Selecting the edition does not give separate CLI invocations a shared operation store.
 
 ## Install from the default branch
@@ -28,7 +28,7 @@ alias fct=facet-fct
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
   --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.10
+# fct 0.2.0-alpha.11
 ```
 
 Use the full path above instead of `facet-fct` to test the preview without
@@ -56,11 +56,11 @@ Commands:
 
 ## Portable Core
 
-With fct 0.2.0-alpha.10, put this in `hello.facet`:
+With fct 0.2.0-alpha.11, put this in `hello.facet`:
 
 ```facet
 @meta
-  facet_version: "2.2.0-alpha.10"
+  facet_version: "2.2.0-alpha.11"
 @vars
   settings: {
     show: true,
@@ -238,7 +238,7 @@ and negative examples of both formats.
 
 ## Offline replay
 
-The review build reads **one** `facet.evidence/3` receipt (FACET 2.2.0-alpha.6 through alpha.10, §13.10).
+The review build reads **one** `facet.evidence/3` receipt (FACET 2.2.0-alpha.6 through alpha.11, §13.10).
 Use `verify` to check its structure and chain. Use `replay` to recover the recorded
 decision and state, and to check the supplied result on success.
 Unlike `agent`, neither command executes handlers. Neither command recovers a live store.
@@ -275,7 +275,7 @@ well as the result. Supplying different anchors does not enable raw output.
 
 ## Run journals
 
-In an **alpha.7 through alpha.10 Hypervisor exec** document, `agent --journal` saves the
+In an **alpha.7 through alpha.11 Hypervisor exec** document, `agent --journal` saves the
 guard prefix before dispatch. Use new paths for both files. Given a contract
 and a recorded script (see [working example](19-agent-loop.html#run-checkpoints)):
 

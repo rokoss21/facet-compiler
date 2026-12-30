@@ -12,7 +12,8 @@ pub const ALPHA6_VERSION: &str = "2.2.0-alpha.6";
 pub const ALPHA7_VERSION: &str = "2.2.0-alpha.7";
 pub const ALPHA8_VERSION: &str = "2.2.0-alpha.8";
 pub const ALPHA9_VERSION: &str = "2.2.0-alpha.9";
-pub const PREVIEW_VERSION: &str = "2.2.0-alpha.10";
+pub const ALPHA10_VERSION: &str = "2.2.0-alpha.10";
+pub const PREVIEW_VERSION: &str = "2.2.0-alpha.11";
 pub const POLICY_VERSION: &str = "1";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub enum Edition {
     Alpha7,
     Alpha8,
     Alpha9,
+    Alpha10,
     Preview,
 }
 
@@ -44,6 +46,7 @@ impl Edition {
             ALPHA7_VERSION => Some(Self::Alpha7),
             ALPHA8_VERSION => Some(Self::Alpha8),
             ALPHA9_VERSION => Some(Self::Alpha9),
+            ALPHA10_VERSION => Some(Self::Alpha10),
             PREVIEW_VERSION => Some(Self::Preview),
             _ => None,
         }
@@ -61,6 +64,7 @@ impl Edition {
             Self::Alpha7 => ALPHA7_VERSION,
             Self::Alpha8 => ALPHA8_VERSION,
             Self::Alpha9 => ALPHA9_VERSION,
+            Self::Alpha10 => ALPHA10_VERSION,
             Self::Preview => PREVIEW_VERSION,
         }
     }

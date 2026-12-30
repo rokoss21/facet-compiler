@@ -136,11 +136,10 @@ pub fn execute_core(input: &std::path::Path, budget: usize) -> Result<()> {
     })
     .resolve_phase1(&source)?;
     let doc = phase.resolved_ast;
-    anyhow::ensure!(
-        doc.edition() == Ok(fct_ast::Edition::Preview),
-        "F801: core requires an explicit {} selector",
-        fct_ast::PREVIEW_VERSION
-    );
+    let Ok(edition @ (fct_ast::Edition::Alpha10 | fct_ast::Edition::Preview)) = doc.edition()
+    else {
+        anyhow::bail!("F801: core requires an explicit alpha.10 or alpha.11 selector");
+    };
     validate_document_with_profile(&doc, ValidationProfile::Core)?;
     let mut vars = HashMap::new();
     for block in &doc.blocks {
@@ -192,7 +191,7 @@ pub fn execute_core(input: &std::path::Path, budget: usize) -> Result<()> {
     });
     let payload = CanonicalPayload {
         metadata: Metadata {
-            facet_version: fct_ast::PREVIEW_VERSION.into(),
+            facet_version: edition.version().into(),
             profile: "core".into(),
             mode: "pure".into(),
             host_profile_id: "local.default.v1".into(),

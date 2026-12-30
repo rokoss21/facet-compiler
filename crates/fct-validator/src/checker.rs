@@ -160,7 +160,10 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                 FacetNode::System(message)
                 | FacetNode::User(message)
                 | FacetNode::Assistant(message)
-                    if doc.edition() == Ok(fct_ast::Edition::Preview) =>
+                    if matches!(
+                        doc.edition(),
+                        Ok(fct_ast::Edition::Alpha10 | fct_ast::Edition::Preview)
+                    ) =>
                 {
                     for item in &message.body {
                         if let BodyNode::KeyValue(kv) = item {

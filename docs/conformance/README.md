@@ -34,23 +34,23 @@ python3 scripts/test_spec_sync.py
 python3 scripts/check_spec_sync.py --standard ../facet-standard
 ```
 
-The [current edition manifest](edition.json) pins [FACET 2.2.0-alpha.10](https://github.com/rokoss21/facet-standard/blob/565e5231749e123561ca7f96781df28ae663c151/SPECIFICATION.md),
-the compiler and policy versions, all nine prior previews and the RFC 0003 and 0007 through 0016 vectors.
+The [current edition manifest](edition.json) pins [FACET 2.2.0-alpha.11](https://github.com/rokoss21/facet-standard/blob/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/SPECIFICATION.md),
+the compiler and policy versions, all ten prior previews and the RFC 0003 and 0007 through 0017 vectors.
 CI fetches that exact revision. It compares the current specification,
-the frozen 2.1.3 and alpha.1 through alpha.9 archives and all eleven fixtures against that checkout.
+the frozen 2.1.3 and alpha.1 through alpha.10 archives and all twelve fixtures against that checkout.
 The initial baseline stays immutable. Run these checks with Python 3.11 or newer.
 The local gate checks the digest and compares newly generated files in a
 temporary directory. It never updates the tracked files.
 
 For RFC 0016, run `python3 conformance/second_impl/check_portable_core.py ./target/release/facet-fct`.
-This compares exact Core bytes and exit statuses on the shared portable
+This compares exact Core bytes and exit statuses for alpha.10 and alpha.11 on the shared portable
 subset, separately from the historical cross-profile comparison.
 
 Re-extract after editing the specification:
 
 ```bash
 python3 scripts/extract_requirements.py \
-  FACET-v2.2.0-alpha.10-Language-Specification.md \
+  FACET-v2.2.0-alpha.11-Language-Specification.md \
   --out docs/conformance/requirements.json
 ```
 
@@ -70,7 +70,7 @@ severity of a known bug. Classifications are review inputs, not generated
 from the presence of tests.
 
 The **blocking subset** is the applicable MUST and MUST NOT statements of
-§13.13, §16.6, §17 and Appendix F in the pinned offline build. Each requires two
+§13.13, §13.14, §16.6, §17 and Appendix F in the pinned offline build. Each requires two
 distinct names in its `tests` list. The `positive` case exercises the
 permitted path or a valid artifact. The `negative` case challenges the
 boundary, for example with a missing grant or altered evidence. A test
@@ -129,7 +129,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **158** mapped statements. `--baseline`
+or identical critical pairs and fewer than **163** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

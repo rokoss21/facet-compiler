@@ -7,12 +7,14 @@
 [![Rust](https://img.shields.io/badge/rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](./LICENSE-MIT)
 
-**Default language: FACET 2.1.3.** This review branch builds **fct 0.2.0-alpha.10**.
-The [FACET 2.2.0-alpha.10 specification](./FACET-v2.2.0-alpha.10-Language-Specification.md) adds
+**Default language: FACET 2.1.3.** This review branch builds **fct 0.2.0-alpha.11**.
+The [FACET 2.2.0-alpha.11 specification](./FACET-v2.2.0-alpha.11-Language-Specification.md) adds
 [constrained tool signatures](./docs/04-type-system.md#preview-constrained-interfaces)
 with [typed outcomes](./docs/19-agent-loop.md#tool-outcomes),
 [logical operation identity](./docs/conformance/offline-review.md#logical-operation-identity)
 and an opt-in [SQLite ledger for native Rust hosts](./docs/conformance/offline-review.md#durable-operation-ledger).
+Native hosts can [require signed one-use human approval](./docs/conformance/offline-review.md#one-use-human-approval)
+before a protected call. A model cannot supply this permission.
 [Retry safety](./docs/conformance/offline-review.md#retry-safety) adds a shared budget
 and a fresh authorization check for each bounded retry. A lost reply is not a retry signal.
 [Replay a recorded attempt](./docs/06-cli.md#offline-replay) without a model, tool credentials or a running database.
@@ -56,7 +58,7 @@ alias fct=facet-fct
 
 ```bash
 facet-fct --version
-# fct 0.1.4 on master; fct 0.2.0-alpha.10 on this review branch
+# fct 0.1.4 on master; fct 0.2.0-alpha.11 on this review branch
 ```
 
 ### 2) Create a minimal contract
@@ -101,10 +103,10 @@ facet-fct run --input hello.facet --runtime-input hello.input.json --exec --form
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
   --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.10
+# fct 0.2.0-alpha.11
 ```
 
-Set `facet_version: "2.2.0-alpha.10"` in the entry file's `@meta` only.
+Set `facet_version: "2.2.0-alpha.11"` in the entry file's `@meta` only.
 See [compatibility and verification](./docs/conformance/offline-review.md#version-decision).
 
 ### Option B: Download release binary

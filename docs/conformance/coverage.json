@@ -1,4 +1,49 @@
 {
+  "abf39222a564b890": {
+    "tests": [
+      "guarded_dispatch_tests::signed_approval_matches_rfc_0017_and_only_enters_once",
+      "guarded_dispatch_tests::approval_is_required_on_every_route_and_cannot_override_policy"
+    ],
+    "positive": "guarded_dispatch_tests::signed_approval_matches_rfc_0017_and_only_enters_once",
+    "negative": "guarded_dispatch_tests::approval_is_required_on_every_route_and_cannot_override_policy",
+    "note": "Require the isolated registration on single and batch paths, retaining prior denials."
+  },
+  "a70cfc3c97805643": {
+    "tests": [
+      "guarded_dispatch_tests::signed_approval_matches_rfc_0017_and_only_enters_once",
+      "guarded_dispatch_tests::altered_or_untrusted_approval_never_authorizes_a_new_binding"
+    ],
+    "positive": "guarded_dispatch_tests::signed_approval_matches_rfc_0017_and_only_enters_once",
+    "negative": "guarded_dispatch_tests::altered_or_untrusted_approval_never_authorizes_a_new_binding",
+    "note": "Independent signed preimages; wrong signer and changes to actor, scope, policy, amount or recipient fail."
+  },
+  "f5da395413d648a9": {
+    "tests": [
+      "guarded_dispatch_tests::signed_approval_matches_rfc_0017_and_only_enters_once",
+      "guarded_dispatch_tests::altered_or_untrusted_approval_never_authorizes_a_new_binding"
+    ],
+    "positive": "guarded_dispatch_tests::signed_approval_matches_rfc_0017_and_only_enters_once",
+    "negative": "guarded_dispatch_tests::altered_or_untrusted_approval_never_authorizes_a_new_binding",
+    "note": "A current signed refusal is distinct from stale or invalid evidence."
+  },
+  "617ded7c3d6e0336": {
+    "tests": [
+      "guarded_dispatch_tests::two_authenticated_intents_cannot_consume_one_nonce_concurrently",
+      "guarded_dispatch_tests::revoked_or_expired_approval_cancels_without_recycling_the_nonce"
+    ],
+    "positive": "guarded_dispatch_tests::two_authenticated_intents_cannot_consume_one_nonce_concurrently",
+    "negative": "guarded_dispatch_tests::revoked_or_expired_approval_cancels_without_recycling_the_nonce",
+    "note": "A single durable claim across independent keys and intents; spent after cancellation and reopen."
+  },
+  "5f5639d800088b01": {
+    "tests": [
+      "guarded_dispatch_tests::signed_approval_matches_rfc_0017_and_only_enters_once",
+      "guarded_dispatch_tests::revoked_or_expired_approval_cancels_without_recycling_the_nonce"
+    ],
+    "positive": "guarded_dispatch_tests::signed_approval_matches_rfc_0017_and_only_enters_once",
+    "negative": "guarded_dispatch_tests::revoked_or_expired_approval_cancels_without_recycling_the_nonce",
+    "note": "Current authority permits entry, revoked authority or expiry after reservation cancels it."
+  },
   "9e2bef917cd52c33": {
     "tests": [
       "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
@@ -1222,7 +1267,7 @@
     ],
     "note": "Compare request metadata, filtered tools and ordered messages between resolved run and test."
   },
-  "213667989b6c4462": {
+  "4bf534d56138e5da": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
@@ -1242,7 +1287,7 @@
     "tests": ["cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"],
     "note": "Nested multiline literals, comments and delimiters, invalid separators and indentation."
   },
-  "f4fff72df3bfbd44": {
+  "cfba4186d13049cd": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
       "evidence_tests::version_selectors_cannot_be_merged_or_set_by_imports"
