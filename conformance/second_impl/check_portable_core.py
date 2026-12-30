@@ -39,7 +39,8 @@ def compare_core(binary, path, case_id, error=None):
 def check(binary, path, edition, case):
     prefix = f'@meta\n  facet_version: "{edition}"\n'
     source = prefix + case["source"]
-    path.write_text(source, encoding="utf-8")
+    # Preserve intentional CRLF fixtures; text-mode writes on Windows add a second CR.
+    path.write_bytes(source.encode("utf-8"))
     out = compare_core(binary, path, case["id"], case.get("error"))
     if "error" in case:
         return
@@ -66,8 +67,11 @@ def source_cases(binary, path, edition):
         for target in ("leaf.facet", "outer.facet"):
             check(binary, path, edition, {"id": f"import-{target}-{i}", "budget": 4096,
                   "source": f'@import "{target}"', "resolved": expected, "messages": [message]})
-    check(binary, path, edition, {"id": "normalized", "budget": 4096, "messages": [message],
-          "source": raw + "\r\n", "resolved": expected})
+    for ending in ("\n", "\r\n", "\r"):
+        check(binary, path, edition, {"id": f"normalized-{ending!r}", "budget": 4096,
+              "messages": [message], "source": raw + ending, "resolved": expected})
+        if not path.read_bytes().endswith((raw + ending).encode("utf-8")):
+            raise ValueError("test fixture changed before normalization")
     check(binary, path, edition, {"id": "escaped-import", "budget": 4096, "messages": [message],
           "source": '@import "le\\u0061f.facet"\n', "resolved": expected})
     # Lists cannot be indexed by a Core message. Inspect the independent merge.
@@ -99,7 +103,7 @@ def policy_cases(binary, path, edition):
     # The expected envelope is literal, not generated from either merged AST.
     base = ('@policy\n  allow: [{id: "x", op: "message_emit", when: {all: [false]}}, '
             '{op: "message_emit", when: false}]\n  deny: [{id: "x", op: "message_emit", unless: false}]\n')
-    path.with_name("rules.facet").write_text(base, encoding="utf-8")
+    path.with_name("rules.facet").write_bytes(base.encode("utf-8"))
     overlay = ('@policy\n  allow: [{id: "x", when: {all: [$flags.ready]}}, '
                '{op: "message_emit", when: false}, {id: "y", op: "message_emit"}]\n'
                '  deny: [{op: "message_emit", when: false}, {id: "x", unless: true}]\n')
@@ -131,7 +135,7 @@ def policy_cases(binary, path, edition):
         expected = {"error": code} if code else {"messages": [], "budget": 4096}
         check(binary, path, edition, {"id": rule, "source": source, **expected})
     bad = '@policy\n  deny: [{id: "x", op: "message_emit", when: {"not": false}}]\n'
-    path.with_name("quoted.facet").write_text(bad, encoding="utf-8")
+    path.with_name("quoted.facet").write_bytes(bad.encode("utf-8"))
     invalid = [
         '@policy\n  defaults: {"message_emit": true}\n',
         '@policy\n  defaults:\n    "message_emit": true\n',
@@ -270,7 +274,7 @@ def main(binary, edition):
                     assert [m["content"][1]["type"] for m in out["messages"]] == ["image", "audio"]
                 path.with_name("execution.json").unlink()
         canonical_stdout(binary, path, edition)
-    print(f'{edition}: {len(SUITE["cases"])} Core vectors, 3 path checks, 21 source cases, {policy_count} policy cases, {profile_count} profile cases, 3 examples and exact UTF-8 output agreed')
+    print(f'{edition}: {len(SUITE["cases"])} Core vectors, 3 path checks, 23 source cases, {policy_count} policy cases, {profile_count} profile cases, 3 examples and exact UTF-8 output agreed')
 
 
 if __name__ == "__main__":

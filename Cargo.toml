@@ -65,10 +65,7 @@ nom_locate = "4.2"
 clap = { version = "4.4", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
-indicatif = "0.17"
 console = "0.15"
-atty = "0.2"
-humantime = "2.1"
 governor = { workspace = true }
 nonzero_ext = { workspace = true }
 regex = "1.10"
@@ -89,7 +86,6 @@ tempfile = "3"
 ring = "0.17.14"
 
 [dev-dependencies]
-wasm-pack = "0.12"
 wasm-bindgen-test = "0.3"
 fct-parser = { path = "crates/fct-parser" }
 fct-resolver = { path = "crates/fct-resolver" }
