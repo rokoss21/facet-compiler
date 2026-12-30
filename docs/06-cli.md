@@ -74,14 +74,20 @@ With fct 0.2.0-alpha.11, put this in `hello.facet`:
 facet-fct core --input hello.facet --budget 3
 ```
 
-The result contains `{"role":"user","content":"Hello"}`, even though five
+The result contains `{"content":"Hello","role":"user"}`, even though five
 UTF-8 bytes exceed the reported budget of three. Core reports the budget;
 `run --pure` enforces it and rejects this critical overflow with F901.
 A document's `@context.budget` takes precedence over the host default.
-Use `core` only for this explicit edition. It resolves imports, validates,
+Use `core` with an explicit alpha.10 or alpha.11 selector. It resolves imports, validates,
 looks up literal variables and emits compact canonical JSON on stdout
 (profile `core`, mode `pure`). No execution graph, tools, guard or
 `execution.json`. The default `run` command still uses Hypervisor.
+
+For byte comparisons use `core` or `run --format json`. Both print a UTF-8
+[canonical JSON](https://www.rfc-editor.org/rfc/rfc8785.html#section-3.2)
+request followed by one LF. The LF frames the CLI output; it is not part
+of the canonical value. `--format pretty` is for reading, not byte comparison.
+The document hash covers resolved source, not either output format.
 
 Quoted `"$name"` stays text. Missing names and fields give F401 and F405;
 a numeric index gives F452. Gates require booleans and text requires a

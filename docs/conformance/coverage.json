@@ -1,4 +1,12 @@
 {
+  "235e4c53c3c201bf": {
+    "tests": [
+      "cross_implementation_tests::canonical_bytes_match_jcs_vectors_in_both_implementations",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors",
+      "replay_determinism_tests::canonical_output_is_stable_across_repeated_runs"
+    ],
+    "note": "§18.2: literal UTF-8 bytes for both Core implementations and Rust Hypervisor; serializer vectors for UTF-16 ordering, escapes, numeric thresholds and negative zero. Not an exhaustive JCS certification."
+  },
   "d3a0d7a6e84e3cbf": {
     "tests": [
       "interface_tools_tests::visibility_decisions_bind_operation_and_render_context",

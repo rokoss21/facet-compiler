@@ -1,6 +1,7 @@
 """Exercise RFC 0016 on the same edition and profile, without network access."""
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from shutil import copytree
 import subprocess
@@ -165,6 +166,7 @@ def profile_cases(binary, path, edition):
         ('@vars\n  x: true\n@meta\n  tag: $x\n', "F452"),
         ('@context\n  budget: true\n', "F452"),
         ('@context\n  budget: -1\n', "F452"),
+        ('@context\n  budget: 1' + '0' * 320 + '\n', "F003"),
         ('@context\n  budget: "2"\n', "F452"),
         ('@context\n  defaults: {priority: 1}\n', "F452"),
         ('@context\n  budget: 1\n  defaults: {shrink: false}\n', "F452"),
@@ -187,6 +189,34 @@ def profile_cases(binary, path, edition):
           "messages": [{"role": "user", "content": "ok"}],
           "policy_hash": "sha256:" + sha256(envelope).hexdigest()})
     return len(errors) + 2
+
+
+def canonical_stdout(binary, path, edition):
+    # Adjacent integer IDs must not collapse when converted to binary64 for JCS.
+    keyed = ('@vars(key="id")\n  rows: [{id: 9007199254740992}]\n'
+             '@vars\n  rows: [{id: 9007199254740993}]\n')
+    blocks, _ = parse_document(keyed, path.parent)
+    rows = merged_singleton(blocks, "vars")["rows"]
+    if [row["id"] for row in rows] != [9007199254740992, 9007199254740993]:
+        raise ValueError("serialized number used as a keyed merge identity")
+    source = (f'@meta\n  facet_version: "{edition}"\n@context\n  budget: 100\n'
+              '@user\n  content: "Caf\u00e9\\n\\u000f"\n')
+    path.write_bytes(source.encode("utf-8"))
+    digest = sha256(source.encode("utf-8")).hexdigest()
+    for profile, command in [
+        ("core", [binary, "core", "--input", path]),
+        ("core", [sys.executable, Path(__file__).with_name("facet_core.py"), path]),
+        ("hypervisor", [binary, "run", "--input", path, "--pure", "--format", "json"]),
+    ]:
+        expected = ('{"messages":[{"content":"Caf\u00e9\\n\\u000f","role":"user"}],'
+                    '"metadata":{"budget_units":100,"document_hash":"sha256:' + digest +
+                    '","facet_version":"' + edition + '","host_profile_id":"local.default.v1",'
+                    '"mode":"pure","policy_hash":null,"policy_version":"1","profile":"' + profile +
+                    '","target_provider_id":"unknown-provider"},"tools":[]}\n')
+        result = subprocess.run(command, cwd=path.parent, capture_output=True, timeout=10,
+                                env={**os.environ, "PYTHONIOENCODING": "ascii"})
+        if result.returncode or result.stdout != expected.encode("utf-8"):
+            raise ValueError(f"unexpected canonical request: {result!r}")
 
 
 def main(binary, edition):
@@ -231,7 +261,8 @@ def main(binary, edition):
                 else:
                     assert [m["content"][1]["type"] for m in out["messages"]] == ["image", "audio"]
                 path.with_name("execution.json").unlink()
-    print(f'{edition}: {len(SUITE["cases"])} Core vectors, 3 path checks, 21 source cases, {policy_count} policy cases, {profile_count} profile cases and 3 examples agreed')
+        canonical_stdout(binary, path, edition)
+    print(f'{edition}: {len(SUITE["cases"])} Core vectors, 3 path checks, 21 source cases, {policy_count} policy cases, {profile_count} profile cases, 3 examples and exact UTF-8 output agreed')
 
 
 if __name__ == "__main__":

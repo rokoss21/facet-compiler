@@ -21,6 +21,51 @@ fn python() -> Option<&'static str> {
 }
 
 #[test]
+fn canonical_bytes_match_jcs_vectors_in_both_implementations() {
+    // Test serialization below the grammar layer: Core has no floating-point
+    // message content and identifiers cannot contain supplementary characters.
+    let sample = serde_json::json!({
+        "numbers": [-0.0, 1.0, 1e-7, 1e-6, -1.23e-5, 1e20, 1e21, 5e-324],
+        "keys": [{"\u{e000}": true, "\u{10000}": null, "\r": "é\n\u{f}"}]
+    });
+    let expected = concat!(
+        r#"{"keys":[{"\r":"é\n\u000f","#,
+        "\"\u{10000}\":null,\"\u{e000}\":true}],",
+        r#""numbers":[0,1,1e-7,0.000001,-0.0000123,100000000000000000000,1e+21,5e-324]}"#
+    );
+    assert_eq!(
+        serde_json_canonicalizer::to_string(&sample).unwrap(),
+        expected
+    );
+    let output = Command::new(python().expect("Python 3 is required for the JCS comparison"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("conformance/second_impl"))
+        .args([
+            "-c",
+            r#"
+import json, sys
+from facet_core import jcs
+for invalid in (float('inf'), float('-inf'), float('nan'), '\ud800'):
+    try:
+        jcs([invalid])
+    except ValueError:
+        continue
+    raise AssertionError("accepted invalid JCS value")
+sys.stdout.buffer.write(jcs(json.loads(sys.argv[1])).encode('utf-8'))
+"#,
+        ])
+        .arg(sample.to_string())
+        .env("PYTHONUTF8", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, expected.as_bytes());
+}
+
+#[test]
 fn portable_core_matches_canonical_bytes_and_errors() {
     let output = Command::new(python().expect("Python 3 is required for RFC 0016"))
         .arg("conformance/second_impl/check_portable_core.py")

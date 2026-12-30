@@ -23,6 +23,7 @@ import re
 import sys
 import unicodedata
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -93,7 +94,11 @@ def parse_scalar(text: str) -> Any:
     if text == "null":
         return None
     if re.fullmatch(r"-?[0-9]+", text):
-        return int(text)
+        # Keep finite integer identities exact until the wire boundary.
+        if not math.isfinite(float(text)):
+            raise FacetError("F003", "integer outside finite binary64 range")
+        magnitude = int(text.lstrip("-0") or "0")
+        return -magnitude if text.startswith("-") else magnitude
     if re.fullmatch(r"-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?", text):
         value = float(text)
         if math.isfinite(value):
@@ -574,9 +579,31 @@ def sha256_prefixed(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+def jcs_number(number: float) -> str:
+    """Use shortest round-trip digits with the ECMAScript notation thresholds."""
+    if not math.isfinite(number):
+        raise ValueError("non-finite JCS number")
+    if number == 0:
+        return "0"
+    digits = repr(number)
+    if 1e-6 <= abs(number) < 1e21:
+        return format(Decimal(digits), "f").removesuffix(".0")
+    mantissa, exponent = digits.split("e")
+    return f"{mantissa}e{int(exponent):+d}"
+
+
 def jcs(value: Any) -> str:
-    """RFC 8785-shaped serialization: sorted keys, no insignificant whitespace."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    """RFC 8785 §3.2: sort raw UTF-16 units recursively, never array elements."""
+    if isinstance(value, dict):
+        keys = sorted(value, key=lambda key: key.encode("utf-16-be"))
+        return "{" + ",".join(jcs(key) + ":" + jcs(value[key]) for key in keys) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(jcs(item) for item in value) + "]"
+    if type(value) in (int, float):
+        return jcs_number(float(value))
+    if isinstance(value, str):
+        value.encode("utf-8")  # Reject lone surrogates even before a caller hashes the text.
+    return json.dumps(value, allow_nan=False, ensure_ascii=False)
 
 
 def merge_policy_rules(previous: list, incoming: list) -> list:
@@ -624,7 +651,10 @@ def merged_singleton(blocks: list[Block], name: str) -> dict[str, Any] | None:
                 if isinstance(rows, list) and isinstance(merged.get(key), list):
                     ordered = {}
                     for row in [*merged[key], *rows]:
-                        identity = row[field] if isinstance(row[field], str) else jcs(row[field])
+                        # Merge identities are source values, not binary64 wire numbers.
+                        identity = row[field] if isinstance(row[field], str) else json.dumps(
+                            row[field], sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                        )
                         ordered[identity] = deep_merge(ordered.get(identity, {}), row)
                     body[key] = list(ordered.values())
         merged = deep_merge(merged or {}, body)
@@ -847,7 +877,7 @@ def main() -> int:
     except FacetError as error:
         print(str(error), file=sys.stderr)
         return 1
-    print(jcs(payload))
+    sys.stdout.buffer.write(jcs(payload).encode("utf-8") + b"\n")
     return 0
 
 

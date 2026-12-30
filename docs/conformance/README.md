@@ -263,8 +263,12 @@ The tests cover recorded inputs and synthetic handlers. The import fixture
 does not prove process isolation. The [source-level lens cases](../../tests/guard_defaults_tests.rs)
 check argument evaluation, gas, cache identity and zero dispatch on denial.
 The input-hash fixtures include UTF-16 key ordering, number formatting and
-rejection of non-finite values. These are focused regressions, not a full
-JCS suite. Review the assertions as well as the IDs: a mapping alone
+rejection of non-finite values. The [canonical output tests](../../tests/cross_implementation_tests.rs)
+check recursive key ordering and numeric boundaries below the grammar layer.
+The [portable check](../../conformance/second_impl/check_portable_core.py)
+compares stdout with literal UTF-8 requests, including under an ASCII Python
+stream encoding. These are focused regressions, not a full JCS suite.
+Review the assertions as well as the IDs: a mapping alone
 cannot tell whether a test checks every clause.
 
 ## Verify and update
@@ -284,7 +288,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **245** mapped statements. `--baseline`
+or identical critical pairs and fewer than **246** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 
