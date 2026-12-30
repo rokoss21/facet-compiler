@@ -76,11 +76,6 @@ impl ProviderAdapter for OpenAiCompatAdapter {
             .messages
             .iter()
             .map(|message| {
-                if !matches!(message.role.as_str(), "system" | "user" | "assistant") {
-                    return Err(AdapterError::UnsupportedRequest(
-                        "unknown canonical role".into(),
-                    ));
-                }
                 Ok(serde_json::json!({
                     "role": message.role,
                     "content": Self::content_to_json(&message.content)?,

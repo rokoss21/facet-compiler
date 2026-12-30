@@ -70,21 +70,10 @@ impl ProviderAdapter for AnthropicMessagesAdapter {
                     "empty content block list".into(),
                 ));
             }
-            match message.role.as_str() {
-                "system" if messages.is_empty() => system.extend(blocks),
-                "system" => {
-                    return Err(AdapterError::UnsupportedRequest(
-                        "system message after conversation would have to be reordered".into(),
-                    ))
-                }
-                "user" | "assistant" => {
-                    messages.push(json!({"role":message.role, "content":blocks}))
-                }
-                _ => {
-                    return Err(AdapterError::UnsupportedRequest(
-                        "unknown canonical role".into(),
-                    ))
-                }
+            if message.role == "system" {
+                system.extend(blocks);
+            } else {
+                messages.push(json!({"role":message.role, "content":blocks}));
             }
         }
         if messages.is_empty() {

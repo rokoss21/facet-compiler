@@ -30,6 +30,171 @@ fn adapters() -> [Box<dyn ProviderAdapter>; 2] {
     ]
 }
 
+fn recorded_profiles() -> Vec<Box<dyn ProviderAdapter>> {
+    vec![
+        Box::new(OpenAiCompatAdapter::new("offline")),
+        Box::new(AnthropicMessagesAdapter::new("offline", 128)),
+        Box::new(fct_adapter::OpenAiResponsesAdapter::new("offline")),
+        #[cfg(feature = "streaming")]
+        Box::new(fct_adapter::openai::ChatStreamAdapter::new("offline")),
+    ]
+}
+
+#[test]
+fn noncanonical_base_roles_are_rejected_without_repair() {
+    for roles in [["user", "system"], ["assistant", "user"], ["user", "tool"]] {
+        for adapter in recorded_profiles() {
+            let mut base = fixture();
+            // The constrained fixture uses a union outside the Responses subset.
+            base.tools.clear();
+            base.metadata.target_provider_id = adapter.provider_id().into();
+            base.messages = roles
+                .map(|role| CanonicalMessage {
+                    role: role.into(),
+                    content: Content::Text("private".into()),
+                })
+                .into();
+            assert!(
+                matches!(
+                    adapter.render_request(&base),
+                    Err(AdapterError::UnsupportedRequest(_))
+                ),
+                "{}: {roles:?}",
+                adapter.provider_id()
+            );
+            assert!(fct_adapter::ToolSession::new(adapter, &base).is_err());
+        }
+    }
+}
+
+#[test]
+fn compiled_request_preserves_only_included_messages_and_tools() {
+    use fct_adapter::{ToolSession, TurnProfile};
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("base.facet"),
+        r#"@meta
+  facet_version: "2.2.0-alpha.11"
+@context
+  budget: 4096
+@interface Stock
+  fn lookup(units: int<min=1, max=8>) -> string (effect="read")
+  fn adjust(units: int) -> string (effect="write")
+@interface Catalog
+  fn find(sku: string) -> string (effect="read")
+@policy
+  deny: [{op: "tool_expose", name: "Stock.adjust"}]
+  allow: [{op: "tool_expose", name: "Catalog.*"}, {op: "tool_expose", name: "Stock.*"}]
+@assistant
+  content: "ack"
+@system
+  content: "first"
+  tools: [$Catalog, $Stock]
+@user
+  content: [{type: "text", text: "A "}, {type: "text", text: "B"}]
+@system
+  content: [{type: "text", text: "second"}, {type: "text", text: "third"}]
+@user(when=false)
+  content: "omitted"
+@user
+  content: "last"
+"#,
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+        .current_dir(dir.path())
+        .args(["run", "--input", "base.facet", "--pure", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let canonical: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let messages = &canonical["messages"];
+    let tools = canonical["tools"].as_array().unwrap();
+    let text = |s: &str| json!({"type":"text","text":s});
+    assert_eq!(
+        messages,
+        &json!([
+            {"role":"system","content":"first"},
+            {"role":"system","content":[text("second"),text("third")]},
+            {"role":"user","content":[text("A "),text("B")]},
+            {"role":"user","content":"last"},
+            {"role":"assistant","content":"ack"}
+        ])
+    );
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[0]["name"], "Stock.lookup");
+    assert_eq!(tools[1]["name"], "Catalog.find");
+    assert_eq!(
+        tools[0]["parameters"]["properties"]["units"],
+        json!({"type":"integer","minimum":1,"maximum":8})
+    );
+    assert_eq!(canonical["metadata"]["facet_version"], "2.2.0-alpha.11");
+    assert!(canonical["metadata"]["policy_hash"].is_string());
+
+    for adapter in recorded_profiles() {
+        let mut base: CanonicalPayload = serde_json::from_value(canonical.clone()).unwrap();
+        // Standalone run has no target; the host binds one before starting a session.
+        base.metadata.target_provider_id = adapter.provider_id().into();
+        let before = fct_render::to_json_compact(&base).unwrap();
+        let profile = adapter.turn_profile().unwrap();
+        let wire = adapter.render_request(&base).unwrap();
+        let session = ToolSession::new(adapter, &base).unwrap();
+        assert_eq!(session.request().unwrap(), &wire);
+        assert_eq!(fct_render::to_json_compact(&base).unwrap(), before);
+        match profile {
+            TurnProfile::Chat => assert_eq!(&wire["messages"], messages),
+            TurnProfile::Messages => {
+                assert_eq!(
+                    wire["system"],
+                    json!([text("first"), text("second"), text("third")])
+                );
+                assert_eq!(
+                    wire["messages"],
+                    json!([
+                        messages[2],
+                        {"role":"user","content":[text("last")]},
+                        {"role":"assistant","content":[text("ack")]}
+                    ])
+                );
+            }
+            TurnProfile::Responses => {
+                let mut input = messages.clone();
+                for index in [1, 2] {
+                    for block in input[index]["content"].as_array_mut().unwrap() {
+                        block["type"] = json!("input_text");
+                    }
+                }
+                assert_eq!(wire["input"], input);
+            }
+        }
+        let functions = wire["tools"].as_array().unwrap();
+        assert_eq!(functions.len(), tools.len());
+        for (tool, function) in tools.iter().zip(functions) {
+            let mut parameters = tool["parameters"].clone();
+            let (function, schema) = match profile {
+                TurnProfile::Chat => (&function["function"], "parameters"),
+                TurnProfile::Messages => (function, "input_schema"),
+                TurnProfile::Responses => {
+                    assert_eq!(function["strict"], true);
+                    parameters["additionalProperties"] = json!(false);
+                    (function, "parameters")
+                }
+            };
+            assert_eq!(
+                function["name"],
+                tool["name"].as_str().unwrap().replace('.', "__")
+            );
+            assert_eq!(function["description"], tool["description"]);
+            assert_eq!(function[schema], parameters);
+        }
+    }
+}
+
 fn response(chat: bool, name: &str) -> Value {
     let args = json!({"sku":"AB1","units":3,"lane":null,"nested":{"labels":{},"vectors":[[1,2]],"fallback":null}});
     if chat {

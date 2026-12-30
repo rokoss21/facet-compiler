@@ -143,6 +143,16 @@
       "import_validation_tests::vars_singleton_merge_preserves_first_insertion_order"
     ]
   },
+  "d7bda98ef833ea68": {
+    "tests": [
+      "adapter_profile_tests::compiled_request_preserves_only_included_messages_and_tools",
+      "adapter_profile_tests::noncanonical_base_roles_are_rejected_without_repair",
+      "adapter_profile_tests::unsupported_schema_never_loses_keywords_or_accepts_a_response",
+      "turn_envelope_tests::responses_never_downgrade_strict_or_discard_unsupported_nested_schemas",
+      "turn_envelope_tests::unsupported_content_missing_protection_and_wrong_target_fail_closed"
+    ],
+    "note": "§10.5: CLI Canonical JSON to offline Chat, Messages and Responses. Check ordered text blocks, policy-filtered schema projection and target binding. The host retains original grouping; no live transport claim."
+  },
   "ca152e606a4a3fae": {
     "tests": [
       "evidence_tests::edition_binds_request_report_hashes_and_verification",
@@ -182,6 +192,14 @@
       "gas_boundary_tests::comparisons_do_not_silently_replace_missing_metrics_with_zero",
       "gas_boundary_tests::gas_exhaustion_cannot_wrap_or_charge_a_refused_call"
     ]
+  },
+  "f192f110fa0db664": {
+    "tests": [
+      "evidence_tests::suite_artifacts_verify_independently_without_overwriting_run",
+      "evidence_tests::edition_binds_request_report_hashes_and_verification",
+      "artifact_verify_tests::neither_format_accepts_missing_reordered_duplicate_inserted_or_modified_events"
+    ],
+    "note": "§20: run writes execution.json. Multi-case test reports keep an Appendix F record per case instead of overwriting a shared file, including a denied mock. Verify each independently."
   },
   "3357d4959e38e340": {
     "tests": [

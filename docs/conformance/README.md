@@ -285,6 +285,19 @@ stream encoding. These are focused regressions, not a full JCS suite.
 Review the assertions as well as the IDs: a mapping alone
 cannot tell whether a test checks every clause.
 
+## Request and evidence boundaries
+
+The [adapter checks](../../tests/adapter_profile_tests.rs) start with a real
+`run` result. They compare the included messages, tool order and parameter
+constraints against three offline request formats (§10.5). Unsupported base
+roles and out-of-order groups must fail, not be repaired. The target host
+retains the canonical request; provider JSON is not a substitute for it.
+
+The [CLI evidence checks](../../tests/evidence_tests.rs) verify §20 separately.
+They compare the bytes of a run and an equivalent test, replay the chain for
+each test including a denied mock, and call `verify` on each extracted record.
+The suite report itself is not an Appendix F artifact.
+
 ## Verify and update
 
 ```bash
@@ -302,7 +315,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **250** mapped statements. `--baseline`
+or identical critical pairs and fewer than **252** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

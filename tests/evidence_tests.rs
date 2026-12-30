@@ -179,6 +179,72 @@ fn preview_mocks_validate_returns_without_fabricating_arguments() {
 }
 
 #[test]
+fn suite_artifacts_verify_independently_without_overwriting_run() {
+    let case = Fixture::new("suite-artifacts");
+    fs::write(
+        case.0.join("main.facet"),
+        r#"@meta
+  facet_version: "2.2.0-alpha.11"
+@interface Catalog
+  fn stock() -> string (effect="read")
+@policy
+  allow: [{op: "tool_call", name: "Catalog.stock"}]
+@user
+  content: "inventory"
+@test "base"
+  assert:
+    - canonical.messages[0].role == "user"
+@test "mock"
+  mock:
+    Catalog.stock: "available"
+  assert:
+    - canonical.messages[0].role == "user"
+"#,
+    )
+    .unwrap();
+    let run_path = case.0.join("execution.json");
+    let check = Fixture::new("verify-suite-artifacts");
+    for mode in ["pure", "exec"] {
+        let flag = format!("--{mode}");
+        case.invoke("run", &["--format", "json", &flag], true);
+        let run_bytes = fs::read(&run_path).unwrap();
+        let report = case.invoke("test", &["--output", "json", &flag], mode == "exec");
+        assert_eq!(fs::read(&run_path).unwrap(), run_bytes);
+        let tests = report["tests"].as_array().unwrap();
+        assert_eq!(tests.len(), 2);
+        for test in tests {
+            let bytes = test["execution"].as_str().unwrap().as_bytes();
+            let artifact: Value = serde_json::from_slice(bytes).unwrap();
+            assert_eq!(
+                artifact["provenance"]["hash_chain"]["head"],
+                replay(&artifact, mode)
+            );
+            match test["name"].as_str().unwrap() {
+                "base" => assert_eq!(bytes, run_bytes),
+                "mock" => {
+                    let first = &artifact["provenance"]["events"][0];
+                    assert_eq!(first["seq"], 1);
+                    assert_eq!(first["op"], "tool_call");
+                    assert_eq!(
+                        first["decision"],
+                        if mode == "pure" { "denied" } else { "allowed" }
+                    );
+                    if mode == "pure" {
+                        assert!(test["error"].as_str().unwrap().starts_with("F801:"));
+                    }
+                }
+                _ => panic!("unexpected test"),
+            }
+            fs::write(check.0.join("execution.json"), bytes).unwrap();
+            let result = check.invoke("verify", &["--profile", "hypervisor", "--mode", mode], true);
+            assert_eq!(result["format"], "appendix-f/2.2.0-alpha.11");
+            assert_eq!(result["hash_consistent"], true);
+            assert_eq!(result["execution_attested"], false);
+        }
+    }
+}
+
+#[test]
 fn edition_binds_request_report_hashes_and_verification() {
     let case = Fixture::new("editions");
     let source = r#"@interface Catalog

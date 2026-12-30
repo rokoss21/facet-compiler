@@ -186,6 +186,20 @@ facet-fct test --input examples/spec/08_test_suite.facet --output json --exec |
   jq '.tests[] | {name, status, evidence: (.execution | fromjson)}'
 ```
 
+Section 20 recommends `execution.json` for an individual artifact. The
+`run` command writes it beside the source. A test suite can have several
+independent chains, so `test` leaves that file untouched. To check a case,
+extract its `execution` string from the JSON report, not the entire suite.
+For example, for the first case of an Exec report in a private directory:
+
+```bash
+jq -er '.tests[0].execution | strings' report.json > case-0.json &&
+  facet-fct verify --artifact case-0.json --profile hypervisor --mode exec
+```
+
+Use the original mode, even if the operation was denied. A consistent
+chain does not imply a successful call or a verified signature.
+
 The CLI binds the resolved source, not the test overrides, to the document
 hash. Assertions see the allocated, policy-filtered messages and visible
 tools, not the source blocks. With the same configuration and no overrides

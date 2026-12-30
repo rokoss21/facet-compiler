@@ -169,9 +169,35 @@ pub struct ToolNameMap {
 
 impl ToolNameMap {
     fn for_request(canonical: &CanonicalPayload) -> AdapterResult<Self> {
-        if canonical.messages.iter().any(|message| matches!(&message.content,
-            Content::Items(items) if items.iter().any(|item| !matches!(item, ContentItem::Text {..})))) {
-            return Err(AdapterError::UnsupportedRequest("media requires explicit host mapping".into()));
+        // §18.1.2 applies to the compiled base, not the session's native turn history.
+        let mut previous = 0;
+        for message in &canonical.messages {
+            let rank = match message.role.as_str() {
+                "system" => 0,
+                "user" => 1,
+                "assistant" => 2,
+                _ => {
+                    return Err(AdapterError::UnsupportedRequest(
+                        "unknown canonical role".into(),
+                    ))
+                }
+            };
+            if rank < previous {
+                return Err(AdapterError::UnsupportedRequest(
+                    "noncanonical message order".into(),
+                ));
+            }
+            previous = rank;
+            if let Content::Items(items) = &message.content {
+                if items
+                    .iter()
+                    .any(|item| !matches!(item, ContentItem::Text { .. }))
+                {
+                    return Err(AdapterError::UnsupportedRequest(
+                        "media requires explicit host mapping".into(),
+                    ));
+                }
+            }
         }
         let names = Self::build(
             canonical.tools.iter().map(|t| t.name.clone()),

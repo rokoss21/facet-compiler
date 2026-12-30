@@ -121,9 +121,6 @@ impl ProviderAdapter for OpenAiResponsesAdapter {
         let names = self.capabilities(base)?;
         let mut input = Vec::new();
         for message in &base.messages {
-            if !matches!(message.role.as_str(), "system" | "user" | "assistant") {
-                return Err(unsupported("unknown canonical role"));
-            }
             let content = match &message.content {
                 Content::Text(text) => json!(text),
                 Content::Items(items) => {

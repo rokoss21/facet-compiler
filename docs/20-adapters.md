@@ -17,7 +17,17 @@ An adapter is not a convenience layer; it carries obligations.
 
 **Preserve message order and roles.** §18.1.2 fixes canonical order: all
 `@system` blocks, then `@user`, then `@assistant`, each in Resolved Source Form
-order. An adapter may not reorder, merge, or drop messages.
+order. The built-in adapters reject an unknown role or an out-of-order
+base instead of sorting it. They do not sort the native continuation:
+assistant calls and their replies stay in turn order.
+
+**Keep the canonical base.** At the §10.5 boundary, standalone `run`
+returns Canonical JSON. A provider-bound host retains that object and
+renders a separate request. Chat uses `messages`; Responses uses `input`
+and labels text blocks `input_text`. Messages lifts system text blocks
+into an ordered top-level `system` list. The host retains their original
+message boundaries, which the wire list alone cannot reconstruct.
+No adapter adds back a message excluded by `when` or a tool denied by policy.
 
 **Preserve tool identity.** Canonical tool names are `Interface.fn` (§16.2.6) —
 the same string policy rules match on. Most providers restrict tool names to
