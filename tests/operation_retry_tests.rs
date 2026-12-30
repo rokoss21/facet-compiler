@@ -252,7 +252,13 @@ fn workers_serialize_duplicates_and_distinct_budget_claims() {
             let path = dir.path().join("ledger");
             let mut ledger = OperationLedger::create(&path, ctx.scope_hash, budget).unwrap();
             let workers = (0..n)
-                .map(|_| OperationLedger::open(&path, ctx.scope_hash, budget).unwrap())
+                .map(|_| {
+                    let mut db = OperationLedger::open(&path, ctx.scope_hash, budget).unwrap();
+                    // Allow 100 concurrent writers to queue behind durable commits on CI disks.
+                    db.set_busy_timeout(std::time::Duration::from_secs(60))
+                        .unwrap();
+                    db
+                })
                 .collect::<Vec<_>>();
             let gate = Barrier::new(n);
             let results = thread::scope(|s| {

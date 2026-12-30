@@ -5,6 +5,7 @@ use crate::operation::check_digest;
 use crate::{EngineError, EngineResult, OperationProposal};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::path::Path;
+use std::time::Duration;
 
 /// A host confirmation, not a value inferred from the provider response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +90,7 @@ impl From<rusqlite::Error> for EngineError {
 }
 
 fn configure(db: &Connection) -> EngineResult<()> {
-    db.busy_timeout(std::time::Duration::from_secs(5))?;
+    db.busy_timeout(Duration::from_secs(5))?;
     db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL;")?;
     Ok(())
 }
@@ -264,6 +265,17 @@ impl OperationLedger {
 
     pub fn storage_limit_bytes(&self) -> u64 {
         self.limit_bytes
+    }
+
+    /// Configure SQLite lock waiting on this connection only (default: 5 seconds).
+    /// Millisecond precision; zero disables waiting. Never retries a dispatch.
+    pub fn set_busy_timeout(&mut self, timeout: Duration) -> EngineResult<()> {
+        // rusqlite panics if the millisecond count cannot fit SQLite's signed int.
+        if timeout.as_millis() > i32::MAX as u128 {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        self.db.busy_timeout(timeout)?;
+        Ok(())
     }
 
     /// Maintenance only: stop all workers and reopen other connections afterwards.
@@ -623,6 +635,31 @@ mod tests {
     };
 
     #[test]
+    fn lock_wait_is_bounded_and_local_to_the_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger");
+        let scope = format!("sha256:{}", "a".repeat(64));
+        let mut db = OperationLedger::create(&path, &scope, 10).unwrap();
+        let timeout = |ledger: &OperationLedger| {
+            ledger
+                .db
+                .query_row("PRAGMA busy_timeout", [], |r| r.get::<_, i64>(0))
+                .unwrap()
+        };
+        assert_eq!(timeout(&db), 5000);
+        db.set_busy_timeout(Duration::from_secs(60)).unwrap();
+        assert!(matches!(
+            db.set_busy_timeout(Duration::MAX),
+            Err(EngineError::InvalidOperationContext)
+        ));
+        assert_eq!(timeout(&db), 60_000);
+        let other = OperationLedger::open(&path, &scope, 10).unwrap();
+        assert_eq!(timeout(&other), 5000);
+        db.set_busy_timeout(Duration::ZERO).unwrap();
+        assert_eq!(timeout(&db), 0);
+    }
+
+    #[test]
     fn v2_upgrade_never_backfills_evidence_or_reopens_an_existing_claim() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("old.db");
@@ -683,7 +720,7 @@ mod tests {
             ["proposed", "authorized", "dispatching", "unknown"]
         );
 
-        db.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        db.set_busy_timeout(Duration::ZERO).unwrap();
         let lock = original
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .unwrap();
@@ -799,7 +836,7 @@ mod tests {
                 .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap()
         };
-        ledger.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        ledger.set_busy_timeout(Duration::ZERO).unwrap();
         let reader = Connection::open(&path).unwrap();
         reader
             .execute_batch("BEGIN; SELECT * FROM config;")
@@ -834,7 +871,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("operations.db");
         let mut ledger = OperationLedger::create_bounded(&file, &hash, 8, 131072).unwrap();
-        ledger.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        ledger.set_busy_timeout(Duration::ZERO).unwrap();
         let reader = Connection::open(&file).unwrap();
         // A rollback-journal reader permits BEGIN IMMEDIATE, but blocks COMMIT.
         let lock = || {

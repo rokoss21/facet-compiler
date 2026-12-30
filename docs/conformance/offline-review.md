@@ -235,7 +235,14 @@ are available. The safe next action is to check the first attempt, not resend it
    matching bindings, the latest failed predecessor and enough budget and
    attempts are required. Dispatch the new ticket once. No loop runs automatically.
 
-Workers use individual connections to **one local store**. A busy pre-entry
+Workers use individual connections to **one local store**. Each connection
+starts with a five-second SQLite busy timeout. A trusted host can call
+`ledger.set_busy_timeout(Duration::from_secs(60))?` on a worker connection,
+as in the [100-worker test](../../tests/operation_retry_tests.rs). The wait
+applies to lock contention, not the operation as a whole. It neither retries
+a handler nor guarantees that a lock will be acquired. Zero disables waiting.
+
+A busy pre-entry
 transaction grants no permission to dispatch. Investigate the last committed
 state; do not retry on contention alone. An uncommitted outcome after entry
 requires reconciliation. For observational calls use `execute_read`, which
