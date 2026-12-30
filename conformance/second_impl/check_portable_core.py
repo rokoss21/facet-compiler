@@ -7,13 +7,16 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from facet_core import enforce_core_profile, merged_singleton, parse_document
+
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = json.loads((ROOT / "tests/fixtures/portable_core.json").read_text(encoding="utf-8"))
 
 
 
 def check(binary, path, edition, case):
-    source = f'@meta\n  facet_version: "{edition}"\n' + case["source"]
+    prefix = f'@meta\n  facet_version: "{edition}"\n'
+    source = prefix + case["source"]
     path.write_text(source, encoding="utf-8")
     outputs = []
     for command in ([binary, "core", "--input", path],
@@ -37,8 +40,49 @@ def check(binary, path, edition, case):
     meta = out["metadata"]
     assert meta["profile"] == "core" and meta["mode"] == "pure"
     assert meta["facet_version"] == edition and meta["budget_units"] == case["budget"]
-    if "@import" not in source:
-        assert meta["document_hash"] == "sha256:" + sha256(source.encode()).hexdigest()
+    if "resolved" in case or "@import" not in source:
+        resolved = prefix + case.get("resolved", case["source"])
+        assert meta["document_hash"] == "sha256:" + sha256(resolved.encode()).hexdigest(), case["id"]
+
+
+def source_cases(binary, path, edition):
+    # Compare each implementation to literal expected bytes, not only to its peer.
+    message = {"role": "user", "content": "Caf\u00e9"}
+    expected = '@user\n  content: "Caf\u00e9"\n'
+    raw = '@user\r\n  content: "Cafe\u0301"'
+    path.with_name("outer.facet").write_bytes(b'@import "leaf.facet"\r\n\r\n')
+    for i, ending in enumerate(("", "\n", "\r\n\r\n")):
+        path.with_name("leaf.facet").write_bytes((raw + ending).encode())
+        for target in ("leaf.facet", "outer.facet"):
+            check(binary, path, edition, {"id": f"import-{target}-{i}", "budget": 4096,
+                  "source": f'@import "{target}"', "resolved": expected, "messages": [message]})
+    check(binary, path, edition, {"id": "normalized", "budget": 4096, "messages": [message],
+          "source": raw + "\r\n", "resolved": expected})
+    check(binary, path, edition, {"id": "escaped-import", "budget": 4096, "messages": [message],
+          "source": '@import "le\\u0061f.facet"\n', "resolved": expected})
+    # Lists cannot be indexed by a Core message. Inspect the independent merge.
+    keyed = ('@vars(key="id")\n  rows: [{id: "z", cfg: {n: 0, keep: true}}, {id: "b"}]\n'
+             '@vars\n  rows: [{id: "z", cfg: {n: 1}}, {id: "a"}]\n')
+    blocks, _ = parse_document(keyed, path.parent)
+    enforce_core_profile(blocks)
+    assert merged_singleton(blocks, "vars")["rows"] == [
+        {"id": "z", "cfg": {"n": 1, "keep": True}}, {"id": "b"}, {"id": "a"}]
+    check(binary, path, edition, {"id": "keyed", "source": keyed, "budget": 4096, "messages": []})
+    for source, code in [
+        ('@vars\n  name: 1\n@vars\n  "name": 2\n', "F452"),
+        ('@vars\n  "name": 1\n@vars\n  name: 2\n', "F452"),
+        ('@vars\n  invalid-key: 1\n', "F003"),
+        ('@vars\n  a: 1.0e9999\n', "F003"),
+        ('@user\n  content: "\\u0zz0"\n', "F003"),
+        ('@user(when=@input(type="bool"))\n  content: "no"\n', "F003"),
+        ('@user(when=[true])\n  content: "no"\n', "F003"),
+        ('@vars\n  cfg: {a: [1,]}\n', "F003"),
+        ('@user(id="\\u007b\\u007bx")\n  content: "no"\n', "F402"),
+        ('@x_demo_log\n  title: "unsupported"\n', "F452"),
+        ('@x.demo.log\n  title: "unsupported"\n', "F452"),
+        ('@vars(key="id")\n  rows: [{other: "x"}]\n', "F452"),
+    ]:
+        check(binary, path, edition, {"id": source, "source": source, "error": code})
 
 
 def main(binary, edition):
@@ -50,6 +94,7 @@ def main(binary, edition):
         for path_ref, error in [("cfg.missing", "F405"), ("cfg.text", "F451"), ("cfg.0", "F452")]:
             check(binary, path, edition, {"id": path_ref, "error": error, "source":
                   '@vars\n  cfg: {text: "ok"}\n@user(when=$' + path_ref + ')\n  content: "ok"\n'})
+        source_cases(binary, path, edition)
         examples = ROOT / "examples/spec"
         copytree(examples / "imports", path.with_name("imports"))
         for name, expected in [
@@ -80,7 +125,7 @@ def main(binary, edition):
                 else:
                     assert [m["content"][1]["type"] for m in out["messages"]] == ["image", "audio"]
                 path.with_name("execution.json").unlink()
-    print(f'{edition}: {len(SUITE["cases"])} Core vectors, 3 path checks and 3 examples agreed')
+    print(f'{edition}: {len(SUITE["cases"])} Core vectors, 3 path checks, 21 source cases and 3 examples agreed')
 
 
 if __name__ == "__main__":

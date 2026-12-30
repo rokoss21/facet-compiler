@@ -374,6 +374,9 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
             },
             ResolverError::ParseError(message) => ValidationError::ImportNotFound { path: message },
             ResolverError::Edition(reason) => Self::policy_err(reason, "facet_version"),
+            ResolverError::MissingListKey(key) => {
+                Self::policy_err("missing keyed list field", &key)
+            }
         }
     }
 

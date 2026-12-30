@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sys
 import unicodedata
@@ -89,10 +90,12 @@ def parse_scalar(text: str) -> Any:
         return False
     if text == "null":
         return None
-    if re.fullmatch(r"-?\d+", text):
+    if re.fullmatch(r"-?[0-9]+", text):
         return int(text)
-    if re.fullmatch(r"-?\d+(\.\d+)?([eE][-+]?\d+)?", text):
-        return float(text)
+    if re.fullmatch(r"-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?", text):
+        value = float(text)
+        if math.isfinite(value):
+            return value
     raise FacetError("F003", f"invalid scalar: {text!r}")
 
 
@@ -115,7 +118,10 @@ def parse_string(text: str, index: int) -> tuple[str, int]:
                 index += 1
                 continue
             if escape == "u":
-                out.append(chr(int(text[index + 1 : index + 5], 16)))
+                digits = text[index + 1 : index + 5]
+                if not re.fullmatch(r"[0-9a-fA-F]{4}", digits) or 0xD800 <= int(digits, 16) <= 0xDFFF:
+                    raise FacetError("F003", "invalid Unicode escape")
+                out.append(chr(int(digits, 16)))
                 index += 5
                 continue
             raise FacetError("F003", f"invalid escape: \\{escape}")
@@ -281,6 +287,10 @@ def parse_attributes(text: str) -> dict[str, Any]:
             raise FacetError("F003", "expected '=' in attribute")
         index += 1
         value, index = parse_value_at(text, index)
+        if isinstance(value, (list, dict, Pipeline)):
+            raise FacetError("F003", "expected attribute atom")
+        if isinstance(value, str) and ("{{" in value or "}}" in value):
+            raise FacetError("F402", "attribute interpolation is forbidden")
         out[key] = value
     return out
 
@@ -382,14 +392,16 @@ def parse_body(
 
         if content.startswith('"'):
             key, offset = parse_string(content, 0)
+            if not meta:
+                raise FacetError("F452", "string keys require @meta")
             rest = content[offset:]
             if not rest.startswith(":"):
                 raise FacetError("F003", "expected ':' after key")
             rest = rest[1:].strip()
         else:
-            key, _, rest = content.partition(":")
+            key, separator, rest = content.partition(":")
             key, rest = key.strip(), rest.strip()
-            if not key:
+            if not separator or not IDENTIFIER.fullmatch(key):
                 raise FacetError("F003", f"invalid line: {content!r}")
 
         if meta and key == "facet_version" and key in mapping:
@@ -434,6 +446,8 @@ def parse_document(source: str, base_dir: Path) -> tuple[list[Block], str]:
         if not match:
             raise FacetError("F003", f"malformed facet header: {content!r}")
         name = match.group(1)
+        if name not in CORE_FACETS:
+            raise FacetError("F452", "unknown facet cardinality")
         attributes = parse_attributes(match.group(3) or "")
         index += 1
         body, index = parse_body(lines, index, 2, meta=name == "meta")
@@ -466,13 +480,16 @@ def expand_imports(source: str, base_dir: Path, seen: set[Path]) -> str:
                 if isinstance(body, dict) and "facet_version" in body:
                     raise FacetError("F452", "imported modules inherit the entry edition")
     out: list[str] = []
-    for line in source.split("\n"):
-        stripped = line.strip()
-        if stripped.startswith("@import"):
-            match = re.match(r'@import\s+"([^"]+)"$', stripped)
-            if not match:
+    # Only LF is structural; a Unicode separator can be part of a string.
+    lines = source.split("\n")
+    for index, line in enumerate(lines):
+        if line.startswith("@import"):
+            operand = line[len("@import"):].strip()
+            if not operand:
+                raise FacetError("F003", "missing @import path")
+            target, end = parse_string(operand, 0)
+            if end != len(operand):
                 raise FacetError("F003", "malformed @import")
-            target = match.group(1)
             if target.startswith("/") or ".." in target or "://" in target:
                 raise FacetError("F601", f"import outside the sandbox: {target}")
             path = (base_dir / target).resolve()
@@ -482,13 +499,13 @@ def expand_imports(source: str, base_dir: Path, seen: set[Path]) -> str:
                 raise FacetError("F601", f"import not found: {target}")
             nested = path.read_text(encoding="utf-8")
             expanded = expand_imports(nested, path.parent, seen | {path})
-            # The @import line is replaced by the imported content with exactly
-            # one trailing newline. §7.2 says "expanded in-place" and no more;
-            # this is the rule the reference implements — see DIVERGENCES.md.
-            out.append(expanded.rstrip("\n"))
+            # §7.2 also applies when the directive itself is at EOF without LF.
+            out.append(expanded.rstrip("\n") + "\n")
             continue
         out.append(line)
-    return "\n".join(out)
+        if index + 1 < len(lines):
+            out.append("\n")
+    return "".join(out)
 
 
 # ---------------------------------------------------------------------------
@@ -497,7 +514,16 @@ def expand_imports(source: str, base_dir: Path, seen: set[Path]) -> str:
 
 
 def enforce_core_profile(blocks: list[Block]) -> None:
+    keys = {b.name: b.attributes["key"] for b in blocks
+            if b.name in SINGLETON_FACETS and isinstance(b.attributes.get("key"), str)}
     for block in blocks:
+        if block.name in keys and isinstance(block.body, dict):
+            for name, rows in block.body.items():
+                if block.name == "policy" and name in ("allow", "deny"):
+                    continue
+                if isinstance(rows, list) and any(not isinstance(row, dict) or keys[block.name] not in row
+                                                  for row in rows):
+                    raise FacetError("F452", "missing keyed list field")
         if block.name not in CORE_FACETS:
             raise FacetError("F801", f"@{block.name} is not available in the Core profile")
         if block.name == "vars":
@@ -536,10 +562,24 @@ def jcs(value: Any) -> str:
 def merged_singleton(blocks: list[Block], name: str) -> dict[str, Any] | None:
     """§7.4.1 deep merge, first-insertion order preserved."""
     merged: dict[str, Any] | None = None
+    field = None
     for block in blocks:
         if block.name != name:
             continue
-        merged = deep_merge(merged or {}, block.body or {})
+        field = block.attributes.get("key", field)
+        body = block.body or {}
+        if merged and isinstance(field, str):
+            body = dict(body)
+            for key, rows in body.items():
+                if name == "policy" and key in ("allow", "deny"):
+                    continue
+                if isinstance(rows, list) and isinstance(merged.get(key), list):
+                    ordered = {}
+                    for row in [*merged[key], *rows]:
+                        identity = row[field] if isinstance(row[field], str) else jcs(row[field])
+                        ordered[identity] = deep_merge(ordered.get(identity, {}), row)
+                    body[key] = list(ordered.values())
+        merged = deep_merge(merged or {}, body)
     return merged
 
 

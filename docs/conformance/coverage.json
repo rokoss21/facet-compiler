@@ -1,4 +1,150 @@
 {
+  "d428c2e2979cf304": {
+    "tests": [
+      "source_form_tests::normalized_bytes_determine_document_spans_and_sha256_before_resolution",
+      "source_form_tests::invalid_utf8_and_raw_tabs_never_reach_the_ast"
+    ]
+  },
+  "6683950afb1e767a": {
+    "tests": [
+      "source_form_tests::normalized_bytes_determine_document_spans_and_sha256_before_resolution",
+      "source_form_tests::normalized_ranges_end_at_the_node_and_not_the_end_of_the_document",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors",
+      "integration_test::test_integration_nfc_equivalent_canonical_output_deterministic",
+      "integration_test::test_integration_crlf_equivalent_canonical_output_deterministic"
+    ]
+  },
+  "52e1b6d1557d8bd5": {
+    "tests": [
+      "source_form_tests::ascii_identifiers_preserve_case_digits_and_leading_underscore",
+      "source_form_tests::invalid_identifiers_fail_in_headers_keys_paths_and_calls"
+    ]
+  },
+  "f0a6155262deedf0": {
+    "tests": [
+      "source_form_tests::invalid_identifiers_fail_in_headers_keys_paths_and_calls"
+    ]
+  },
+  "adc0ae671043a428": {
+    "tests": [
+      "source_form_tests::strings_and_scalar_kinds_survive_nested_literals",
+      "source_form_tests::malformed_escapes_and_unclosed_strings_are_syntax_errors",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "e28afa91b3ceb174": {
+    "tests": [
+      "source_form_tests::strings_and_scalar_kinds_survive_nested_literals",
+      "source_form_tests::invalid_or_nonfinite_scalars_do_not_coerce_to_literals",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "ed44e5575958a690": {
+    "tests": [
+      "source_form_tests::attribute_grammar_keeps_atoms_distinct_from_expressions",
+      "source_form_tests::attributes_reject_input_collections_and_pipelines_before_profile_checks"
+    ]
+  },
+  "33f068eca148a764": {
+    "tests": [
+      "source_form_tests::attributes_reject_input_collections_and_pipelines_before_profile_checks",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "bc410ecd0aae46ca": {
+    "tests": [
+      "source_form_tests::nested_inline_collections_are_literals_in_both_profiles",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "45f5c23257286f2e": {
+    "tests": [
+      "source_form_tests::trailing_commas_fail_at_any_inline_depth",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "b8ce9254957bc421": {
+    "tests": [
+      "source_form_tests::deep_merge_and_policy_rules_preserve_first_positions_not_last_writes"
+    ]
+  },
+  "37040c677bb3dd87": {
+    "tests": [
+      "source_form_tests::normalized_bytes_determine_document_spans_and_sha256_before_resolution",
+      "source_form_tests::normalized_ranges_end_at_the_node_and_not_the_end_of_the_document",
+      "source_form_tests::repeatable_interfaces_tests_and_messages_survive_import_in_place"
+    ]
+  },
+  "bc6abd5efd6887fe": {
+    "tests": [
+      "source_form_tests::deep_merge_and_policy_rules_preserve_first_positions_not_last_writes",
+      "source_form_tests::keyed_lists_deep_merge_matches_in_place_and_append_new_ids"
+    ]
+  },
+  "0a085b32fb0e0ca9": {
+    "tests": [
+      "source_form_tests::imports_preserve_surrounding_bytes_and_repeatable_blocks_in_encounter_order",
+      "source_form_tests::repeatable_interfaces_tests_and_messages_survive_import_in_place",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "658568b533d1672b": {
+    "tests": [
+      "source_form_tests::imports_preserve_surrounding_bytes_and_repeatable_blocks_in_encounter_order",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "7183da59d623f3d5": {
+    "tests": [
+      "source_form_tests::imports_preserve_surrounding_bytes_and_repeatable_blocks_in_encounter_order",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "9857dcaea4a7b7ed": {
+    "tests": [
+      "source_form_tests::imports_preserve_surrounding_bytes_and_repeatable_blocks_in_encounter_order",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "020c21d37b9796e1": {
+    "tests": [
+      "source_form_tests::repeatable_interfaces_tests_and_messages_survive_import_in_place",
+      "source_form_tests::imports_preserve_surrounding_bytes_and_repeatable_blocks_in_encounter_order"
+    ]
+  },
+  "c0d117459ee2ab90": {
+    "tests": [
+      "source_form_tests::unknown_extension_cardinality_is_not_merged_into_meta",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "67810d317fa616ce": {
+    "tests": [
+      "source_form_tests::deep_merge_and_policy_rules_preserve_first_positions_not_last_writes",
+      "source_form_tests::keyed_lists_deep_merge_matches_in_place_and_append_new_ids"
+    ]
+  },
+  "842febf4b7779eec": {
+    "tests": [
+      "source_form_tests::repeatable_interfaces_tests_and_messages_survive_import_in_place",
+      "source_form_tests::imports_preserve_surrounding_bytes_and_repeatable_blocks_in_encounter_order"
+    ]
+  },
+  "4f2e3f30938f6899": {
+    "tests": [
+      "source_form_tests::keyed_lists_deep_merge_matches_in_place_and_append_new_ids",
+      "source_form_tests::missing_keys_cannot_hide_in_either_side_of_a_keyed_merge",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
+  "7ad5e4602cb3401d": {
+    "tests": [
+      "source_form_tests::keyed_lists_deep_merge_matches_in_place_and_append_new_ids",
+      "source_form_tests::missing_keys_cannot_hide_in_either_side_of_a_keyed_merge",
+      "source_form_tests::invalid_imported_keyed_row_is_a_constraint_error_not_a_missing_import",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
+    ]
+  },
   "560efd3b725b6046": {
     "tests": [
       "artifact_verify_tests::appendix_f_signature_authenticates_only_the_checked_head",
@@ -812,25 +958,32 @@
   },
   "deece5e1fefdc22f": {
     "tests": [
-      "error_catalog_matrix_tests::matrix_f002_tabs_forbidden"
+      "error_catalog_matrix_tests::matrix_f002_tabs_forbidden",
+      "source_form_tests::normalized_bytes_determine_document_spans_and_sha256_before_resolution",
+      "source_form_tests::invalid_utf8_and_raw_tabs_never_reach_the_ast"
     ],
     "note": "§3 normalization; a tab raises F002"
   },
   "998f550cf92cf5ea": {
     "tests": [
-      "error_catalog_matrix_tests::matrix_f402_attribute_interpolation_forbidden"
+      "error_catalog_matrix_tests::matrix_f402_attribute_interpolation_forbidden",
+      "source_form_tests::only_attribute_strings_trigger_interpolation_diagnostics",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
     ],
     "note": "§5.1.1 {{ }} in attributes raises F402"
   },
   "d362f6d0aae6484a": {
     "tests": [
-      "import_validation_tests::vars_singleton_merge_preserves_first_insertion_order"
+      "import_validation_tests::vars_singleton_merge_preserves_first_insertion_order",
+      "source_form_tests::deep_merge_and_policy_rules_preserve_first_positions_not_last_writes"
     ],
     "note": "§7.4.1 singleton facets merge as ordered maps"
   },
   "323ed4f0b1e7d182": {
     "tests": [
-      "import_validation_tests::vars_singleton_merge_preserves_first_insertion_order"
+      "import_validation_tests::vars_singleton_merge_preserves_first_insertion_order",
+      "source_form_tests::deep_merge_and_policy_rules_preserve_first_positions_not_last_writes",
+      "source_form_tests::quoted_keys_remain_visible_to_validation_after_an_override"
     ],
     "note": "§7.4.1 an override keeps the key's first-insertion position"
   },
@@ -1230,19 +1383,23 @@
   },
   "34ac0fe799e83200": {
     "tests": [
-      "cross_implementation_tests::second_implementation_agrees_on_document_hashes"
+      "cross_implementation_tests::second_implementation_agrees_on_document_hashes",
+      "source_form_tests::imports_preserve_surrounding_bytes_and_repeatable_blocks_in_encounter_order",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
     ],
     "note": "§7.2 byte-exact expansion; the cross-implementation check compares document_hash across two implementations"
   },
   "5e73b354763c4f9f": {
     "tests": [
-      "cross_implementation_tests::second_implementation_agrees_on_document_hashes"
+      "cross_implementation_tests::second_implementation_agrees_on_document_hashes",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors"
     ],
     "note": "§7.2 two implementations must agree on document_hash — the property this rule exists for"
   },
   "e09afac1d46f7c6f": {
     "tests": [
-      "profile_tests::lens_arguments_are_checked_as_expressions_not_attributes"
+      "profile_tests::lens_arguments_are_checked_as_expressions_not_attributes",
+      "source_form_tests::attributes_reject_input_collections_and_pipelines_before_profile_checks"
     ],
     "note": "Reject a pipeline in a facet attribute with F003, distinct from a valid expression in a lens call."
   },

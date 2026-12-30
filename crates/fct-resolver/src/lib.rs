@@ -92,6 +92,9 @@ pub enum ResolverError {
     #[error("F452: {0}")]
     Edition(&'static str),
 
+    #[error("F452: keyed list item must be a map with the declared key '{0}'")]
+    MissingListKey(String),
+
     /// F601: Import file could not be found or accessed.
     ///
     /// This error occurs when an @import statement references a file that
@@ -567,6 +570,7 @@ impl Resolver {
         doc.edition().map_err(ResolverError::Edition)?;
         self.context.import_stack.clear();
         let resolved_blocks = self.resolve_blocks(doc.blocks)?;
+        Self::validate_keyed_lists(&resolved_blocks)?;
         let blocks = self.merge_blocks(resolved_blocks);
 
         Ok(FacetDocument {
@@ -611,12 +615,12 @@ impl Resolver {
                 line_chunk
             };
 
-            if let Some(import_path) = Self::extract_top_level_import_path(line) {
+            if let Some(import_path) = Self::extract_top_level_import_path(line)? {
                 let path = if let Some(importer) = importer_file {
                     self.context
-                        .resolve_path_from(import_path, Some(importer))?
+                        .resolve_path_from(&import_path, Some(importer))?
                 } else {
-                    self.context.resolve_path(import_path)?
+                    self.context.resolve_path(&import_path)?
                 };
 
                 self.context.check_cycle(&path)?;
@@ -629,11 +633,9 @@ impl Resolver {
                 self.context.import_stack.pop();
 
                 let imported_source = expanded?;
-                out.push_str(&imported_source);
-
-                if has_newline && !out.ends_with('\n') {
-                    out.push('\n');
-                }
+                // §7.2: only the substituted module owns this final LF.
+                out.push_str(imported_source.trim_end_matches('\n'));
+                out.push('\n');
             } else {
                 out.push_str(line);
                 if has_newline {
@@ -645,27 +647,16 @@ impl Resolver {
         Ok(out)
     }
 
-    fn extract_top_level_import_path(line: &str) -> Option<&str> {
-        if line.starts_with(' ') || line.starts_with('\t') {
-            return None;
+    fn extract_top_level_import_path(line: &str) -> ResolverResult<Option<String>> {
+        if !line.starts_with("@import") {
+            return Ok(None);
         }
-
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            return None;
-        }
-
-        let rest = trimmed.strip_prefix("@import")?.trim_start();
-        if !(rest.starts_with('"') && rest.ends_with('"') && rest.len() >= 2) {
-            return None;
-        }
-
-        let inner = &rest[1..rest.len() - 1];
-        if inner.contains('"') {
-            return None;
-        }
-
-        Some(inner)
+        // Decode exactly the same string escapes as the AST resolver.
+        let doc = fct_parser::parse_document(line).map_err(ResolverError::ParseError)?;
+        Ok(match doc.blocks.into_iter().next() {
+            Some(FacetNode::Import(import)) => Some(import.path),
+            _ => None,
+        })
     }
 
     fn resolve_blocks(&mut self, blocks: Vec<FacetNode>) -> ResolverResult<Vec<FacetNode>> {
@@ -745,13 +736,62 @@ impl Resolver {
         })
     }
 
-    /// Merge blocks according to FACET cardinality and deterministic merge rules.
+    fn singleton(node: &FacetNode) -> Option<(&'static str, &FacetBlock)> {
+        match node {
+            FacetNode::Meta(b) => Some(("meta", b)),
+            FacetNode::Context(b) => Some(("context", b)),
+            FacetNode::Vars(b) => Some(("vars", b)),
+            FacetNode::VarTypes(b) => Some(("var_types", b)),
+            FacetNode::Policy(b) => Some(("policy", b)),
+            _ => None,
+        }
+    }
+
+    // Validate before overlay: a later key declaration also applies to earlier rows.
+    fn validate_keyed_lists(blocks: &[FacetNode]) -> ResolverResult<()> {
+        use fct_ast::{BodyNode, ValueNode};
+        let keys: HashMap<_, _> = blocks
+            .iter()
+            .filter_map(Self::singleton)
+            .filter_map(|(name, block)| match block.attributes.get("key") {
+                Some(ValueNode::String(field)) => Some((name, field)),
+                _ => None,
+            })
+            .collect();
+        if keys.is_empty() {
+            return Ok(());
+        }
+        for (name, block) in blocks.iter().filter_map(Self::singleton) {
+            let Some(field) = keys.get(name) else {
+                continue;
+            };
+            for item in &block.body {
+                let BodyNode::KeyValue(kv) = item else {
+                    continue;
+                };
+                if name == "policy" && matches!(kv.key.as_str(), "allow" | "deny") {
+                    continue;
+                }
+                if let ValueNode::List(rows) = &kv.value {
+                    if rows
+                        .iter()
+                        .any(|row| Self::extract_list_item_key(row, field).is_none())
+                    {
+                        return Err(ResolverError::MissingListKey(field.to_string()));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Merge prevalidated blocks. Use resolve for untrusted syntax trees.
     pub fn merge_blocks(&self, blocks: Vec<FacetNode>) -> Vec<FacetNode> {
         let mut result = Vec::new();
         let mut singleton_positions: HashMap<&'static str, usize> = HashMap::new();
 
         for block in blocks {
-            if let Some(singleton_key) = Self::singleton_key(&block) {
+            if let Some((singleton_key, _)) = Self::singleton(&block) {
                 if let Some(existing_idx) = singleton_positions.get(singleton_key).copied() {
                     if let Some(existing_node) = result.get_mut(existing_idx) {
                         self.merge_singleton_node(existing_node, block);
@@ -767,17 +807,6 @@ impl Resolver {
         }
 
         result
-    }
-
-    fn singleton_key(node: &FacetNode) -> Option<&'static str> {
-        match node {
-            FacetNode::Meta(_) => Some("meta"),
-            FacetNode::Context(_) => Some("context"),
-            FacetNode::Vars(_) => Some("vars"),
-            FacetNode::VarTypes(_) => Some("var_types"),
-            FacetNode::Policy(_) => Some("policy"),
-            _ => None,
-        }
     }
 
     fn merge_singleton_node(&self, existing: &mut FacetNode, incoming: FacetNode) {
@@ -836,7 +865,12 @@ impl Resolver {
                             );
                             existing.body[existing_idx] = BodyNode::KeyValue(KeyValueNode {
                                 key: existing_kv.key.clone(),
-                                key_kind: Default::default(),
+                                // A later override cannot erase a forbidden string key (§12.1).
+                                key_kind: if existing_kv.key_kind == fct_ast::MapKeyKind::String {
+                                    existing_kv.key_kind
+                                } else {
+                                    new_kv.key_kind
+                                },
                                 value: merged_value,
                                 span: new_kv.span.clone(),
                             });
@@ -2092,7 +2126,7 @@ mod tests {
         // Note: This tests the core logic without file operations
 
         // Create simple validation of cycle detection logic
-        let simple_paths = vec![
+        let simple_paths = [
             std::path::PathBuf::from("A.facet"),
             std::path::PathBuf::from("B.facet"),
             std::path::PathBuf::from("C.facet"),

@@ -17,12 +17,12 @@ use unicode_normalization::UnicodeNormalization;
 
 // --- Helper Functions ---
 
-fn to_span(input: SpanInput) -> Span {
+fn span_between(start: SpanInput, rest: SpanInput) -> Span {
     Span {
-        start: input.location_offset(),
-        end: input.location_offset() + input.fragment().len(),
-        line: input.location_line() as usize,
-        column: input.get_utf8_column(),
+        start: start.location_offset(),
+        end: rest.location_offset(),
+        line: start.location_line() as usize,
+        column: start.get_utf8_column(),
     }
 }
 
@@ -134,7 +134,7 @@ fn string_literal(input: SpanInput) -> ParseResult<String> {
         }
 
         // Take one non-quote, non-backslash char
-        let (after, ch) = none_of::<_, _, nom::error::VerboseError<SpanInput>>("\"\\")(rest)?;
+        let (after, ch) = none_of::<_, _, nom::error::VerboseError<SpanInput>>("\"\\\n\r")(rest)?;
         collected.push(ch);
         rest = after;
     }
@@ -154,21 +154,26 @@ fn integer(input: SpanInput) -> ParseResult<i64> {
     })(input)
 }
 
-fn float(input: SpanInput) -> ParseResult<f64> {
+fn float_literal(input: SpanInput) -> ParseResult<f64> {
     use nom::character::complete::{char, one_of};
     use nom::combinator::recognize;
     use nom::sequence::tuple;
 
-    // Float pattern: -?[digits].[digits] optionally followed by e[+-]?[digits]
+    let exponent = || tuple((one_of("eE"), opt(one_of("+-")), digit1));
     let float_pattern = recognize(tuple((
         opt(char('-')),
         digit1,
-        char('.'),
-        digit1,
-        opt(tuple((one_of("eE"), opt(one_of("+-")), digit1))),
+        alt((
+            recognize(tuple((char('.'), digit1, opt(exponent())))),
+            recognize(exponent()),
+        )),
     )));
 
     map_res(float_pattern, |s: SpanInput| s.fragment().parse::<f64>())(input)
+}
+
+fn float(input: SpanInput) -> ParseResult<f64> {
+    nom::combinator::verify(float_literal, |n: &f64| n.is_finite())(input)
 }
 
 fn scalar_value(input: SpanInput) -> ParseResult<ScalarValue> {
@@ -266,6 +271,8 @@ fn constraint_atom(input: SpanInput) -> ParseResult<ValueNode> {
     };
     let (rest, (raw, node)) = nom::combinator::consumed(alt((
         map(string_literal, ValueNode::String),
+        // Preserve overflow here so the range check below reports F452, not a syntax error.
+        map(float_literal, |n| ValueNode::Scalar(ScalarValue::Float(n))),
         map(scalar_value, ValueNode::Scalar),
         // A well-formed integer outside i64 is a constraint error, not a missing atom.
         |s| {
@@ -506,7 +513,7 @@ fn directive(input: SpanInput) -> ParseResult<DirectiveNode> {
         DirectiveNode {
             name,
             args: args.unwrap_or_default(),
-            span: to_span(start),
+            span: span_between(start, input),
         },
     ))
 }
@@ -561,7 +568,7 @@ fn lens_call(input: SpanInput, depth: usize) -> ParseResult<LensCallNode> {
             name,
             args,
             kwargs,
-            span: to_span(start),
+            span: span_between(start, input),
         },
     ))
 }
@@ -637,19 +644,23 @@ fn map_literal(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
 }
 
 fn attribute_string_literal(input: SpanInput) -> ParseResult<String> {
-    let (input, s) = string_literal(input)?;
-    if s.contains("{{") || s.contains("}}") {
-        return Err(nom::Err::Error(nom::error::VerboseError {
-            errors: vec![(
-                input,
-                nom::error::VerboseErrorKind::Nom(nom::error::ErrorKind::Tag),
-            )],
-        }));
+    let (rest, text) = string_literal(input)?;
+    if text.contains("{{") || text.contains("}}") {
+        return Err(interpolation_error(input));
     }
-    Ok((input, s))
+    Ok((rest, text))
+}
+
+fn interpolation_error(input: SpanInput) -> nom::Err<nom::error::VerboseError<SpanInput>> {
+    nom::Err::Failure(nom::error::VerboseError {
+        errors: vec![(input, nom::error::VerboseErrorKind::Context("F402"))],
+    })
 }
 
 fn parse_attribute_atom(input: SpanInput) -> ParseResult<ValueNode> {
+    if input.fragment().starts_with("{{") || input.fragment().starts_with("}}") {
+        return Err(interpolation_error(input));
+    }
     alt((
         map(scalar_value, ValueNode::Scalar),
         map(attribute_string_literal, ValueNode::String),
@@ -703,7 +714,7 @@ fn parse_value_at(input: SpanInput, depth: usize) -> ParseResult<ValueNode> {
             ValueNode::Pipeline(PipelineNode {
                 initial: Box::new(base),
                 lenses,
-                span: to_span(start),
+                span: span_between(start, input),
             }),
         ))
     }
@@ -719,6 +730,7 @@ fn map_key(input: SpanInput) -> ParseResult<(String, MapKeyKind)> {
 }
 
 fn key_value(input: SpanInput) -> ParseResult<KeyValueNode> {
+    let start = input;
     let (input, (key, key_kind)) = map_key(input)?;
     let (input, _) = space0(input)?;
     let (input, _) = char(':')(input)?;
@@ -731,12 +743,13 @@ fn key_value(input: SpanInput) -> ParseResult<KeyValueNode> {
             key,
             key_kind,
             value,
-            span: to_span(input), // Approx
+            span: span_between(start, input),
         },
     ))
 }
 
 fn list_item(input: SpanInput) -> ParseResult<ListItemNode> {
+    let start = input;
     let (input, _) = char('-')(input)?;
     let (input, _) = space1(input)?;
     let (input, value) = parse_value(input)?;
@@ -745,7 +758,7 @@ fn list_item(input: SpanInput) -> ParseResult<ListItemNode> {
         input,
         ListItemNode {
             value,
-            span: to_span(input), // Approx
+            span: span_between(start, input),
         },
     ))
 }
@@ -837,6 +850,7 @@ fn block_body_at(mut input: SpanInput, level: usize) -> ParseResult<Vec<BodyNode
                 nodes.push(node);
                 input = rest;
             }
+            Err(nom::Err::Failure(error)) => return Err(nom::Err::Failure(error)),
             Err(_) => {
                 input = checkpoint;
                 break;
@@ -892,7 +906,7 @@ fn block_map_list_item(input: SpanInput, level: usize) -> ParseResult<Option<Bod
         after_nested,
         Some(BodyNode::ListItem(ListItemNode {
             value: ValueNode::Map(map),
-            span: to_span(start),
+            span: span_between(start, after_nested),
         })),
     ))
 }
@@ -929,7 +943,7 @@ fn nested_block_entry(input: SpanInput, level: usize) -> ParseResult<Option<Body
             key,
             key_kind,
             value: body_nodes_to_value(&nested),
-            span: to_span(start),
+            span: span_between(start, after_nested),
         })),
     ))
 }
@@ -1011,7 +1025,7 @@ fn test_block_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<BodyNo
                 key,
                 key_kind: MapKeyKind::Identifier,
                 value,
-                span: to_span(section_start),
+                span: span_between(section_start, next_input),
             }));
             input = next_input;
         }
@@ -1079,7 +1093,7 @@ fn assert_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<Bo
 
             items.push(BodyNode::ListItem(ListItemNode {
                 value: ValueNode::String(text),
-                span: to_span(item_start),
+                span: span_between(item_start, next_input),
             }));
             input = next_input;
         }
@@ -1131,7 +1145,7 @@ fn mock_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<Body
                 key,
                 key_kind: MapKeyKind::Identifier,
                 value,
-                span: to_span(row_start),
+                span: span_between(row_start, next_input),
             }));
             input = next_input;
         }
@@ -1142,8 +1156,8 @@ fn mock_section_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<Body
 
 // Parse a single function parameter with span tracking
 fn function_param(input: SpanInput) -> ParseResult<Parameter> {
-    let param_start = input;
     let (input, _) = space0(input)?;
+    let param_start = input;
     let (input, pname) = identifier(input)?;
     let (input, _) = space0(input)?;
     let (input, _) = char(':')(input)?;
@@ -1156,7 +1170,7 @@ fn function_param(input: SpanInput) -> ParseResult<Parameter> {
         Parameter {
             name: pname,
             type_node: ptype,
-            span: to_span(param_start),
+            span: span_between(param_start, input),
         },
     ))
 }
@@ -1164,8 +1178,8 @@ fn function_param(input: SpanInput) -> ParseResult<Parameter> {
 // Parse function signature inside @interface
 fn interface_fn(level: usize) -> impl Fn(SpanInput) -> ParseResult<FunctionSignature> {
     move |input: SpanInput| {
-        let fn_start = input;
         let (input, _) = indentation(level)(input)?;
+        let fn_start = input;
         let (input, _) = tag("fn")(input)?;
         let (input, _) = space1(input)?;
         let (input, name) = identifier(input)?;
@@ -1198,7 +1212,7 @@ fn interface_fn(level: usize) -> impl Fn(SpanInput) -> ParseResult<FunctionSigna
                 params,
                 return_type,
                 effect,
-                span: to_span(fn_start),
+                span: span_between(fn_start, input),
             },
         ))
     }
@@ -1211,9 +1225,16 @@ fn interface_body(level: usize) -> impl Fn(SpanInput) -> ParseResult<Vec<Functio
 // --- Block Parsing ---
 
 fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
-    let (input, start_pos) = nom_locate::position(input)?;
+    let start_pos = input;
     let (input, _) = char('@')(input)?;
     let (input, name) = identifier(input)?;
+    let (input, name) = if name == "x" && input.fragment().starts_with('.') {
+        let (input, (_, host, _, facet)) =
+            tuple((char('.'), identifier, char('.'), identifier))(input)?;
+        (input, format!("x.{host}.{facet}"))
+    } else {
+        (input, name)
+    };
     let (input, _) = space0(input)?;
 
     // Special-case @import "path"
@@ -1232,14 +1253,7 @@ fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
             }
         };
 
-        let (input, end_pos) = nom_locate::position(input)?;
-        let span = Span {
-            start: start_pos.location_offset(),
-            end: end_pos.location_offset(),
-            line: start_pos.location_line() as usize,
-            column: start_pos.get_utf8_column(),
-        };
-
+        let span = span_between(start_pos, input);
         let node = FacetNode::Import(fct_ast::ImportNode { path, span });
 
         return Ok((input, node));
@@ -1252,13 +1266,7 @@ fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
         let (input, _) = eol(input)?;
         let (input, functions) = interface_body(level + 1)(input)?;
 
-        let span = Span {
-            start: start_pos.location_offset(),
-            end: start_pos.location_offset() + iface_name.len(),
-            line: start_pos.location_line() as usize,
-            column: start_pos.get_utf8_column(),
-        };
-
+        let span = span_between(start_pos, input);
         let node = FacetNode::Interface(fct_ast::InterfaceNode {
             name: iface_name,
             functions,
@@ -1271,7 +1279,8 @@ fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
     // Parse facet attributes.
     // @test supports both legacy `@test(name="...")` and spec form `@test "..."`.
     let (input, parsed_attributes) = if name == "test" {
-        if let Ok((next, attrs)) = attributes(input) {
+        if input.fragment().starts_with('(') {
+            let (next, attrs) = attributes(input)?;
             (next, attrs)
         } else if let Ok((next, test_name)) = string_literal(input) {
             let mut attrs = OrderedMap::new();
@@ -1297,15 +1306,7 @@ fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
         block_body(level + 1)(input)?
     };
 
-    let (input, end_pos) = nom_locate::position(input)?;
-
-    let span = Span {
-        start: start_pos.location_offset(),
-        end: end_pos.location_offset(),
-        line: start_pos.location_line() as usize,
-        column: start_pos.get_utf8_column(),
-    };
-
+    let span = span_between(start_pos, input);
     let node = match name.as_str() {
         "system" => FacetNode::System(FacetBlock {
             name: name.clone(),
@@ -1384,12 +1385,20 @@ fn facet_block(input: SpanInput, level: usize) -> ParseResult<FacetNode> {
                 span,
             })
         }
-        _ => FacetNode::Meta(FacetBlock {
-            name: name.clone(),
-            attributes: parsed_attributes.clone(),
+        "meta" => FacetNode::Meta(FacetBlock {
+            name,
+            attributes: parsed_attributes,
             body,
             span,
         }),
+        _ => {
+            return Err(nom::Err::Failure(nom::error::VerboseError {
+                errors: vec![(
+                    start_pos,
+                    nom::error::VerboseErrorKind::Context("F452: unknown facet cardinality"),
+                )],
+            }))
+        }
     };
 
     Ok((input, node))
@@ -1406,41 +1415,8 @@ pub fn compute_document_hash(input: &str) -> String {
     format!("{:x}", hash)
 }
 
-fn has_forbidden_attribute_interpolation(input: &str) -> Option<usize> {
-    for (idx, line) in input.lines().enumerate() {
-        let mut offset = 0usize;
-        while offset < line.len() {
-            let Some(at_rel) = line[offset..].find('@') else {
-                break;
-            };
-            let at = offset + at_rel;
-            let Some(open_rel) = line[at..].find('(') else {
-                break;
-            };
-            let open = at + open_rel;
-            let Some(close_rel) = line[open + 1..].find(')') else {
-                break;
-            };
-            let close = open + 1 + close_rel;
-            let attrs = &line[open + 1..close];
-            if attrs.contains("{{") || attrs.contains("}}") {
-                return Some(idx + 1);
-            }
-            offset = close + 1;
-        }
-    }
-    None
-}
-
 pub fn parse_document(input: &str) -> Result<FacetDocument, String> {
     let normalized = normalize_source(input);
-
-    if let Some(line) = has_forbidden_attribute_interpolation(&normalized) {
-        return Err(format!(
-            "F402: Attribute interpolation is forbidden (line {})",
-            line
-        ));
-    }
 
     // Reject tabs per spec (F002)
     if let Some((idx, _)) = normalized
@@ -1472,12 +1448,18 @@ pub fn parse_document(input: &str) -> Result<FacetDocument, String> {
     // Top level blocks have indentation 0
     let parser = many0(preceded(empty_lines, |i| facet_block(i, 0)));
 
-    let (_input, blocks) =
+    let (rest, blocks) =
         all_consuming(terminated(parser, empty_lines))(span_input).map_err(|e| {
             if let nom::Err::Failure(details) = &e {
-                if let Some((_, nom::error::VerboseErrorKind::Context(message))) =
+                if let Some((pos, nom::error::VerboseErrorKind::Context(message))) =
                     details.errors.first()
                 {
+                    if *message == "F402" {
+                        return format!(
+                            "F402: Attribute interpolation is forbidden (line {})",
+                            pos.location_line()
+                        );
+                    }
                     if message.starts_with("F452:") {
                         return message.to_string();
                     }
@@ -1488,7 +1470,7 @@ pub fn parse_document(input: &str) -> Result<FacetDocument, String> {
 
     Ok(FacetDocument {
         blocks,
-        span: to_span(span_input),
+        span: span_between(span_input, rest),
     })
 }
 

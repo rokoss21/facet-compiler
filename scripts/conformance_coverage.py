@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "conformance"
-BASELINE = 165
+BASELINE = 188
 CATEGORIES = ("safety", "interoperability", "other")
 
 

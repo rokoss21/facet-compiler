@@ -54,6 +54,27 @@ python3 scripts/extract_requirements.py \
   --out docs/conformance/requirements.json
 ```
 
+## Source and resolution checks
+
+[Source form regressions](../../tests/source_form_tests.rs) exercise §§3–7 in
+Rust. They check normalized byte ranges, strings and scalar kinds, attribute
+atoms, ordered AST entries, repeated blocks and keyed overlays. Existing
+spans use normalized UTF-8 offsets and character columns. **Open §6 gap:**
+inline values such as scalars and variable paths are still stored without
+individual source ranges. The full AST inventory is not marked covered.
+
+The [Core comparison](../../conformance/second_impl/check_portable_core.py)
+checks the Rust CLI and independent Python Core on the same alpha.10 and
+alpha.11 documents. For imports, the test fixes the expected normalized
+bytes separately from both implementations. The resolved source includes
+exactly one LF after each substitution, even for an import at EOF. Existing
+hashes from builds that retained extra module newlines or omitted this LF
+can differ. Rebuild affected contracts; do not rewrite historical evidence.
+
+The named-test count describes this workspace, not certification of every
+profile. In particular, the Python Core checks do not test Hypervisor
+dispatch or imply equivalent coverage in WASM, the SDK or MCP.
+
 ## Risk and paired cases
 
 [Risk inventory](risk.json) assigns each extracted ID to exactly one group:
@@ -130,7 +151,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **165** mapped statements. `--baseline`
+or identical critical pairs and fewer than **188** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 
