@@ -168,18 +168,22 @@ pub use lenses::{
 /// Registry holding all available lenses
 pub struct LensRegistry {
     lenses: HashMap<String, Box<dyn Lens>>,
+    edition: fct_ast::Edition,
     custom_replace: bool,
+    custom_trim: bool,
 }
 
 impl LensRegistry {
     pub fn new() -> Self {
         let mut registry = Self {
             lenses: HashMap::new(),
+            edition: fct_ast::Edition::Legacy,
             custom_replace: false,
+            custom_trim: false,
         };
 
         // Register string lenses
-        registry.register(Box::new(TrimLens));
+        registry.lenses.insert("trim".into(), Box::new(TrimLens));
         registry.register(Box::new(LowercaseLens));
         registry.register(Box::new(UppercaseLens));
         registry.register(Box::new(SplitLens));
@@ -225,6 +229,7 @@ impl LensRegistry {
 
     /// Bind built-ins to the resolved entry edition, preserving host registrations.
     pub fn select_edition(&mut self, edition: fct_ast::Edition) {
+        self.edition = edition;
         if !self.custom_replace {
             let replacement: Box<dyn Lens> = match edition {
                 fct_ast::Edition::Preview => Box::new(lenses::string::RegexReplaceLens),
@@ -238,6 +243,8 @@ impl LensRegistry {
         let sig = lens.signature();
         if sig.name == "replace" {
             self.custom_replace = true;
+        } else if sig.name == "trim" {
+            self.custom_trim = true;
         }
         self.lenses.insert(sig.name, lens);
     }
@@ -275,6 +282,69 @@ impl LensRegistry {
 
     pub fn list_lenses(&self) -> Vec<String> {
         self.lenses.keys().cloned().collect()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StrategyError {
+    Unknown(String),
+    NonLocal,
+    Unsupported,
+}
+
+impl LensRegistry {
+    /// Only admit compositions whose fixed point follows from their structure.
+    /// Checking sample outputs cannot establish totality on all section strings.
+    pub fn check_layout_strategy(
+        &self,
+        pipeline: &fct_ast::PipelineNode,
+    ) -> Result<(), StrategyError> {
+        if self.edition != fct_ast::Edition::Preview {
+            return Ok(());
+        }
+        self.check_local_steps(pipeline)?;
+        let mut trimmed = false;
+        if pipeline.lenses.is_empty() {
+            return Err(StrategyError::Unsupported);
+        }
+        for step in &pipeline.lenses {
+            match step.name.as_str() {
+                "trim" if !self.custom_trim && step.args.is_empty() && step.kwargs.is_empty() => {
+                    trimmed = true
+                }
+                "replace"
+                    if !trimmed
+                        && !self.custom_replace
+                        && lenses::string::is_character_deletion(step) => {}
+                _ => return Err(StrategyError::Unsupported),
+            }
+        }
+        Ok(())
+    }
+
+    fn check_local_steps(&self, pipeline: &fct_ast::PipelineNode) -> Result<(), StrategyError> {
+        self.check_local_value(&pipeline.initial)?;
+        for step in &pipeline.lenses {
+            let sig = self
+                .get_signature(&step.name)
+                .ok_or_else(|| StrategyError::Unknown(step.name.clone()))?;
+            if !sig.deterministic || sig.trust_level != TrustLevel::Pure {
+                return Err(StrategyError::NonLocal);
+            }
+            for arg in step.args.iter().chain(step.kwargs.values()) {
+                self.check_local_value(arg)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_local_value(&self, value: &ValueNode) -> Result<(), StrategyError> {
+        match value {
+            ValueNode::Pipeline(p) => self.check_local_steps(p),
+            ValueNode::List(items) => items.iter().try_for_each(|v| self.check_local_value(v)),
+            ValueNode::Map(items) => items.values().try_for_each(|v| self.check_local_value(v)),
+            _ => Ok(()),
+        }
     }
 }
 

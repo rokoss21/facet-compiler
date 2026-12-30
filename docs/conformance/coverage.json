@@ -1,4 +1,55 @@
 {
+  "669264457ffd6db7": {
+    "tests": [
+      "strategy_boundary_tests::preview_checks_the_whole_strategy_before_gating_or_packing",
+      "strategy_boundary_tests::deletion_then_trim_is_total_and_idempotent_on_text",
+      "strategy_boundary_tests::native_layout_rejects_unverified_handlers_and_invalid_suffixes_before_gas",
+      "strategy_boundary_tests::strategy_check_is_edition_and_field_scoped",
+      "strategy_boundary_tests::cli_agrees_on_preview_strategy_output_and_rejection"
+    ],
+    "note": "§9.8: the preview admits verified built-in character deletions followed by optional trimming, or trim alone. No arbitrary host code or compatibility-edition guarantees."
+  },
+  "59a89e4d887c225f": {
+    "tests": [
+      "phase_transition_tests::cli_reports_the_first_failing_phase_before_rendering",
+      "profile_input_tests::typed_when_paths_gate_before_layout_and_guard",
+      "strategy_boundary_tests::cli_agrees_on_preview_strategy_output_and_rejection"
+    ]
+  },
+  "f1b0d514fc73faaa": {
+    "tests": [
+      "phase_transition_tests::observed_order_matches_inspect_after_import_and_forward_override",
+      "phase_transition_tests::test_overrides_and_failed_runs_do_not_mutate_the_validated_ast"
+    ]
+  },
+  "c250405d7527ed08": {
+    "tests": [
+      "phase_transition_tests::observed_order_matches_inspect_after_import_and_forward_override",
+      "phase_transition_tests::graph_errors_precede_first_lens_even_in_nested_arguments",
+      "error_catalog_matrix_tests::matrix_f401_unknown_variable",
+      "error_catalog_matrix_tests::matrix_f505_cycle_detected"
+    ]
+  },
+  "913bac750c56a0c1": {
+    "tests": [
+      "phase_transition_tests::observed_order_matches_inspect_after_import_and_forward_override"
+    ]
+  },
+  "e45b585a90798439": {
+    "tests": [
+      "phase_transition_tests::observed_order_matches_inspect_after_import_and_forward_override",
+      "import_validation_tests::vars_singleton_merge_preserves_first_insertion_order"
+    ]
+  },
+  "ca152e606a4a3fae": {
+    "tests": [
+      "evidence_tests::edition_binds_request_report_hashes_and_verification",
+      "evidence_tests::test_assertions_and_reports_share_resolved_evidence_even_on_denial",
+      "evidence_tests::denied_exposure_and_null_effect_messages_are_bound_to_the_chain",
+      "artifact_verify_tests::neither_format_accepts_missing_reordered_duplicate_inserted_or_modified_events"
+    ],
+    "note": "§10.5: run/test Appendix F objects, recorded denials, metadata, input hashes and independent chain replay. See also the Appendix F pair mappings."
+  },
   "1b21bea9c8383b4a": {
     "tests": [
       "replace_boundary_tests::replace_version_tracks_behavior_without_changing_archived_editions",

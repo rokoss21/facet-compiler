@@ -168,9 +168,31 @@ that bypass the R-DAG should select the edition explicitly; host-registered
 implementations are not certified by testing built-ins.
 
 The version tests cover this migration, not automatic detection of future
-behavior changes. §9.8 remains open: local trust checks and specific
-compression examples are not a proof of totality or idempotence of
-arbitrary composed strategies.
+behavior changes.
+
+## Strategy and phase checks
+
+The [strategy cases](../../tests/strategy_boundary_tests.rs) exercise the
+[alpha.11 host restriction](../08-lenses.md#choosing-a-layout-strategy)
+in both modes, including skipped sections and the native API. Deletion of
+single-character matches cannot create another match, has zero positive
+replacement growth, and preserves UTF-8. Trimming last is idempotent.
+The built-ins use neither host state nor I/O. Totality here is about the
+string transformation, not immunity to gas or resource limits. The host
+rejects custom handlers even under built-in names. Native embedders must
+select the preview edition before using layout directly. No such coverage
+is claimed for historical paths or for a multimodal transformation.
+
+The [phase cases](../../tests/phase_transition_tests.rs) compare actual
+lens order with the inspected plan after an import and an override. They
+also compare the validated AST before and after success, failed compute
+and isolated test overrides. This checks engine behavior, not whether a
+Rust owner can mutate its own data. A staged CLI fixture removes one
+error at a time: missing import, unsupported strategy, missing input,
+then critical overflow. Only a successful render writes the request and
+artifact in a fresh directory. [Evidence tests](../../tests/evidence_tests.rs)
+recompute the Appendix F head across editions and verify report parity.
+The separate provider-payload requirement in §10.5 remains unmapped.
 
 ## Risk and paired cases
 
@@ -248,7 +270,7 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **233** mapped statements. `--baseline`
+or identical critical pairs and fewer than **240** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 

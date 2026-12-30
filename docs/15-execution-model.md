@@ -39,12 +39,26 @@ AST is immutable after successful Phase 2.
 - materialize runtime `@input` values
 - enforce gas/mode/cache/policy/guard rules
 
+### What happens after an override?
+
+Suppose an imported file defines `z` and then `a`. The importing file adds
+`next`, then overrides `z` with an expression that uses `$a`. The merged
+order is still `z, a, next`. Computation starts with `a`: `z` is waiting
+for it. Once `a` finishes, `z` is ready and outranks `next` by its original
+position. The resulting order is `a, z, next`, not alphabetical or FIFO.
+
+Use [inspect](06-cli.html#inspect) to compare `dag.nodes` (merged positions)
+with `dag.topological_order` (the plan) in the combined view. A test's
+variable overrides are local to that test. They do not rewrite the base AST.
+
 ## Phase 4: Layout
 
 - compute section sizes in FACET Units
 - enforce critical load
 - apply deterministic compression/truncation/drop for flexible sections
 - preserve canonical message order
+
+See [layout strategies](08-lenses.html#choosing-a-layout-strategy) for a byte-budget example and preview limitations.
 
 ## Phase 5: Render
 

@@ -79,6 +79,49 @@ When a lens pipeline is used as a section `strategy`:
 - strategy must be deterministic, idempotent, total for valid NFC+LF strings
 - strategy must not depend on locale/time/env/filesystem/network
 
+### Choosing a layout strategy
+
+A strategy runs on the section text **only when the flexible section
+needs shrinking**. The base `""` below is a placeholder for that text.
+Use the [review binary](06-cli.html#try-the-review-build-separately)
+to run this file as `strategy.facet`:
+
+```facet
+@meta
+  facet_version: "2.2.0-alpha.11"
+@context
+  budget: 2
+@user
+  content: "1 é 2"
+  shrink: 1
+  strategy: "" |> replace("[0-9]+", "") |> trim()
+```
+
+```bash
+facet-fct run --input strategy.facet --pure
+```
+
+The result is `é` (two UTF-8 bytes). With a budget of six, the original
+`1 é 2` fits and neither step runs. A strategy is **not** a redaction
+mechanism. If removal must always happen, transform the value in
+`@vars` or `content` before layout.
+
+This host accepts a nonempty sequence of built-in character deletions
+followed by zero or more `trim()` steps, or just one or more `trim()`
+steps. A deletion is `replace` with a literal single regex atom (optionally
+followed by `+`) and a literal empty replacement. See the pattern limits
+below. These steps cannot reintroduce removed characters; trimming last
+prevents a later deletion from exposing more whitespace. Repeating the
+whole transformation gives the same string.
+
+The compiler checks the entire strategy even if it would be skipped.
+Unknown lenses give `F802`; nonlocal steps give `F801` in both modes.
+Unsupported forms give `F452`, including computed replacement arguments,
+`trim() |> replace("X", "")` and `replace("ab", "")` (try it twice on
+`aabb`). This is a conservative implementation of §9.8 for strings,
+not an exhaustive list of all mathematically valid strategies.
+The 2.1.3 and earlier preview paths retain their historical checks.
+
 ## Regex safety
 
 Any regex-capable lens must use linear-time safe regex behavior (RE2-class or proven subset) to qualify as Level-0.

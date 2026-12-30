@@ -244,13 +244,27 @@ pub fn validate_replace_call(call: &fct_ast::LensCallNode) -> LensResult<()> {
     Ok(())
 }
 
+const REPLACE_ATOM: &str = r"[^\\\[\](){}*+?|^$]|\\[.\\\[\](){}*+?|^$-]|\[[a-zA-Z0-9_ -]+\]";
+
+// Deleting one character class cannot create new matches, even when runs
+// meet. Removing a longer pattern can: deleting "ab" from "aabb" leaves "ab".
+pub(crate) fn is_character_deletion(call: &fct_ast::LensCallNode) -> bool {
+    static SINGLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(&format!(r"^(?:{REPLACE_ATOM})\+?$")).expect("single replacement atom")
+    });
+    let Ok((ValueNode::String(pattern), ValueNode::String(replacement))) =
+        replace_arguments(&call.args, call.kwargs.len(), |key| call.kwargs.get(key))
+    else {
+        return false;
+    };
+    replacement.is_empty() && SINGLE.is_match(pattern) && RegexReplaceLens::pattern(pattern).is_ok()
+}
+
 impl RegexReplaceLens {
     fn pattern(source: &str) -> LensResult<regex::Regex> {
         static GRAMMAR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            regex::Regex::new(
-                r"^(?:[^\\\[\](){}*+?|^$]|\\[.\\\[\](){}*+?|^$-]|\[[a-zA-Z0-9_ -]+\])+\+?$",
-            )
-            .expect("fixed replacement grammar")
+            regex::Regex::new(&format!(r"^(?:{REPLACE_ATOM})+\+?$"))
+                .expect("fixed replacement grammar")
         });
         if source.len() > 256
             || !GRAMMAR.is_match(source)

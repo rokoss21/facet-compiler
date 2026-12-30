@@ -79,7 +79,27 @@ impl Section {
         tokenizer: &Tokenizer,
         mode: ExecutionMode,
     ) -> EngineResult<(ValueNode, usize)> {
+        self.check_strategy(lens_registry)?;
         self.apply_compression_with_gas(lens_registry, tokenizer, mode, &mut GasContext::default())
+    }
+
+    fn check_strategy(&self, registry: &LensRegistry) -> EngineResult<()> {
+        use fct_std::StrategyError;
+        let Some(strategy) = &self.strategy else {
+            return Ok(());
+        };
+        registry
+            .check_layout_strategy(strategy)
+            .map_err(|err| match err {
+                StrategyError::Unknown(name) => EngineError::UnknownLens { name },
+                StrategyError::NonLocal => EngineError::LensExecutionFailed {
+                    message: "Layout strategy must be deterministic and Level-0".into(),
+                },
+                StrategyError::Unsupported => EngineError::ConstraintViolation {
+                    message: "Unsupported layout strategy: use character deletion before trim()"
+                        .into(),
+                },
+            })
     }
 
     fn apply_compression_with_gas(
@@ -177,6 +197,7 @@ impl TokenBoxModel {
         gas: &mut GasContext,
     ) -> EngineResult<AllocationResult> {
         for (idx, section) in sections.iter_mut().enumerate() {
+            section.check_strategy(lens_registry)?;
             section.source_index = idx;
             section.is_critical = section.shrink == 0.0;
         }

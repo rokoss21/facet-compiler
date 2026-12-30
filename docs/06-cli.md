@@ -120,6 +120,8 @@ fresh meter set by `--gas-limit`. Assert its usage with `telemetry.gas_used`
 (or the existing `telemetry.gas` alias). Each computed variable costs one unit
 and each invoked lens costs its registered amount, including nested
 arguments. Skipped messages and unused strategies cost no lens gas.
+The [alpha.11 strategy check](08-lenses.html#choosing-a-layout-strategy)
+still applies before evaluation, even if all content fits.
 Exceeding the limit returns `F902` before that lens executes. A contract
 that depended on unmetered local calls may now require a larger limit.
 

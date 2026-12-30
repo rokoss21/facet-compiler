@@ -822,6 +822,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
 
     /// Validate component bodies
     fn validate_bodies(&self, doc: &FacetDocument) -> ValidationResult<()> {
+        let preview = crate::document_edition(doc)? == fct_ast::Edition::Preview;
         let literals = doc.blocks.iter().find_map(|block| match block {
             FacetNode::Vars(vars) => Some(vars),
             _ => None,
@@ -830,9 +831,11 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
             match block {
                 FacetNode::Meta(meta) => self.validate_meta_block(meta)?,
                 FacetNode::Context(context) => self.validate_context_block(context)?,
-                FacetNode::System(system) => self.validate_message_block(system, true, literals)?,
+                FacetNode::System(system) => {
+                    self.validate_message_block(system, true, literals, preview)?
+                }
                 FacetNode::User(user) | FacetNode::Assistant(user) => {
-                    self.validate_message_block(user, false, literals)?
+                    self.validate_message_block(user, false, literals, preview)?
                 }
                 FacetNode::Vars(vars_block) | FacetNode::VarTypes(vars_block) => {
                     for entry in &vars_block.body {
@@ -973,6 +976,7 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
         block: &FacetBlock,
         allow_tools: bool,
         literals: Option<&FacetBlock>,
+        preview: bool,
     ) -> ValidationResult<()> {
         if let Some(when_attr) = block.attributes.get("when") {
             self.validate_when_atom(when_attr, literals)?;
@@ -1040,11 +1044,29 @@ impl<S: LensSignatureProvider> TypeChecker<S> {
                     }
                 }
                 "strategy" => {
-                    if !matches!(kv.value, ValueNode::Pipeline(_)) {
+                    let ValueNode::Pipeline(strategy) = &kv.value else {
                         return Err(Self::policy_err(
                             "Message strategy must be a lens pipeline",
                             "strategy",
                         ));
+                    };
+                    if preview {
+                        use fct_std::{LensRegistry, StrategyError};
+                        static BUILTINS: std::sync::LazyLock<LensRegistry> =
+                            std::sync::LazyLock::new(|| {
+                                let mut registry = LensRegistry::new();
+                                registry.select_edition(fct_ast::Edition::Preview);
+                                registry
+                            });
+                        BUILTINS.check_layout_strategy(strategy).map_err(|err| match err {
+                            StrategyError::Unknown(lens_name) => ValidationError::UnknownLens {lens_name},
+                            StrategyError::NonLocal => ValidationError::ProfileViolation {
+                                construct: "Layout strategy must be deterministic and Level-0".into(),
+                            },
+                            StrategyError::Unsupported => Self::policy_err(
+                                "Unsupported layout strategy: use character deletion before trim()", "strategy"
+                            ),
+                        })?;
                     }
                 }
                 "when" => self.validate_when_atom(&kv.value, literals)?,
