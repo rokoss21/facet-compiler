@@ -5,8 +5,8 @@ mod typed;
 
 use fct_ast::{OrderedMap, ValueNode};
 use fct_engine::{
-    ConfirmedOutcome::Succeeded, EngineError, EngineResult, ExecutionMode, GuardedTool,
-    OperationContext, OperationLedger, ToolInvocation,
+    execute_guarded_turn, ConfirmedOutcome::Succeeded, EngineError, EngineResult, ExecutionMode,
+    GuardedAttempt, GuardedTool, OperationContext, OperationLedger, ToolInvocation,
 };
 use serde_json::{json, Value};
 use std::{
@@ -412,4 +412,168 @@ fn concurrent_minor_units_share_one_durable_budget() {
     assert_eq!(calls.load(SeqCst), 1);
     let db = OperationLedger::open(&path, scope, budget).unwrap();
     assert_eq!(db.available().unwrap(), 25000);
+}
+
+fn pair<'a>(v: &Value, tool: &'a GuardedTool) -> Vec<(&'a GuardedTool, ToolInvocation)> {
+    let mut b = invocation(v);
+    b.invocation_id = Some("second".into());
+    vec![(tool, invocation(v)), (tool, b)]
+}
+
+#[test]
+fn whole_turn_preflight_rejects_bad_tail_before_host_authorization() {
+    let v = fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tool = register(&v, &calls).unwrap();
+    let policy = fields(&v["base_policy"]);
+    let ctx = context(&v, &policy);
+    let mut db = OperationLedger::in_memory(ctx.scope_hash, 75000).unwrap();
+    for bad in ["argument", "unknown", "duplicate", "empty", "absent"] {
+        let mut batch = pair(&v, &tool);
+        let tail = &mut batch[1].1;
+        match bad {
+            "argument" => {
+                tail.arguments
+                    .insert("amount_minor".into(), typed::node(&json!("1")));
+            }
+            "unknown" => tail.tool_name = "Other.submit".into(),
+            "duplicate" => tail.invocation_id = Some("correlation".into()),
+            "empty" => tail.invocation_id = Some(" ".into()),
+            _ => tail.invocation_id = None,
+        }
+        let result = execute_guarded_turn(
+            batch,
+            &mut db,
+            |_, _| panic!("no snapshot"),
+            |_, _| panic!("no decision"),
+            |_, _, _| panic!("no confirmation"),
+        );
+        assert!(result.is_err(), "{bad}");
+    }
+    assert!(db
+        .attempts(v["expected"]["operation_id"].as_str().unwrap())
+        .unwrap()
+        .is_empty());
+    assert_eq!(calls.load(SeqCst), 0);
+    assert_eq!(db.available().unwrap(), 75000);
+}
+
+#[test]
+fn batch_reads_live_balance_and_keeps_the_committed_prefix() {
+    let v = fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tool = register(&v, &calls).unwrap();
+    let policy = fields(&v["base_policy"]);
+    let second = format!("sha256:{}", "a".repeat(64));
+    let mut db = OperationLedger::in_memory(context(&v, &policy).scope_hash, 75000).unwrap();
+    let mut decisions = vec![];
+    let mut keys = vec![];
+    let mut batch = pair(&v, &tool);
+    let mut third = invocation(&v);
+    third.invocation_id = Some("unreached".into());
+    batch.push((&tool, third));
+    let result = execute_guarded_turn(
+        batch,
+        &mut db,
+        |i, store| {
+            assert!(i < 2);
+            let mut ctx = context(&v, &policy);
+            if i == 1 {
+                ctx.intent_hash = &second;
+            }
+            let mut snapshot = v["snapshot"].clone();
+            snapshot["state"]["available_minor"] = json!(store.available()?);
+            snapshot["state_version"] = json!(format!("v{i}"));
+            keys.push(fct_engine::operation_id(
+                ctx.scope_hash,
+                ctx.document_hash,
+                ctx.intent_hash,
+            )?);
+            let pin = tool.bind(&invocation(&v), &ctx, snapshot)?;
+            Ok(GuardedAttempt {
+                context: ctx,
+                binding: Some(Arc::new(pin)),
+                recording: None,
+            })
+        },
+        |i, d| {
+            decisions.push((i, d.decision.clone(), d.error_code.clone()));
+            Ok(())
+        },
+        |_, _, _| Some(Succeeded),
+    );
+    assert!(matches!(result, Err(EngineError::PolicyDenied { .. })));
+    assert_eq!(
+        decisions,
+        [
+            (0, "allowed".into(), None),
+            (1, "denied".into(), Some("F454".into()))
+        ]
+    );
+    assert_eq!(
+        db.attempts(&keys[0]).unwrap()[0].states.last().unwrap(),
+        "succeeded"
+    );
+    assert_eq!(
+        db.attempts(&keys[1]).unwrap()[0].states,
+        ["proposed", "denied"]
+    );
+    assert_eq!(calls.load(SeqCst), 1);
+    assert_eq!(db.available().unwrap(), 25000);
+}
+
+#[test]
+fn guarded_turn_stops_on_uncertainty_and_rejects_detached_snapshots() {
+    let v = fixture();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tool = register(&v, &calls).unwrap();
+    let policy = fields(&v["base_policy"]);
+    let ctx = context(&v, &policy);
+    let mut db = OperationLedger::in_memory(ctx.scope_hash, 75000).unwrap();
+    let mut changed = v["snapshot"].clone();
+    changed["state_version"] = json!("stale");
+    for stale in [true, false] {
+        let mut seen = vec![];
+        let result = execute_guarded_turn(
+            pair(&v, &tool),
+            &mut db,
+            |i, _| {
+                assert_eq!(i, 0);
+                let pin = tool.bind(&invocation(&v), &ctx, v["snapshot"].clone())?;
+                Ok(GuardedAttempt {
+                    context: context(&v, &policy),
+                    binding: Some(Arc::new(pin)),
+                    recording: Some(fct_engine::AttemptRecording {
+                        run_id: "r",
+                        turn: 1,
+                        provider_id: "mock",
+                        provider_version: "1",
+                        canonical_request: &v["base_policy"],
+                        provider_request: &v["args"],
+                        provider_response: &v["args"],
+                        verified_snapshot: if stale { &changed } else { &v["snapshot"] },
+                    }),
+                })
+            },
+            |_, event| {
+                seen.push(event.error_code.clone());
+                Ok(())
+            },
+            |_, _, _| None,
+        );
+        assert_eq!(seen, [stale.then(|| "F455".to_owned())]);
+        if stale {
+            assert!(matches!(result, Err(EngineError::GuardUndecidable { .. })));
+            assert_eq!(calls.load(SeqCst), 0);
+            assert!(db.attempt_evidence("r", 1, "correlation").is_err());
+        } else {
+            assert!(matches!(result, Err(EngineError::LedgerOutcomeUnknown)));
+            assert_eq!(calls.load(SeqCst), 1);
+            assert_eq!(
+                db.attempt_evidence("r", 1, "correlation").unwrap()["provenance"]["events"][4]
+                    ["state"],
+                "unknown"
+            );
+        }
+    }
 }

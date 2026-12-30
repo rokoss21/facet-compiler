@@ -372,8 +372,33 @@ the test. Each 50000 request passes the predicate; only one enters, leaving
 25000 on reopen. Run `cargo test --locked --offline --test guarded_dispatch_tests`.
 The ledger coordinates local writers; binding revocation is process-local.
 The host must coordinate independent workers and authorities. This path
-does not issue human approvals, retry calls or export §13.10 receipts.
-A guard decision alone is not evidence that the handler ran.
+does not issue human approvals or retry calls. A guard decision alone is
+not evidence that the handler ran.
+
+### Sequential tool turns
+
+The native Rust helper `execute_guarded_turn` applies §§13.5, 13.6, 13.8,
+13.10 and 13.13. This is an implementation choice, not new FACET syntax.
+Supply the whole accepted turn, pairing calls with the exposed registrations.
+The host checks provider status and cross-turn correlation. Before calling
+the host's preparation callback, the engine rejects an unknown registration,
+missing, blank or duplicate call ID, or any invalid argument in the batch.
+No handler in that turn has started at this point.
+
+Preparation runs once per reached call in order. Return a `GuardedAttempt`
+with the trusted context and binding for that index. Read the current ledger
+balance here, not once at the start of the turn. The optional recording must
+refer to the same verified snapshot. Keep external decision logs even when
+no receipt can be produced. A detached recording cannot authorize entry.
+Use `attempt_evidence` on the shared ledger for a recorded attempt, including
+after a later failure. A preflight rejection is not a reserved attempt.
+
+Stop on the first dynamic failure. For example, with 75000 available and two
+valid requests for 50000, a predicate checking the refreshed balance allows
+the first and denies the second (F454). The first debit remains. An independent
+reservation losing a race after ALLOW is instead cancelled for insufficient
+budget. Neither case rolls back earlier entries. An unconfirmed result keeps
+its reservation and prevents the rest of the turn. See the [batch tests](../../tests/guarded_dispatch_tests.rs).
 
 ### Predicate fixtures
 

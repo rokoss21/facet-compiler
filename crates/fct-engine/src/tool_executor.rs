@@ -7,7 +7,9 @@
 #[cfg(not(target_family = "wasm"))]
 mod guarded;
 #[cfg(not(target_family = "wasm"))]
-pub use guarded::{GuardBinding, GuardedReservation, GuardedTool};
+pub use guarded::{
+    execute_guarded_turn, GuardBinding, GuardedAttempt, GuardedReservation, GuardedTool,
+};
 
 use crate::call_guard::{evaluate_call, CallDecision};
 use crate::errors::{EngineError, EngineResult};

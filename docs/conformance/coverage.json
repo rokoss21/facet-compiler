@@ -3,11 +3,14 @@
     "tests": [
       "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
       "guarded_dispatch_tests::base_denial_pure_and_missing_evidence_stop_before_entry",
-      "agent_loop_tests::preview_preflights_the_whole_turn_and_checks_the_return_before_continuation"
+      "agent_loop_tests::preview_preflights_the_whole_turn_and_checks_the_return_before_continuation",
+      "guarded_dispatch_tests::whole_turn_preflight_rejects_bad_tail_before_host_authorization",
+      "guarded_dispatch_tests::batch_reads_live_balance_and_keeps_the_committed_prefix",
+      "guarded_dispatch_tests::guarded_turn_stops_on_uncertainty_and_rejects_detached_snapshots"
     ],
     "positive": "guarded_dispatch_tests::guarded_dispatch_matches_independent_commitments_and_decisions",
     "negative": "guarded_dispatch_tests::base_denial_pure_and_missing_evidence_stop_before_entry",
-    "note": "Combined decision and recording failure before entry; full-turn validation is a host prerequisite, exercised separately by the adapter suites."
+    "note": "Combined decision and recording failure before entry; native batch preflight, reauthorization and stop-on-failure preserve committed effects."
   },
   "d650cb78ef6b0e13": {
     "tests": [

@@ -122,12 +122,15 @@ pub use test_runner::{
 pub use tokenizer::{
     count_facet_units, count_facet_units_in_value, count_tokens, count_tokens_in_value, Tokenizer,
 };
+#[cfg(not(target_family = "wasm"))]
+pub use tool_executor::{
+    execute_guarded_turn, GuardBinding, GuardedAttempt, GuardedReservation, GuardedTool,
+    ReservedOperation,
+};
 pub use tool_executor::{
     value_node_map_to_json, value_node_to_json, ToolDefinition, ToolExecutor, ToolHandler,
     ToolInvocation, ToolResult,
 };
-#[cfg(not(target_family = "wasm"))]
-pub use tool_executor::{GuardBinding, GuardedReservation, GuardedTool, ReservedOperation};
 pub use tool_schemas::{
     create_number_param, create_object_param, create_string_param, AnthropicTool, LlamaFunction,
     LlamaTool, OpenAIFunction, OpenAITool, Provider, SchemaConverter,

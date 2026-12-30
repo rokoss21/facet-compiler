@@ -38,6 +38,56 @@ impl GuardBinding {
     }
 }
 
+/// Trusted host inputs for one step, obtained only after its predecessors finish.
+/// Keep a clone of the binding to revoke authority during a live turn.
+pub struct GuardedAttempt<'a> {
+    pub context: OperationContext<'a>,
+    pub binding: Option<Arc<GuardBinding>>,
+    pub recording: Option<crate::AttemptRecording<'a>>,
+}
+
+/// Validate the entire provider turn, then dispatch in order. Stop at the first
+/// failure. Earlier commits remain in the ledger; there is no batch rollback.
+/// The host selects exposed registrations and checks cross-turn correlation.
+pub fn execute_guarded_turn<'a>(
+    calls: Vec<(&GuardedTool, ToolInvocation)>,
+    ledger: &mut OperationLedger,
+    mut prepare: impl FnMut(usize, &OperationLedger) -> EngineResult<GuardedAttempt<'a>>,
+    mut record: impl FnMut(usize, &ExecutionGuardDecision) -> EngineResult<()>,
+    mut confirm: impl FnMut(
+        usize,
+        &OperationProposal,
+        &crate::ToolResult,
+    ) -> Option<crate::ConfirmedOutcome>,
+) -> EngineResult<Vec<crate::ToolResult>> {
+    let mut seen = std::collections::HashSet::new();
+    for (tool, call) in &calls {
+        if call.tool_name != tool.name
+            || !call
+                .invocation_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty() && seen.insert(id))
+        {
+            return Err(EngineError::InvalidOperationContext);
+        }
+        tool.executor.validate_invocation(call)?;
+    }
+    let mut results = Vec::with_capacity(calls.len());
+    for (index, (tool, call)) in calls.into_iter().enumerate() {
+        let attempt = prepare(index, ledger)?;
+        let reserved = tool.reserve_inner(
+            call,
+            &attempt.context,
+            attempt.binding.as_deref(),
+            ledger,
+            attempt.recording.as_ref(),
+            |decision| record(index, decision),
+        )?;
+        results.push(reserved.dispatch(|proposal, result| confirm(index, proposal, result))?);
+    }
+    Ok(results)
+}
+
 /// A single isolated handler. No public access to its plain dispatch routes.
 /// Payment contracts require one pinned currency; other mutations cost zero.
 pub struct GuardedTool {
@@ -186,6 +236,18 @@ impl GuardedTool {
         ledger: &'a mut OperationLedger,
         record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
     ) -> EngineResult<GuardedReservation<'a>> {
+        self.reserve_inner(call, context, pin, ledger, None, record)
+    }
+
+    fn reserve_inner<'a>(
+        &'a self,
+        call: ToolInvocation,
+        context: &'a OperationContext<'a>,
+        pin: Option<&'a GuardBinding>,
+        ledger: &'a mut OperationLedger,
+        recording: Option<&crate::AttemptRecording<'_>>,
+        record: impl FnOnce(&ExecutionGuardDecision) -> EngineResult<()>,
+    ) -> EngineResult<GuardedReservation<'a>> {
         if call.tool_name != self.name {
             return Err(self.undecidable());
         }
@@ -219,7 +281,32 @@ impl GuardedTool {
                 );
             }
         }
-        let result = ToolExecutor::record_decision(decision, record);
+        // A snapshot supplied only for logging must never stand in for the
+        // one used in the decision. Do not export a misleading receipt.
+        let mut capture = match recording {
+            Some(r) if context.mode == ExecutionMode::Exec => {
+                if !pin.is_some_and(|pin| &pin.snapshot == r.verified_snapshot) {
+                    if decision.decision == "allowed" {
+                        decision.decision = "denied".into();
+                        decision.policy_rule_id = None;
+                        decision.error_code = Some("F455".into());
+                    }
+                    None
+                } else {
+                    Some(r.prepare(context, contract, call.invocation_id.as_deref())?)
+                }
+            }
+            _ => None,
+        };
+        let mut recorded = false;
+        let result = ToolExecutor::record_decision(decision, |decision| {
+            record(decision)?;
+            if let Some(c) = &mut capture {
+                c.bind(&proposal, decision)?;
+            }
+            recorded = true;
+            Ok(())
+        });
         if context.mode == ExecutionMode::Pure {
             result?;
             return Err(self.undecidable());
@@ -231,7 +318,7 @@ impl GuardedTool {
             } else {
                 "F455"
             };
-            ledger.denied(&proposal, 0, code, None)?;
+            ledger.denied(&proposal, 0, code, capture.as_ref().filter(|_| recorded))?;
             return Err(error);
         }
         let pin = pin.ok_or_else(|| self.undecidable())?;
@@ -243,14 +330,14 @@ impl GuardedTool {
         } else {
             0
         };
-        let id = ledger.reserve(&proposal, charge, None, None, None)?;
+        let id = ledger.reserve(&proposal, charge, None, None, capture.as_ref())?;
         let inner = ReservedOperation {
             executor: &self.executor,
             invocation: call,
             ledger,
             id,
             proposal,
-            recording: false,
+            recording: capture.is_some(),
         };
         Ok(GuardedReservation {
             tool: self,
