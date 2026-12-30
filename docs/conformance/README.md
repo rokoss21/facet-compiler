@@ -4,8 +4,12 @@
 
 `requirements.json` is an automated inventory of paragraphs and list entries
 containing normative keywords. The extractor skips code examples, change
-history and Appendix E. An extracted statement may contain several obligations
-or only introduce a list. `coverage.json` maps statement IDs to test functions.
+history and Appendix E. Of the 264 entries in alpha.12, 263 introduce
+requirements or recommendations. The remaining entry, `7c71e8d17f990635`,
+defines the RFC 2119 vocabulary in §2. It stays in the inventory as
+`notation`, not a prohibition, test or waiver. Only that exact normalized
+sentence in §2 qualifies. An entry may introduce an entire list; a mapping
+of its ID in `coverage.json` is not proof of every subcase.
 
 **"Covered" means "attributed to a named test", not "implemented".** See the
 [generated report](coverage-report.md) for current counts. This is not line
@@ -15,6 +19,29 @@ The number exists because the alternative was worse: CI was fully green while
 `@input` rejected every composite type and while the `@context` schema printed
 in §12.2 did not parse. A suite that green-lights that is not measuring
 conformance, and without a per-requirement map there is no way to see it.
+
+## Profiles and evidence
+
+[Profile and command tests](../../tests/reference_cli_tests.rs) run the same
+imported literal contract with a seven-byte budget. Core keeps all nine
+bytes of content without emitting an execution artifact. Hypervisor packs
+the same request to seven bytes. The document and policy hashes agree.
+
+| Profile in the review CLI | What is exercised | Boundary |
+|---|---|---|
+| Core, Pure (alpha.10–12) | Phases 1, 2 and 5; literal lookups, imports, ordering, gates and policy hashes | No DAG, layout, tool dispatch or execution artifact. Hypervisor-only expressions fail with F801 after parsing. |
+| Hypervisor, Pure | Five phases, isolated tests, multimodal digests, tool exposure, gas and evidence | Level 1 cache miss: F803. Level 2: F801. No live dispatch tested. |
+| Hypervisor, Exec | Runtime input, guarded operations and recorded outcomes, including denials | Synthetic handlers and recorded turns do not establish third-party behavior. |
+
+These are language profiles, not the [integration levels](https://github.com/rokoss21/facet-standard/blob/2efbc240191cb9d9c5acbbbbe76abfc3dc1d656c/docs/compliance-levels.md)
+defined separately for FACET 2.1.3, or the §9 lens trust levels 0–2.
+
+| Integration level | Evidence and limits |
+|---|---|
+| L0: conceptual | Examples and descriptions alone establish no implementation guarantee. |
+| L1: structural | Canonical request and schema comparisons cover the named fixtures, not every consumer. |
+| L2: deterministic | Fixed inputs, host configuration and caches in Pure mode. Not a guarantee about live providers or volatile effects. |
+| L3: reference | Not claimed. The preview inventory is not an independent certification or the full golden suite for 2.1.3. |
 
 ## Exposure and policy identity
 
@@ -344,7 +371,7 @@ The suite report itself is not an Appendix F artifact.
 python3 scripts/conformance_coverage.py --list-uncovered
 
 # After cargo fetch --locked, no network is needed for this step.
-python3 scripts/conformance_coverage.py --run-mapped
+python3 scripts/conformance_coverage.py --require-complete --run-mapped
 
 # Regenerate only after reviewing changes to the inventory or mappings.
 python3 scripts/conformance_coverage.py --markdown docs/conformance/coverage-report.md
@@ -354,10 +381,13 @@ python3 scripts/check_spec_sync.py --standard ../facet-standard
 CI requires each mapped Rust integration test to report an explicit pass,
 not just a successful Cargo exit. The offline sync gate separately rejects
 stale files, duplicate or missing risk assignments, missing tests, incomplete
-or identical critical pairs and fewer than **260** mapped statements. `--baseline`
+or identical critical pairs and fewer than **263** mapped statements. `--baseline`
 can raise this floor but cannot lower it. Raise `BASELINE` when accepting a
 new high-water mark.
 
-Safety requirements cannot be waived. For a non-safety obligation that is
-not observable here, a reviewer may replace the test list with a nonempty
-`owner` and an `untestable` reason. Waivers do not count towards the floor.
+CI and release builds also use `--require-complete`: every requirement ID
+must be mapped, including any new entry above the baseline. The diagnostic
+report can describe non-safety waivers with an owner and reason, but neither
+gate accepts waivers. Safety waivers are invalid even in diagnostic mode.
+The compliance artifact contains both the historical migration summary and
+the pinned edition's coverage report.

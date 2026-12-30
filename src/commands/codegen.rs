@@ -17,7 +17,7 @@ const ERROR_EMOJI: console::Emoji = console::Emoji("❌", "");
 /// Codegen command handler
 pub fn execute_codegen(
     input: PathBuf,
-    output: PathBuf,
+    output: Option<PathBuf>,
     language: String,
     name: Option<String>,
     rate_limiter: &crate::commands::DefaultRateLimiter,
@@ -34,7 +34,6 @@ pub fn execute_codegen(
     info!("Generating SDK for {:?} in {}", input, language);
     println!("{} Generating SDK", CODEGEN_EMOJI);
     println!("{} Input file: {:?}", CODEGEN_EMOJI, input);
-    println!("{} Output directory: {:?}", CODEGEN_EMOJI, output);
     println!("{} Target language: {}", CODEGEN_EMOJI, language);
 
     // Validate language
@@ -80,9 +79,6 @@ pub fn execute_codegen(
         anyhow::bail!("F452: SDK generation cannot preserve constrained interface types");
     }
 
-    fs::create_dir_all(&output)
-        .with_context(|| format!("Failed to create output directory: {:?}", output))?;
-
     // Extract SDK name
     let sdk_name = name.unwrap_or_else(|| {
         input
@@ -92,6 +88,12 @@ pub fn execute_codegen(
             .to_string()
     });
 
+    anyhow::ensure!(
+        !sdk_name.is_empty()
+            && !sdk_name.contains(['/', '\\', '\n', '\r'])
+            && !matches!(sdk_name.as_str(), "." | ".."),
+        "SDK name must be a single file name"
+    );
     println!("{} SDK name: {}", CODEGEN_EMOJI, sdk_name);
 
     // Extract interfaces from the document
@@ -103,6 +105,26 @@ pub fn execute_codegen(
     }
 
     println!("{} Found {} interface(s)", CODEGEN_EMOJI, interfaces.len());
+
+    let output = match output {
+        Some(path) => {
+            fs::create_dir_all(&path)
+                .with_context(|| format!("Failed to create output directory: {:?}", path))?;
+            path
+        }
+        None => {
+            let path = PathBuf::from(format!("facet-sdk-{normalized_lang}"));
+            // No implicit overwrites: require a fresh directory unless --output was explicit.
+            fs::create_dir(&path).with_context(|| {
+                format!(
+                    "Cannot create {:?}; use --output to select a directory",
+                    path
+                )
+            })?;
+            path
+        }
+    };
+    println!("{} Output directory: {:?}", CODEGEN_EMOJI, output);
 
     // Generate SDK based on language
     match normalized_lang {
@@ -335,14 +357,17 @@ import json
                 ));
             }
 
-            let params: Vec<String> = method
-                .parameters
-                .iter()
-                .map(|p| {
-                    // TODO: Handle default values
-                    format!("{}: {}", p.name, type_to_python(&p.param_type))
-                })
-                .collect();
+            let mut receiver = "self".to_string();
+            while method.parameters.iter().any(|p| p.name == receiver) {
+                receiver.push('_');
+            }
+            let mut params = vec![receiver];
+            params.extend(
+                method
+                    .parameters
+                    .iter()
+                    .map(|p| format!("{}: {}", p.name, type_to_python(&p.param_type))),
+            );
 
             let return_annotation = method
                 .return_type

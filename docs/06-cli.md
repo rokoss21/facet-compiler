@@ -57,6 +57,34 @@ Commands:
 - [`replay`](#offline-replay) reads one anchored attempt without dispatch (review build only)
 - `codegen` — generate SDK from interfaces
 
+## Reference commands
+
+The review build accepts the positional forms in §20. Use `facet-fct`
+directly or the `fct` shell alias above. The original explicit options
+still work. Use a separate working directory for artifacts.
+
+| Operation | Positional source | Explicit source |
+|---|---|---|
+| Validate | `facet-fct build file.facet` | `facet-fct build --input file.facet` |
+| Render | `facet-fct run file.facet --input data.json --pure` | `facet-fct run --input file.facet --runtime-input data.json --pure` |
+| Run tests | `facet-fct test file.facet` | `facet-fct test --input file.facet` |
+| Inspect | `facet-fct inspect file.facet --ast ast.json` | `facet-fct inspect --input file.facet --ast ast.json` |
+| Generate | `facet-fct codegen api.facet --lang ts` | `facet-fct codegen --input api.facet --language ts --output sdk` |
+
+Only `run` gives `--input` two roles. With a positional source it names
+runtime JSON; without one it names the contract. Do not mix positional
+input with `--runtime-input`. Use `--pure` or `--exec`, never both.
+
+## Code generation
+
+For unconstrained interfaces, `--lang python` creates
+`facet-sdk-python/__init__.py`; `--lang ts` writes the type and client
+files under `facet-sdk-typescript/`. These directories are relative to
+the current working directory. An existing implicit directory causes an
+error. Use `--output` to explicitly choose a directory; matching files
+there can be overwritten. The generated methods are stubs, not authorized
+tool handlers. Constrained interface types are rejected with F452.
+
 ## Portable Core
 
 With fct 0.2.0-alpha.12, put this in `hello.facet`:

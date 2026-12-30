@@ -4,7 +4,7 @@
       "id": "7c71e8d17f990635",
       "section": "2",
       "section_title": "Conformance, Profiles, Extensions",
-      "strength": "MUST NOT",
+      "strength": "notation",
       "text": "This document uses RFC 2119 keywords (**MUST**, **MUST NOT**, **SHOULD**, **MAY**)."
     },
     {

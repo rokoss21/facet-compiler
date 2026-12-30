@@ -44,6 +44,11 @@ jobs:
       - name: Workspace tests
         run: cargo test --locked -q --workspace --all-features
 
+      - name: Require a complete inventory and run mapped tests by exact name
+        run: |
+          cargo fetch --locked
+          python3 scripts/conformance_coverage.py --require-complete --run-mapped
+
       - name: Build release CLI
         run: cargo build --locked --release --bin facet-fct
 
@@ -65,7 +70,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: compliance-report
-          path: compliance-report.md
+          path: |
+            compliance-report.md
+            docs/conformance/coverage-report.md
 
   release:
     name: Release for ${{ matrix.os }}

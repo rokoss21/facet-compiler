@@ -56,21 +56,62 @@ pub struct Cli {
     pub command: Commands,
 }
 
+/// A positional §20 source or the original explicit option, never both.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+pub struct ContractPath {
+    /// FACET source document
+    #[arg(value_name = "FILE")]
+    file: Option<PathBuf>,
+    /// FACET source document (alternative to FILE)
+    #[arg(short, long, value_name = "FILE")]
+    input: Option<PathBuf>,
+}
+
+impl ContractPath {
+    pub fn path(self) -> PathBuf {
+        self.file.or(self.input).expect("clap requires a contract")
+    }
+}
+
+#[derive(clap::Args)]
+pub struct RunPaths {
+    /// FACET source document; with FILE, --input supplies runtime JSON
+    #[arg(value_name = "FILE", required_unless_present = "input")]
+    file: Option<PathBuf>,
+    /// Runtime JSON with FILE, otherwise the FACET source
+    #[arg(short, long, value_name = "PATH")]
+    input: Option<PathBuf>,
+    /// Runtime JSON for the explicit --input FILE form
+    #[arg(long, value_name = "JSON", conflicts_with = "file", requires = "input")]
+    runtime_input: Option<PathBuf>,
+}
+
+impl RunPaths {
+    pub fn paths(self) -> (PathBuf, Option<PathBuf>) {
+        match self.file {
+            Some(file) => (file, self.input),
+            None => (
+                self.input.expect("clap requires a contract"),
+                self.runtime_input,
+            ),
+        }
+    }
+}
+
 /// Available CLI commands
 #[derive(clap::Subcommand)]
 pub enum Commands {
     /// Parse, resolve, and validate a FACET document
     Build {
-        /// Input FACET file path
-        #[arg(short, long)]
-        input: PathBuf,
+        #[command(flatten)]
+        contract: ContractPath,
     },
 
     /// Inspect the parsed AST structure
     Inspect {
-        /// Input FACET file path
-        #[arg(short, long)]
-        input: PathBuf,
+        #[command(flatten)]
+        contract: ContractPath,
 
         /// Write resolved AST view to JSON file
         #[arg(long)]
@@ -112,13 +153,8 @@ pub enum Commands {
 
     /// Run full pipeline: parse, resolve, validate, compute, and render
     Run {
-        /// Input FACET file path
-        #[arg(short, long)]
-        input: PathBuf,
-
-        /// Runtime input values JSON file for @input(...) variables
-        #[arg(long)]
-        runtime_input: Option<PathBuf>,
+        #[command(flatten)]
+        paths: RunPaths,
 
         /// Token budget for context window (default: 4096)
         #[arg(short, long, default_value_t = 4096)]
@@ -143,9 +179,8 @@ pub enum Commands {
 
     /// Run @test blocks
     Test {
-        /// Input FACET file path
-        #[arg(short, long)]
-        input: PathBuf,
+        #[command(flatten)]
+        contract: ContractPath,
 
         /// Filter tests by name pattern
         #[arg(short, long)]
@@ -281,16 +316,15 @@ pub enum Commands {
 
     /// Generate SDK from FACET interfaces
     Codegen {
-        /// Input FACET file path
-        #[arg(short, long)]
-        input: PathBuf,
+        #[command(flatten)]
+        contract: ContractPath,
 
-        /// Output directory for generated code
+        /// Output directory (otherwise create a new facet-sdk-<language> directory)
         #[arg(short, long)]
-        output: PathBuf,
+        output: Option<PathBuf>,
 
         /// Target language: typescript, python, rust
-        #[arg(short, long, default_value = "typescript")]
+        #[arg(short, long, visible_alias = "lang", default_value = "typescript")]
         language: String,
 
         /// SDK name (default: derived from input file)

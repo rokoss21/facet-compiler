@@ -11,9 +11,11 @@ import re
 import subprocess
 import sys
 
+from extract_requirements import KEYWORD_LEGEND
+
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "conformance"
-BASELINE = 260
+BASELINE = 263
 CATEGORIES = ("safety", "interoperability", "other")
 
 
@@ -117,14 +119,24 @@ def run_mapped(mapped):
     print(f"{len(mapped)} mapped tests passed in {len(suites)} suites.")
 
 
-def render(requirements, risk, critical, covered, waived, edition):
+def split_notation(requirements):
+    notation = {}
+    for rid, req in requirements.items():
+        if req["strength"] == "notation":
+            if req["section"] != "2" or req["text"] != KEYWORD_LEGEND:
+                raise ValueError(f"Invalid notation entry: {rid}")
+            notation[rid] = req
+    return {rid: r for rid, r in requirements.items() if rid not in notation}, notation
+
+
+def render(requirements, risk, critical, covered, waived, edition, notation):
     total = len(requirements)
     lines = [
         "# Specification coverage",
         "",
         f"FACET {edition} ([pinned edition](edition.json)).",
         "",
-        f"{len(covered)} of {total} extracted statements map to named tests "
+        f"{len(covered)} of {total} requirement entries map to named tests "
         f"({len(covered) * 100 // total}%); {len(waived)} waived.",
         "Mapping is not a conformance verdict. See [scope and verification](README.md).",
         "",
@@ -133,6 +145,9 @@ def render(requirements, risk, critical, covered, waived, edition):
         "F.5 covers external Ed25519 signatures and local key discovery, not signing or key distribution.",
         "",
     ]
+    for rid, req in notation.items():
+        lines.extend([f"Notation only (not a waiver or test): §{req['section']} `{rid}`. "
+                      "The RFC 2119 keyword legend is retained in the source inventory.", ""])
     chapters = defaultdict(set)
     for rid, req in requirements.items():
         chapters[req["section"].split(".")[0]].add(rid)
@@ -153,6 +168,8 @@ def main() -> int:
     parser.add_argument("--baseline", type=int, default=BASELINE, help="optionally raise the coverage floor")
     parser.add_argument("--markdown", type=Path, help="write the verified report to this path")
     parser.add_argument("--list-uncovered", action="store_true", help="print the risk-ordered backlog")
+    parser.add_argument("--require-complete", action="store_true",
+                        help="reject unmapped entries and any waiver for this release gate")
     parser.add_argument("--run-mapped", action="store_true", help="execute all mapped tests offline")
     args = parser.parse_args()
 
@@ -165,15 +182,20 @@ def main() -> int:
         requirements = {r["id"]: r for r in statements}
         if len(statements) != len(requirements):
             raise ValueError("Duplicate statement IDs")
+        requirements, notation = split_notation(requirements)
         risk, critical = classify(requirements, read("risk.json"))
         covered, waived, mapped = validate(read("coverage.json"), risk, critical, max(BASELINE, args.baseline))
+        if args.require_complete:
+            missing = sorted(requirements.keys() - covered - waived)
+            if missing or waived:
+                raise ValueError(f"Incomplete release inventory: unmapped={missing}, waived={sorted(waived)}")
         if args.run_mapped:
             run_mapped(mapped)
     except (ValueError, OSError) as err:
         print(err)
         return 1
 
-    report = render(requirements, risk, critical, covered, waived, edition)
+    report = render(requirements, risk, critical, covered, waived, edition, notation)
     print(report)
     if args.list_uncovered:
         print("Statements not covered by a named test or waiver:")

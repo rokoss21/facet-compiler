@@ -34,6 +34,11 @@ def normalize(text: str) -> str:
     return " ".join(text.split())
 
 
+# This sentence defines notation. Keep its ID for auditing, but it imposes
+# no prohibition. Never match a prefix: appended obligations must count.
+KEYWORD_LEGEND = "This document uses RFC 2119 keywords (**MUST**, **MUST NOT**, **SHOULD**, **MAY**)."
+
+
 def strength(text: str) -> str:
     if "MUST NOT" in text:
         return "MUST NOT"
@@ -75,7 +80,7 @@ def extract(spec: str) -> list[dict]:
                 "id": hashlib.sha256(text.encode("utf-8")).hexdigest()[:16],
                 "section": section,
                 "section_title": title,
-                "strength": strength(text),
+                "strength": "notation" if section == "2" and text == KEYWORD_LEGEND else strength(text),
                 "text": text,
             }
         )
@@ -162,7 +167,9 @@ def main() -> int:
         chapter = req["section"].split(".")[0]
         chapters[chapter] = chapters.get(chapter, 0) + 1
 
-    print(f"{len(by_id)} requirements ({duplicates} duplicate statements collapsed) -> {out}")
+    notation = sum(req["strength"] == "notation" for req in by_id.values())
+    print(f"{len(by_id)} inventory entries: {len(by_id) - notation} requirements, "
+          f"{notation} notation ({duplicates} duplicate statements collapsed) -> {out}")
     for chapter, count in sorted(chapters.items(), key=lambda kv: (len(kv[0]), kv[0])):
         print(f"  §{chapter:<12} {count:>3}")
     return 0

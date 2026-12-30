@@ -83,6 +83,11 @@ The budget is measured in normalized UTF-8 bytes, not provider tokens.
 separate `execution.json` next to the contract. Use a dedicated working
 directory if you need to keep previous artifacts. See [error codes](./docs/12-errors.md).
 
+The [review CLI](./docs/06-cli.md#reference-commands) also accepts the
+§20 shorthand: `facet-fct run hello.facet --input input.json --pure`.
+With a positional contract, `--input` names the runtime JSON. The longer
+form above remains valid.
+
 ## Choose a workflow
 
 | Goal | Start here |

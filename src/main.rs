@@ -54,11 +54,14 @@ fn main() -> anyhow::Result<()> {
             expected_head.as_deref(),
             trust_policy.as_deref(),
         ),
-        Commands::Build { input } => {
-            commands::build::execute_build(input, cli.verbose, cli.no_progress, &rate_limiter)
-        }
+        Commands::Build { contract } => commands::build::execute_build(
+            contract.path(),
+            cli.verbose,
+            cli.no_progress,
+            &rate_limiter,
+        ),
         Commands::Inspect {
-            input,
+            contract,
             ast,
             dag,
             layout,
@@ -67,7 +70,7 @@ fn main() -> anyhow::Result<()> {
             pure,
             exec,
         } => commands::inspect::execute_inspect(
-            input,
+            contract.path(),
             ast,
             dag,
             layout,
@@ -79,26 +82,28 @@ fn main() -> anyhow::Result<()> {
         ),
         Commands::Core { input, budget } => commands::run::execute_core(&input, budget),
         Commands::Run {
-            input,
-            runtime_input,
+            paths,
             budget,
             context_budget,
             format,
             pure,
             exec,
-        } => commands::run::execute_run(
-            input,
-            runtime_input,
-            budget,
-            context_budget,
-            format,
-            pure,
-            exec,
-            cli.no_progress,
-            &rate_limiter,
-        ),
+        } => {
+            let (input, runtime_input) = paths.paths();
+            commands::run::execute_run(
+                input,
+                runtime_input,
+                budget,
+                context_budget,
+                format,
+                pure,
+                exec,
+                cli.no_progress,
+                &rate_limiter,
+            )
+        }
         Commands::Test {
-            input,
+            contract,
             filter,
             output,
             budget,
@@ -106,7 +111,7 @@ fn main() -> anyhow::Result<()> {
             pure,
             exec,
         } => commands::test::execute_test(
-            input,
+            contract.path(),
             filter,
             output,
             budget,
@@ -145,11 +150,17 @@ fn main() -> anyhow::Result<()> {
             exec,
         ),
         Commands::Codegen {
-            input,
+            contract,
             output,
             language,
             name,
-        } => commands::codegen::execute_codegen(input, output, language, name, &rate_limiter),
+        } => commands::codegen::execute_codegen(
+            contract.path(),
+            output,
+            language,
+            name,
+            &rate_limiter,
+        ),
     }
 }
 

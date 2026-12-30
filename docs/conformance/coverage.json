@@ -1,4 +1,35 @@
 {
+  "b93e9fcf9bb6c0f3": {
+    "tests": [
+      "reference_cli_tests::same_imports_have_distinct_core_and_hypervisor_budget_boundaries",
+      "reference_cli_tests::positional_build_run_test_and_inspect_match_the_explicit_forms",
+      "cross_implementation_tests::portable_core_matches_canonical_bytes_and_errors",
+      "profile_input_tests::core_distinguishes_computed_values_from_malformed_syntax",
+      "profile_input_tests::core_type_checks_and_hashes_policy_without_execution"
+    ],
+    "note": "Core inventory: merged literal inputs, typed maps/lists, gates, ordering, policy hash and informational budget. Non-literal computation is rejected after parsing."
+  },
+  "39b6256f893e43ca": {
+    "tests": [
+      "reference_cli_tests::same_imports_have_distinct_core_and_hypervisor_budget_boundaries",
+      "reference_cli_tests::positional_build_run_test_and_inspect_match_the_explicit_forms",
+      "gas_boundary_tests::gas_is_shared_across_phases_and_nested_arguments",
+      "guard_defaults_tests::pure_lens_modes_never_dispatch_and_record_volatile_denials",
+      "media_cache_tests::versioned_asset_profiles_bind_cache_request_and_guard",
+      "evidence_tests::exposure_vectors_bind_policy_to_request_and_decision_in_both_modes",
+      "evidence_tests::run_and_both_test_paths_apply_the_same_guards_and_layout",
+      "error_catalog_matrix_tests::matrix_f803_pure_cache_miss"
+    ],
+    "note": "Hypervisor inventory: five phases, inputs, multimodal profiles, lenses, cache and gas, interfaces, tests, guard and evidence. Offline fixtures, not a live-provider or exhaustive conformance claim."
+  },
+  "9326eb5865c36a71": {
+    "tests": [
+      "reference_cli_tests::positional_build_run_test_and_inspect_match_the_explicit_forms",
+      "reference_cli_tests::ambiguous_paths_are_rejected_before_artifact_creation",
+      "reference_cli_tests::codegen_supports_both_targets_without_implicit_overwrites"
+    ],
+    "note": "All five recommended command forms use the facet-fct executable (fct shell alias). Code generation emits SDK scaffolds, not live implementations."
+  },
   "685ed2fcf30f7396": {
     "tests": [
       "located_ast_tests::normalized_spans_distinguish_repeated_literals_keys_and_paths",
