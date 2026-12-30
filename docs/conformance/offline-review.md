@@ -1,7 +1,7 @@
 # Offline runtime review: trust and compatibility
 
 Engineering decision for BASE-10 / BASE-11 (R-01, R-09, R-16). Applies to
-the **review branch**, not the published v0.1.4 binary. The
+the **development build on master**, not the published v0.1.4 binary. The
 [manifest](baseline.json) pins the initial locked build and its upstream
 parent. It is not a release manifest for the current tip.
 
@@ -552,7 +552,7 @@ With dependencies available locally, from the compiler root:
 ```bash
 base=$(jq -er '.upstream_snapshot["facet-compiler"].sha' docs/conformance/baseline.json)
 git diff --exit-code "$base" HEAD -- examples/spec \
-  conformance/second_impl/expected_divergences.json FACET-v2.1.3-Production-Language-Specification.md
+  FACET-v2.1.3-Production-Language-Specification.md
 old=$(mktemp -d)
 git clone --no-local --no-checkout . "$old"
 git -C "$old" switch --detach "$base"
@@ -566,4 +566,6 @@ For fixtures 01–10, the check compares compact request stdout and the
 separate `execution.json` byte for byte in both modes. Fixtures 11 and 12
 must fail with F803 and F454 respectively and emit no request. This is
 not proof for arbitrary documents, Core parity, provider behavior or
-downstream effects.
+downstream effects. For the separate Core comparison, run
+`python3 conformance/second_impl/cross_check.py ./target/release/facet-fct examples/spec`.
+The former cross-profile exceptions are no longer part of this check.

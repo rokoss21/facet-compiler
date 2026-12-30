@@ -44,7 +44,12 @@ temporary directory. It never updates the tracked files.
 
 For RFC 0016, run `python3 conformance/second_impl/check_portable_core.py ./target/release/facet-fct`.
 This compares exact Core bytes and exit statuses for alpha.10 and alpha.11 on the shared portable
-subset, separately from the historical cross-profile comparison.
+subset. Run `python3 conformance/second_impl/cross_check.py ./target/release/facet-fct examples/spec`
+for the full example corpus. For each portable edition the three Core requests
+must match byte for byte; the other nine must be rejected by both implementations
+with primary F801, no stdout and no artifact. The original 2.1.3 examples retain
+their pinned source hashes. [Profile expectations](../../conformance/second_impl/DIVERGENCES.md)
+check Core's full text and Hypervisor's packed text separately, without waivers.
 
 Re-extract after editing the specification:
 

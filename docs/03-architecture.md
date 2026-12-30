@@ -5,7 +5,9 @@ title: Architecture
 
 # 03. Architecture (FACET v2.1.3)
 
-FACET architecture is phase-driven and deterministic for fixed normalized source, profile, mode, runtime inputs, and host configuration.
+In Pure mode, request construction depends on the resolved source, inputs,
+profile, host and lens versions, configuration and cache contents. Model output
+and external effects are outside this guarantee.
 
 ## Compiler/Runtime Pipeline
 
@@ -34,7 +36,7 @@ FACET architecture is phase-driven and deterministic for fixed normalized source
 
 ## Profiles
 
-- **Core profile**: parse+validate+render subset, strict `F801` on Hypervisor-only constructs.
+- **Core profile**: phases 1, 2 and 5. Core reports the effective budget without packing; Hypervisor-only constructs fail with `F801`. The [portable CLI](06-cli.html#portable-core) requires an explicit alpha.10 or alpha.11 selector.
 - **Hypervisor profile**: full phases 1–5, `@interface`, `@input`, `@test`, guard, policy enforcement, execution artifact.
 
 ## Determinism Boundaries

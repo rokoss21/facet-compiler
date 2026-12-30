@@ -1,5 +1,5 @@
-title: "FACET v2.1.3 Documentation"
-description: "Production documentation for FACET v2.1.3 deterministic NADL compiler"
+title: "FACET Compiler Docs"
+description: "fct 0.2.0-alpha.11: FACET 2.1.3 by default, with an opt-in 2.2.0-alpha.11 edition"
 markdown: kramdown
 kramdown:
   input: GFM

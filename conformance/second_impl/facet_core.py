@@ -813,31 +813,26 @@ def render(
             if block.name != role:
                 continue
             body = block.body or {}
-            when = block.attributes.get("when", body.get("when", True))
-            if edition in (ALPHA10_VERSION, PREVIEW_VERSION):
-                if any(isinstance(v, Pipeline) for v in body.values()) or isinstance(body.get("content"), list):
-                    raise FacetError("F801", "unsupported Core message")
-                gates = [lookup_literal(source.get("when", True), variables)
-                         for source in (block.attributes, body)]
-                if not all(isinstance(gate, bool) for gate in gates):
-                    raise FacetError("F451", "expected a boolean gate")
-                when = all(gates)
-            if when is False:
+            if any(isinstance(v, Pipeline) for v in body.values()) or isinstance(body.get("content"), list):
+                raise FacetError("F801", "unsupported Core message")
+            gates = [lookup_literal(source.get("when", True), variables)
+                     for source in (block.attributes, body)]
+            if not all(isinstance(gate, bool) for gate in gates):
+                raise FacetError("F451", "expected a boolean gate")
+            if not all(gates):
                 continue  # §12.6
             if "content" not in body:
                 raise FacetError("F452", f"@{role} requires content")
-            content = body["content"]
-            if edition in (ALPHA10_VERSION, PREVIEW_VERSION):
-                content = lookup_literal(content, variables)
-                if not isinstance(content, (str, list)):
-                    raise FacetError("F451", "expected text content")
+            content = lookup_literal(body["content"], variables)
             if isinstance(content, list):
                 # §2.1.1: no multimodal canonicalization in Core.
                 raise FacetError(
                     "F801",
                     f"@{role} multimodal content is not available in the Core profile",
                 )
-            messages.append({"role": role, "content": strip_refs(content)})
+            if not isinstance(content, str):
+                raise FacetError("F451", "expected text content")
+            messages.append({"role": role, "content": content})
 
     return {
         "metadata": {

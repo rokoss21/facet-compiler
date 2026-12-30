@@ -3,11 +3,11 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from cross_check import compare
 from facet_core import FacetError, compile_file
 
 MESSAGE = '@user\n  content: "stock"\n'
@@ -29,7 +29,10 @@ def check(binary, path, source, module, expected):
         cwd=path.parent, capture_output=True, text=True, check=False,
     )
     if expected == "F452":
-        if not proc.returncode or expected not in proc.stderr or proc.stdout or second is not None:
+        primary = re.search(r"^Error: (?:(?:Parse|Resolution|Validation) error: )?(F[0-9]{3}):",
+                            proc.stderr, re.MULTILINE)
+        if (proc.returncode != 1 or proc.stdout or second is not None
+                or not primary or primary.group(1) != expected):
             raise ValueError(f"expected rejection: {source!r}: {proc}")
         return
     proc.check_returncode()
@@ -42,9 +45,11 @@ def check(binary, path, source, module, expected):
             expected, "1", document_hash
         ):
             raise ValueError(f"wrong edition or source identity for {source!r}: {meta}")
-    problems = compare(rust, second)
-    if problems:
-        raise ValueError(problems)
+    # These text-only cases fit the budget, so only the profile differs.
+    if rust["metadata"]["profile"] != "hypervisor" or second["metadata"]["profile"] != "core":
+        raise ValueError("unexpected profile")
+    if rust != {**second, "metadata": {**second["metadata"], "profile": "hypervisor"}}:
+        raise ValueError(f"edition mismatch: {rust!r} vs {second!r}")
 
 
 def main(binary):

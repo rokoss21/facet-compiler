@@ -1,263 +1,164 @@
-# FACET Compiler (`facet-fct`)
+# FACET Compiler
 
-[![CI](https://github.com/rokoss21/facet-compiler/actions/workflows/ci.yml/badge.svg)](https://github.com/rokoss21/facet-compiler/actions/workflows/ci.yml)
-[![Release](https://github.com/rokoss21/facet-compiler/actions/workflows/release.yml/badge.svg)](https://github.com/rokoss21/facet-compiler/actions/workflows/release.yml)
-[![Latest Release](https://img.shields.io/github/v/release/rokoss21/facet-compiler?sort=semver)](https://github.com/rokoss21/facet-compiler/releases)
-[![FACET Spec](https://img.shields.io/badge/spec-FACET%20v2.1.3-0A66C2)](./FACET-v2.1.3-Production-Language-Specification.md)
-[![Rust](https://img.shields.io/badge/rust-stable-orange?logo=rust)](https://www.rust-lang.org/)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](./LICENSE-MIT)
+[![CI](https://github.com/rokoss21/facet-compiler/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/rokoss21/facet-compiler/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/rokoss21/facet-compiler?sort=semver)](https://github.com/rokoss21/facet-compiler/releases/latest)
+[![Default language](https://img.shields.io/badge/FACET-2.1.3-196c68)](./FACET-v2.1.3-Production-Language-Specification.md)
+[![Preview](https://img.shields.io/badge/preview-2.2.0--alpha.11-935119)](./FACET-v2.2.0-alpha.11-Language-Specification.md)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-44546a)](#license)
 
-**Default language: FACET 2.1.3.** This review branch builds **fct 0.2.0-alpha.11**.
-The [FACET 2.2.0-alpha.11 specification](./FACET-v2.2.0-alpha.11-Language-Specification.md) adds
-[constrained tool signatures](./docs/04-type-system.md#preview-constrained-interfaces)
-with [typed outcomes](./docs/19-agent-loop.md#tool-outcomes),
-[logical operation identity](./docs/conformance/offline-review.md#logical-operation-identity)
-and an opt-in [SQLite ledger for native Rust hosts](./docs/conformance/offline-review.md#durable-operation-ledger).
-Native hosts can [require signed one-use human approval](./docs/conformance/offline-review.md#one-use-human-approval)
-before a protected call. A model cannot supply this permission.
-[Verify a signed guard log](./docs/06-cli.md#verify-an-appendix-f-signature) with a separate
-local trust policy. A valid signature does not prove a tool ran.
-[Retry safety](./docs/conformance/offline-review.md#retry-safety) adds a shared budget
-and a fresh authorization check for each bounded retry. A lost reply is not a retry signal.
-[Replay a recorded attempt](./docs/06-cli.md#offline-replay) without a model, tool credentials or a running database.
-For a whole scripted run, [save checkpoints before dispatch](./docs/19-agent-loop.md#run-checkpoints)
-and inspect a partial journal with `facet-fct report`. The journal never authorizes retries.
-Native Rust hosts can [bind a call to verified state](./docs/conformance/offline-review.md#trusted-dispatch)
-and reserve the validated amount against a shared budget. This requires explicit
-host setup; a document or model response cannot enable it.
-[Render Core messages](./docs/06-cli.md#portable-core) with literal variables and no execution graph.
-The review compiler still accepts all ten earlier preview selectors.
-[Offline summaries](./docs/06-cli.md#private-evidence) omit result bodies and private hashes.
-Use `agent --artifact <new-file>` to retain evidence. Without it the agent writes no files.
-Upgrading does not change your source or create a database.
+**Build and test an AI request before it reaches a model.** The Rust CLI
+`facet-fct` turns a `.facet` contract and typed inputs into Canonical JSON:
+ordered messages, permitted tool schemas and metadata. Inspect the request in
+CI, then pass it to your own provider adapter. No API key is needed below.
 
-`facet-fct` compiles `.facet` contracts into canonical, policy-aware AI request context with explicit failure semantics (`F*` codes), deterministic ordering, and bounded execution behavior.
+[Quick start](#first-request) · [CLI reference](./docs/06-cli.md) · [Examples](./examples/spec/) · [Documentation](https://rokoss21.github.io/facet-compiler/) · [Language standard](https://github.com/rokoss21/facet-standard)
 
-## What You Get
+## Install
 
-- Deterministic pipeline: normalization -> resolution -> type check -> compute -> layout -> render
-- Strict type and placement checks (FTS)
-- Policy and guard fail-closed behavior (`F454`, `F455`)
-- Canonical JSON output + stable document and policy hashes
-- Spec-oriented examples and conformance suites in CI
-
-## Install from the default branch
+With Rust and Cargo, install the current **development build** from `master`:
 
 ```bash
-cargo install --git https://github.com/rokoss21/facet-compiler --bin facet-fct
+cargo install --locked --git https://github.com/rokoss21/facet-compiler --branch master --bin facet-fct
 facet-fct --version
+# fct 0.2.0-alpha.11
 ```
 
-Optional short alias:
+**Prefer a released binary?** [Download v0.1.4](https://github.com/rokoss21/facet-compiler/releases/tag/v0.1.4)
+for Linux x86-64, macOS Intel or Apple Silicon, or Windows x86-64. Extract the
+archive and run `./facet-fct --version` (Windows: `.\facet-fct.exe --version`).
+The first request below uses the default language, not preview features.
 
-```bash
-alias fct=facet-fct
-```
+| What you choose | Version | How to select it |
+|---|---|---|
+| Compiler | `0.2.0-alpha.11` on `master` | Install from Git or [build locally](#build-and-verify) |
+| Default language | [FACET 2.1.3](./FACET-v2.1.3-Production-Language-Specification.md) | Omit the edition selector |
+| Preview language | [FACET 2.2.0-alpha.11](./FACET-v2.2.0-alpha.11-Language-Specification.md) | Set `@meta.facet_version` in the entry document only |
 
-## Quick Start (2 Minutes)
+The compiler version is not the language version. The preview is opt-in;
+it does not replace the production recommendation. Both use policy version `"1"`.
 
-### 1) Ensure compiler is installed
+## First request
 
-```bash
-facet-fct --version
-# fct 0.1.4 on master; fct 0.2.0-alpha.11 on this review branch
-```
-
-### 2) Create a minimal contract
+Create `hello.facet`:
 
 ```facet
-@meta
-  name: "hello"
-
 @context
-  budget: 32000
+  budget: 256
 
 @vars
-  query: @input(type="string")
+  query: @input(type="string") |> trim()
 
 @system
-  content: "You are a helpful assistant."
+  content: "Answer in one sentence."
 
 @user
   content: $query
 ```
 
-Save as `hello.facet` and create runtime input:
+Validate the contract and render a request locally:
+
+```bash
+printf '%s\n' '{"query":"  Where is order 42?  "}' > input.json
+facet-fct build --input hello.facet
+facet-fct run --input hello.facet --runtime-input input.json --pure --format pretty
+```
+
+The `messages` array is:
 
 ```json
-{ "query": "Hello FACET" }
+[
+  {"role": "system", "content": "Answer in one sentence."},
+  {"role": "user", "content": "Where is order 42?"}
+]
 ```
 
-Save as `hello.input.json`.
+Try `{"query":42}` instead. The input fails with **F453** before a request is
+returned. The model never has to guess whether a number was meant to be text.
+The budget is measured in normalized UTF-8 bytes, not provider tokens.
 
-### 3) Validate and run
+`run` constructs the request, not an answer. On success it also writes a
+separate `execution.json` next to the contract. Use a dedicated working
+directory if you need to keep previous artifacts. See [error codes](./docs/12-errors.md).
 
-```bash
-facet-fct build --input hello.facet
-facet-fct run --input hello.facet --runtime-input hello.input.json --exec --format pretty
+## Choose a workflow
+
+| Goal | Start here |
+|---|---|
+| Compile literal messages without running lenses or layout | [Portable Core](./docs/06-cli.md#portable-core) for alpha.10 and alpha.11 |
+| Assemble a request from retrieved excerpts | [Retrieval example](./docs/05-examples-guide.md) with typed runtime input |
+| Declare tools and control their exposure | [Interfaces and policy](./examples/spec/06_interfaces_policy.facet) |
+| Test contracts without a provider | [Isolated tests](./docs/09-testing.md) and [example suite](./examples/spec/08_test_suite.facet) |
+| Replay a recorded conversation | [Agent loop](./docs/19-agent-loop.md) and [adapter profiles](./docs/20-adapters.md) |
+| Investigate failures without retrying a tool | [Offline replay](./docs/06-cli.md#offline-replay), [checkpoints](./docs/19-agent-loop.md#run-checkpoints) and [private evidence](./docs/06-cli.md#private-evidence) |
+
+### What changes in the preview?
+
+The preview adds [constrained signatures](./docs/04-type-system.md#preview-constrained-interfaces),
+[typed outcomes](./docs/19-agent-loop.md#tool-outcomes) and a way for native Rust hosts
+to [bind dispatch to trusted state](./docs/conformance/offline-review.md#trusted-dispatch).
+A host can configure a [durable operation ledger](./docs/conformance/offline-review.md#durable-operation-ledger),
+[bounded retries](./docs/conformance/offline-review.md#retry-safety) and
+[one-use human approval](./docs/conformance/offline-review.md#one-use-human-approval).
+A document cannot turn on a database or grant itself approval.
+
+```facet
+@meta
+  facet_version: "2.2.0-alpha.11"
+
+@vars
+  prompt: "Ready"
+
+@user
+  content: $prompt
 ```
 
-## Installation
+For this example in `preview.facet`, run `facet-fct core --input preview.facet`.
+Core resolves literal references and reports the budget without packing.
+Hypervisor (`run`) enforces it. Before changing editions, review
+[compatibility](./docs/conformance/offline-review.md#version-decision) and
+[the change to replace()](./docs/08-lenses.md#replacement-in-the-review-compiler).
+Rebuild edition-bound evidence; do not relabel old artifacts.
 
-### Option A: Try the preview alongside your existing binary
-
-```bash
-cargo install --locked --git https://github.com/rokoss21/facet-compiler \
-  --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
-"$HOME/.facet-preview/bin/facet-fct" --version
-# fct 0.2.0-alpha.11
-```
-
-Set `facet_version: "2.2.0-alpha.11"` in the entry file's `@meta` only.
-See [compatibility and verification](./docs/conformance/offline-review.md#version-decision).
-Before switching, check [how `replace()` handles patterns](./docs/08-lenses.md#replacement-in-the-review-compiler):
-the built-in lens uses literal search through alpha.10 and a restricted regex in alpha.11.
-
-### Option B: Download release binary
-
-From [Releases](https://github.com/rokoss21/facet-compiler/releases/latest):
-
-- Linux: `facet-fct-linux-x86_64.tar.gz`
-- macOS (Apple Silicon): `facet-fct-macos-arm64.tar.gz`
-- macOS (Intel): `facet-fct-macos-x86_64.tar.gz`
-- Windows: `facet-fct-windows-x86_64.zip`
-
-Example (Linux/macOS):
-
-```bash
-tar -xzf facet-fct-*.tar.gz
-chmod +x facet-fct
-./facet-fct --version
-```
-
-### Option C: Build from source (compile locally)
+## Build and verify
 
 ```bash
 git clone https://github.com/rokoss21/facet-compiler
 cd facet-compiler
-cargo build --release --bin facet-fct
-./target/release/facet-fct --version
+cargo build --locked --release --features streaming --bin facet-fct
+bin=./target/release/facet-fct
+"$bin" --version
+"$bin" test --input examples/spec/08_test_suite.facet --exec
+python3 scripts/demo_provider_rejection.py "$bin"
 ```
 
-### Option D: Install from local source with Cargo
+Example 08 uses a local mock, not a weather service. Use `--exec` for its
+tool call; `--pure` intentionally rejects that call with F801.
+The demo uses synthetic recordings and local handlers. An allow decision
+does not prove a tool ran. A missing acknowledgement does not prove an
+action failed. The host must reconcile uncertain outcomes before retrying.
+
+For contributors, use the [pinned Rust toolchain](./rust-toolchain.toml) and
+Python 3.11 or newer. The comparison checks both accepted requests and
+profile rejections; no provider account is required.
 
 ```bash
-cargo install --path . --bin facet-fct
-facet-fct --version
-```
-
-### Homebrew
-
-Official Homebrew formula is not published yet. Use `cargo install` or release binaries.
-
-## CLI Cheatsheet
-
-```bash
-# Parse + resolve + type check
-facet-fct build --input file.facet
-
-# Full execution (default mode: --exec)
-facet-fct run --input file.facet --exec
-facet-fct run --input file.facet --pure
-
-# Provide runtime @input values
-facet-fct run --input file.facet --runtime-input input.json --exec
-
-# Run @test blocks
-facet-fct test --input file.facet --exec
-
-# Dump internals
-facet-fct inspect --input file.facet \
-  --ast ast.json --dag dag.json --layout layout.json --policy policy.json
-
-# Help
-facet-fct --help
-facet-fct run --help
-```
-
-## Docs Map
-
-- Documentation portal: [rokoss21.github.io/facet-compiler](https://rokoss21.github.io/facet-compiler/)
-- Quick Start: [docs/01-quickstart.md](./docs/01-quickstart.md)
-- [Lenses and replacement patterns](./docs/08-lenses.md)
-- [Testing contracts](./docs/09-testing.md)
-- Execution Model: [docs/15-execution-model.md](./docs/15-execution-model.md)
-- Production Failure Scenario: [docs/16-production-scenario.md](./docs/16-production-scenario.md)
-- Integration Guide: [docs/18-integration-guide.md](./docs/18-integration-guide.md)
-- Historical 2.1.3 migration checklist: [docs/14-v2.1.3-migration-checklist.md](./docs/14-v2.1.3-migration-checklist.md)
-- [Preview requirements and named tests](./docs/conformance/coverage-report.md)
-- Production specification: [FACET-v2.1.3-Production-Language-Specification.md](./FACET-v2.1.3-Production-Language-Specification.md)
-
-## Common Workflows
-
-### Validate contracts in CI
-
-```bash
-facet-fct build --input examples/spec/01_minimal.facet
-```
-
-### Run deterministic example suites
-
-```bash
-./scripts/smoke_examples_spec.sh ./target/release/facet-fct
-./scripts/spec_matrix_examples.sh ./target/release/facet-fct
-```
-
-### Local quality gate
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
 cargo test -q --workspace
+python3 conformance/second_impl/cross_check.py "$bin" examples/spec
+python3 scripts/check_doc_examples.py "$bin" .
 ```
 
-## Integration Pattern (Brownfield)
+[Coverage report](./docs/conformance/coverage-report.md) · [What the checks prove](./docs/conformance/README.md) · [Contributing](./CONTRIBUTING.md) · [Issues](https://github.com/rokoss21/facet-compiler/issues)
 
-Minimal-risk adoption path:
+FACET controls request construction and guarded operations within the host.
+It does not guarantee the truth of a model response, external service behavior
+or exactly-once delivery. Keep application authorization and business checks
+in the host. See the [integration guide](./docs/18-integration-guide.md).
 
-1. Keep your current provider SDK and business logic.
-2. Replace prompt assembly with `facet-fct run`.
-3. Keep strict response schema validation in host code.
-4. Add bounded retry/fallback policy in host runtime.
+## Project
 
-Detailed guide: [docs/18-integration-guide.md](./docs/18-integration-guide.md)
+Created by [Emil Rokossovskiy](https://github.com/rokoss21) · [facetcore.dev](https://facetcore.dev/) · [ecsiar@gmail.com](mailto:ecsiar@gmail.com)
 
-## Project Scope
-
-FACET **does** guarantee deterministic contract compilation/execution boundaries.
-
-FACET **does not** guarantee deterministic model generation output or correctness of external APIs.
-
-## Repository Structure
-
-- `src/commands/*` - CLI commands (`build`, `run`, `test`, `inspect`, `codegen`)
-- `crates/fct-parser` - parser and normalization
-- `crates/fct-resolver` - import resolution and deterministic merge
-- `crates/fct-validator` - type/semantic/policy checks
-- `crates/fct-engine` - compute/layout and guard-aware runtime behavior
-- `crates/fct-render` - canonical JSON and provenance output
-- `crates/fct-std` - standard lens registry
-- `docs/` - documentation and conformance evidence
-- `examples/spec/` - ordered specification scenarios
-
-## Ecosystem
-
-- FACET Standard: [github.com/rokoss21/facet-standard](https://github.com/rokoss21/facet-standard)
-- IOSM Methodology: [github.com/rokoss21/IOSM](https://github.com/rokoss21/IOSM)
-- IOSM CLI: [github.com/rokoss21/iosm-cli](https://github.com/rokoss21/iosm-cli)
-
-## Contributing
-
-- Contribution guide: [CONTRIBUTING.md](./CONTRIBUTING.md)
-- Issues: [github.com/rokoss21/facet-compiler/issues](https://github.com/rokoss21/facet-compiler/issues)
-
-## Author
-
-**Emil Rokossovskiy**
-
-- GitHub: [github.com/rokoss21](https://github.com/rokoss21)
-- Email: [ecsiar@gmail.com](mailto:ecsiar@gmail.com)
-- Site: [facetcore.dev](https://facetcore.dev/)
+Related projects: [FACET Standard](https://github.com/rokoss21/facet-standard) · [IOSM](https://github.com/rokoss21/IOSM) · [IOSM CLI](https://github.com/rokoss21/iosm-cli)
 
 ## License
 

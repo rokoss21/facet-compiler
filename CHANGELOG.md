@@ -61,6 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
   target instead of `unknown-provider`. See `docs/20-adapters.md`.
 
 ### Changed
+- The Python Core comparison reader resolves unquoted literal references
+  and boolean gates on compatibility inputs. Quoted strings stay literal.
+  The corpus check no longer substitutes messages across profiles. Rust
+  Hypervisor output and the archived language editions are unchanged.
+- Native host diagnostics use `X.<host>.<code>`. In Rust, match
+  `EngineError::PureCacheMiss` for F803, not generic `ExecutionError`.
 - The review CLI returns machine-readable `test --output json` even for an
   empty suite. Each test has its own source-bound Appendix F chain, including
   denied mock attempts. The suite timestamp and duration are not evidence.

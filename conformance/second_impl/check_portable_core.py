@@ -14,29 +14,35 @@ ROOT = Path(__file__).resolve().parents[2]
 SUITE = json.loads((ROOT / "tests/fixtures/portable_core.json").read_text(encoding="utf-8"))
 
 
-
-def check(binary, path, edition, case):
-    prefix = f'@meta\n  facet_version: "{edition}"\n'
-    source = prefix + case["source"]
-    path.write_text(source, encoding="utf-8")
+def compare_core(binary, path, case_id, error=None):
     outputs = []
     for command in ([binary, "core", "--input", path],
                     [sys.executable, Path(__file__).with_name("facet_core.py"), path]):
-        proc = subprocess.run(command, cwd=path.parent, capture_output=True, timeout=10)
-        if "error" in case:
-            if proc.returncode != 1 or proc.stdout or case["error"].encode() not in proc.stderr:
-                raise ValueError(f'{case["id"]}: expected {case["error"]}, got {proc}')
+        proc = subprocess.run(command, cwd=path.parent, capture_output=True, timeout=30)
+        if error:
+            diagnostic = proc.stderr.removeprefix(b"Error: ")
+            if proc.returncode != 1 or proc.stdout or not diagnostic.startswith(error.encode() + b":"):
+                raise ValueError(f'{case_id}: expected {error}, got {proc}')
         else:
             if proc.returncode != 0:
-                raise ValueError(f'{case["id"]}: {proc}')
+                raise ValueError(f'{case_id}: {proc}')
             outputs.append(proc.stdout)
     if path.with_name("execution.json").exists():
         raise ValueError("Core wrote an execution artifact")
     if not outputs:
         return
     if outputs[0] != outputs[1]:
-        raise ValueError(f'{case["id"]}: unequal canonical bytes {outputs}')
-    out = json.loads(outputs[0])
+        raise ValueError(f'{case_id}: unequal canonical bytes {outputs}')
+    return json.loads(outputs[0])
+
+
+def check(binary, path, edition, case):
+    prefix = f'@meta\n  facet_version: "{edition}"\n'
+    source = prefix + case["source"]
+    path.write_text(source, encoding="utf-8")
+    out = compare_core(binary, path, case["id"], case.get("error"))
+    if "error" in case:
+        return
     assert out["messages"] == case["messages"] and out["tools"] == [], case
     meta = out["metadata"]
     assert meta["profile"] == "core" and meta["mode"] == "pure"

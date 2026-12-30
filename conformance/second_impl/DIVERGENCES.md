@@ -1,65 +1,52 @@
-# What a second implementation found
+# Profile comparison and resolved questions
 
-The Core-profile implementation in this directory was written from the
-specification text, not from the Rust source. Everywhere the two implementations
-disagreed, the question asked was not "which one is wrong" but **"did the
-specification say enough to decide?"** Four times it did not.
+Run from the compiler checkout after building the release binary:
 
-This is what a second implementation is *for*. Nothing below was visible from
-inside the reference implementation, because an implementation cannot notice the
-questions it silently answered.
-
----
-
-## 1. The Resolved Source Form is not pinned — and it is the document's identity
-
-**Status: fixed in §7.2.** This was the serious one.
-
-`metadata.document_hash` is `sha256` of the Resolved Source Form (§18.3), and it
-is what an execution artifact, a policy hash chain and any attestation are
-ultimately anchored to. §7.2 said only that imported content is "expanded
-in-place".
-
-That leaves the byte-level result undefined. Splicing the imported file verbatim
-and splicing it with a newline separator are both readings of "expanded
-in-place", and they produce **different document hashes for the same documents**:
-
-```
-reference:  sha256:3bd041eeca7734ded988b83da42d49ef08d405241a2923ec0ab79e6ed3b91a00
-second:     sha256:4eb3df04d754e46cb373654b50278c99aa4ead5a56f3aee10865e32798ce02c1
+```bash
+python3 conformance/second_impl/cross_check.py ./target/release/facet-fct examples/spec
+python3 conformance/second_impl/check_portable_core.py ./target/release/facet-fct
 ```
 
-Two conforming implementations disagreeing on the identity of a contract defeats
-the purpose of having one.
+The first check uses all twelve repository examples. It fails on missing or
+unclassified files. There is no exception list or substitution of one
+implementation's message for another's.
 
-§7.2 now states the rule: the `@import` line is replaced by the imported
-document's Resolved Source Form with exactly one trailing `\n`, and no other
-separator is introduced. The trailing-newline clause matters — without it, an
-imported file that does not end in a newline glues its last line onto whatever
-follows.
+| Input | What the check requires |
+|---|---|
+| Original files, no edition selector | Python Core and Rust Hypervisor Pure satisfy separate expectations for 01, 05 and 10, including the same pinned source hashes. Python Core rejects the other nine with F801. |
+| Temporary copies with an alpha.10 or alpha.11 entry selector | Rust Core and Python Core emit byte-identical requests for 01, 05 and 10. The other nine require exit 1, a primary F801, no stdout and no Core artifact. Hypervisor Pure is checked against its own message and budget expectations. |
 
-## 2. Core message references
+Rust `core` requires a portable edition selector. An explicit selector changes
+the document hash. Never compare the original hash with a selected copy's
+hash. The Python code is a second implementation of a subset, not a second
+Hypervisor or an external certification.
 
-RFC 0016 resolves this in 2.2.0-alpha.10. Core looks up literal values
-after merge; it does not run a dependency graph. The older 2.1.3 fixture
-`05_imports_merge.facet` compares Hypervisor's override with the historical
-Python Core spelling `$prompt`. The new same-profile test requires the
-override in both requests, not a placeholder.
+## 1. Import expansion (§7.2)
 
-## 3. Core budget
+Replace each import line with its recursively resolved source ending in
+exactly one LF. No extra separator is added. This matters even when both
+requests display the same words. For unmodified `05_imports_merge.facet`
+the resulting document hash is
+`sha256:3bd041eeca7734ded988b83da42d49ef08d405241a2923ec0ab79e6ed3b91a00`.
 
-RFC 0016 makes the Core budget informational. The old cross-profile
-comparison pins the exact first system message in `10_layout_budget.facet`.
-The new check runs both Core implementations with the same edition and
-budget, then checks the Hypervisor limit separately.
+## 2. Literal references (§§2.1.1, 14.8)
 
-## 4. Multiline inline literals
+The portable editions explicitly require lookup in the merged literal
+map. The Python compatibility reader now also resolves unquoted references
+instead of printing their spelling. Example 05 produces `override value`;
+a quoted `"$prompt"` remains literal. A false boolean gate omits its message.
+This fixes the reader, not the archived specification or the default Rust edition.
 
-Section 5.3 and informative Appendix B now cover comma and newline
-separators, nesting and comment lines. In `09_multimodal_content.facet`
-Core must get past parsing and report F801, while Hypervisor renders both
-asset kinds. A syntax error is not a substitute for a profile rejection.
+## 3. Budget (§§2.1.1, 11)
 
-Run `python3 conformance/second_impl/check_portable_core.py ./target/release/facet-fct`
-from the compiler root. This is a finite portability suite, not a general
-claim of Core or RFC 8785 conformance.
+Core reports 120 units for example 10 and retains the complete text.
+Hypervisor preserves the critical user section and the higher-priority
+assistant section, leaving 33 bytes for the system prefix. Both outcomes
+are required. Enforcing Phase 4 in Core would violate its profile.
+
+## 4. Multiline collections (§5.3)
+
+RFC 0016 clarifies comma and newline separators, nesting and comments.
+Example 09 must parse before Core rejects multimodal content with F801.
+The portable suite also checks that Hypervisor emits image and audio items.
+See [the conformance scope](../../docs/conformance/README.md).

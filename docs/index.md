@@ -1,12 +1,16 @@
 ---
 permalink: /
-title: FACET v2.1.3 Documentation
+title: fct 0.2.0-alpha.11
 ---
 
-# FACET v2.1.3 Documentation
+# FACET Compiler: fct 0.2.0-alpha.11
 
-FACET is a deterministic NADL compiler/runtime contract language.
-The guides use **FACET 2.1.3** by default. The review build **fct 0.2.0-alpha.11**
+Build a request from a contract and typed inputs, inspect the messages and
+tools, then test failure cases offline. [Start here](01-quickstart.html).
+
+The [released binary](https://github.com/rokoss21/facet-compiler/releases/tag/v0.1.4)
+is v0.1.4. These guides also cover the development compiler on `master`.
+The guides use **FACET 2.1.3** by default. The development build **fct 0.2.0-alpha.11**
 also supports [preview interface constraints](04-type-system.html#preview-constrained-interfaces).
 All eleven preview editions support that syntax. For [recorded attempt replay](06-cli.html#offline-replay) with the native Rust operation ledger, use the explicit [FACET 2.2.0-alpha.11](https://github.com/rokoss21/facet-standard/blob/afb1cd64906e00647ff1f21bf544cd9bd9b1bbc6/SPECIFICATION.md) selector.
 

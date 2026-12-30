@@ -83,7 +83,7 @@ answer is already known.
 ## Recorded OpenAI Responses
 
 The review build includes a separate, offline `OpenAiResponsesAdapter`.
-Run this [synthetic exchange](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/examples/agent/responses.json)
+Run this [synthetic exchange](https://github.com/rokoss21/facet-compiler/blob/master/examples/agent/responses.json)
 from the repository root after `cargo build --locked --bin facet-fct`:
 
 ```bash
@@ -114,7 +114,7 @@ establish live compatibility with any particular model.
 ## Recorded Chat streaming
 
 Build with the optional `streaming` feature. The
-[synthetic recording](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/examples/agent/chat-sse.json)
+[synthetic recording](https://github.com/rokoss21/facet-compiler/blob/master/examples/agent/chat-sse.json)
 splits two calls across chunks. The second call finishes its arguments
 first. Neither call reaches the guard until the entire turn is complete.
 

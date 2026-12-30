@@ -83,26 +83,23 @@ continuation remain.)*
 
 ## 4. Second implementation
 
-A standard with one implementation is a design. Nothing has yet tested that a
-second implementer, reading only the specification, reaches the same bytes.
+The portable Core comparison checks the same edition and profile. It is
+not an independent audit of the standard or a second Hypervisor.
 
 - [x] Minimal second implementation: `conformance/second_impl`, Core profile,
       Python, written from the specification text rather than from this source
-- [x] Cross-implementation check over the example corpus, gated in CI; a new
-      divergence fails, a documented one does not
-- [~] Fold every divergence back into the specification. Four were found:
-      §7.2 import splicing is **fixed** (it decided `document_hash`, so two
-      implementations disagreed on a contract's identity); three remain open in
-      `conformance/second_impl/DIVERGENCES.md` — Core's handling of `$`
-      references in messages, Core reporting a budget it does not enforce, and
-      multi-line inline literals that Appendix B's grammar cannot derive
+- [x] Match the three accepted Core requests byte for byte and require F801
+      on the remaining nine examples in alpha.10 and alpha.11. Check
+      Hypervisor packing separately. No documented exceptions are bypassed.
+- [x] Resolve the four original questions: §7.2 import splicing, §2.1.1
+      literal references and informational Core budgets, and §5.3 multiline
+      collections. See the [profile checks](conformance/second_impl/DIVERGENCES.md).
 - [ ] An implementation written by someone else. This one shares an author with
       the reference, so it tests whether the text is *sufficient*, not whether
       it is *unambiguous to a stranger*
 
-**Done when** two independent implementations agree on hashes for the whole
-example corpus. *(They agree on every Core-profile document, including across
-imports, once §7.2 was pinned.)*
+**Done when** an independently authored implementation also agrees on the
+portable requests, resolved source hashes and profile rejections.
 
 ---
 

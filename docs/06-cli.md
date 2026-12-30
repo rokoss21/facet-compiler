@@ -5,14 +5,17 @@ title: CLI Reference
 
 # 06. CLI Reference (`facet-fct`)
 
-Review build: **fct 0.2.0-alpha.11**. The default language is **FACET 2.1.3**.
+Development build from `master`: **fct 0.2.0-alpha.11**. The default language is **FACET 2.1.3**.
 The [2.2.0-alpha.11 preview](04-type-system.html#preview-constrained-interfaces)
 is selected in the entry document, not with a CLI flag. The tracked-call (§13.7) and native ledger (§§13.8–13.9) APIs are for Rust hosts. Selecting the edition does not give separate CLI invocations a shared operation store.
 
 ## Install from the default branch
 
+For prebuilt binaries, see [v0.1.4](https://github.com/rokoss21/facet-compiler/releases/tag/v0.1.4).
+The Git command below installs the development compiler.
+
 ```bash
-cargo install --git https://github.com/rokoss21/facet-compiler --bin facet-fct
+cargo install --locked --git https://github.com/rokoss21/facet-compiler --branch master --bin facet-fct
 facet-fct --version
 ```
 
@@ -22,11 +25,11 @@ Optional alias:
 alias fct=facet-fct
 ```
 
-## Try the review build separately
+## Install alongside a released binary
 
 ```bash
 cargo install --locked --git https://github.com/rokoss21/facet-compiler \
-  --branch review/provider-turn-safety --root "$HOME/.facet-preview" --bin facet-fct
+  --branch master --root "$HOME/.facet-preview" --bin facet-fct
 "$HOME/.facet-preview/bin/facet-fct" --version
 # fct 0.2.0-alpha.11
 ```
@@ -261,8 +264,8 @@ and negative examples of both formats.
 ### Verify an Appendix F signature
 
 Native review build only. From the repository root, check the synthetic
-[artifact](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/tests/fixtures/attestation/signed.json)
-with its [public test policy](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/tests/fixtures/attestation/trust.json):
+[artifact](https://github.com/rokoss21/facet-compiler/blob/master/tests/fixtures/attestation/signed.json)
+with its [public test policy](https://github.com/rokoss21/facet-compiler/blob/master/tests/fixtures/attestation/trust.json):
 
 ```bash
 ./target/debug/facet-fct verify \
@@ -339,7 +342,7 @@ well as the result. Supplying different anchors does not enable raw output.
 - `reserved` and `dispatching` are incomplete prefixes. `unknown` is an
   uncertain effect. `reconciled` describes the receipt, not a reconstructed
   response. None authorizes a retry.
-- See the [native recording API](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/docs/conformance/offline-review.md#attempt-evidence).
+- See the [native recording API](https://github.com/rokoss21/facet-compiler/blob/master/docs/conformance/offline-review.md#attempt-evidence).
   This command does not accept a conversation, a database or legacy guard-only artifacts.
 
 ## Recorded Responses

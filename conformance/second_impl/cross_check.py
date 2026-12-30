@@ -1,146 +1,119 @@
 #!/usr/bin/env python3
-"""Compare the reference compiler with the second implementation.
+"""Check examples/spec against both Core implementations and Hypervisor Pure.
 
-Two implementations agreeing on `document_hash` is the claim the specification
-has to support: that a second implementer, reading only the text, reaches the
-same bytes. Where they disagree, the interesting question is not which one is
-wrong but whether the specification said enough to decide.
-
-Fields that legitimately differ are excluded: `profile` (core vs hypervisor) and
-`mode`, which are properties of the running implementation rather than of the
-document.
-
-Usage:
-    python3 conformance/second_impl/cross_check.py ./target/release/facet-fct examples/spec
+Run: python3 conformance/second_impl/cross_check.py ./target/release/facet-fct examples/spec
 """
-
 from __future__ import annotations
 
 import json
-import pathlib
+from pathlib import Path
+from shutil import copytree
 import subprocess
 import sys
-from shutil import copytree
 from tempfile import TemporaryDirectory
 
-sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from check_portable_core import compare_core
+from facet_core import ALPHA10_VERSION, FACET_VERSION, PREVIEW_VERSION, FacetError, compile_file
 
-from facet_core import FacetError, compile_file  # noqa: E402
-
-# Properties of the implementation, not of the document.
-EXCLUDED_METADATA = {"profile", "mode"}
-
-EXPECTED = pathlib.Path(__file__).with_name("expected_divergences.json")
-
-
-def reference_output(binary: str, path: pathlib.Path) -> tuple[bool, dict | str]:
-    proc = subprocess.run(
-        [binary, "run", "--input", str(path), "--pure", "--format", "json"],
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        return False, (proc.stderr or proc.stdout).strip().splitlines()[-1][:120]
-    line = next(l for l in reversed(proc.stdout.splitlines()) if l.startswith("{"))
-    return True, json.loads(line)
+# SHA-256 over the original resolved 2.1.3 sources, including imported lines.
+HASHES = {
+    "01_minimal": "311ee309418f833f82f002d30a87155f8f46a789948744da22d4ffacf217c15e",
+    "05_imports_merge": "3bd041eeca7734ded988b83da42d49ef08d405241a2923ec0ab79e6ed3b91a00",
+    "10_layout_budget": "0ff53f88d278d8769f180e2fc8bec387a4723ae6d58424a88b2588d0b49de778",
+}
+HYPERVISOR_ONLY = {
+    "02_vars_types_pipelines", "03_input_runtime", "04_when_gating",
+    "06_interfaces_policy", "07_policy_conditions", "08_test_suite",
+    "09_multimodal_content", "11_pure_mode_expected_f803", "12_exec_mode_expected_f454",
+}
 
 
-def compare(reference: dict, second: dict) -> list[str]:
-    problems: list[str] = []
+def expected_messages(name, profile):
+    if name == "01_minimal":
+        return [
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": "Hello from FACET spec example 01."},
+        ]
+    if name == "05_imports_merge":
+        return [
+            {"role": "system", "content": "System from base import"},
+            {"role": "system", "content": "System from override import"},
+            {"role": "user", "content": "override value"},
+        ]
+    if name != "10_layout_budget":
+        raise ValueError(f"missing example expectation: {name}")
+    # §11: only Hypervisor packs. The lower-priority system text shrinks first.
+    system = "This is a long system section that can be compressed or truncated if required by the layout budget."
+    user = "Critical user section"
+    assistant = "Flexible assistant section that may be truncated or dropped first."
+    if profile == "hypervisor":
+        system = system[:120 - len(user) - len(assistant)]  # All three strings are ASCII.
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+        {"role": "assistant", "content": assistant},
+    ]
 
-    for key, value in reference["metadata"].items():
-        if key in EXCLUDED_METADATA:
-            continue
-        other = second["metadata"].get(key)
-        if other != value:
-            problems.append(f"metadata.{key}: reference {value!r} vs second {other!r}")
 
-    if reference["messages"] != second["messages"]:
-        problems.append(
-            "messages differ:\n"
-            f"    reference: {json.dumps(reference['messages'], ensure_ascii=False)}\n"
-            f"    second:    {json.dumps(second['messages'], ensure_ascii=False)}"
-        )
+def check_profiles(binary, path, edition, core):
+    proc = subprocess.run([binary, "run", "--input", path, "--pure", "--format", "json"],
+                          cwd=path.parent, capture_output=True, check=True, timeout=10)
+    hypervisor = json.loads(proc.stdout)
+    digest = core["metadata"]["document_hash"]
+    if edition == FACET_VERSION:
+        digest = "sha256:" + HASHES[path.stem]
+    for profile, actual in (("core", core), ("hypervisor", hypervisor)):
+        expected = {
+            "metadata": {
+                "facet_version": edition, "profile": profile, "mode": "pure",
+                "host_profile_id": "local.default.v1", "target_provider_id": "unknown-provider",
+                "document_hash": digest, "policy_hash": None, "policy_version": "1",
+                "budget_units": 120 if path.stem == "10_layout_budget" else 32000,
+            },
+            "messages": expected_messages(path.stem, profile),
+            "tools": [],
+        }
+        if actual != expected:
+            raise ValueError(f"{path.name} {edition} {profile}: expected {expected}, got {actual}")
 
-    return problems
 
-
-def main() -> int:
-    if len(sys.argv) < 3:
-        print(__doc__)
-        return 2
-
+def check_corpus(binary, corpus, edition):
+    sources = {p.stem: p for p in corpus.glob("*.facet")}
+    unclassified = sources.keys() ^ (HASHES.keys() | HYPERVISOR_ONLY)
+    if unclassified:
+        raise ValueError(f"missing or unclassified examples: {sorted(unclassified)}")
     with TemporaryDirectory() as tmp:
-        corpus = copytree(sys.argv[2], pathlib.Path(tmp) / "corpus", symlinks=True)
-        return compare_corpus(sys.argv[1], corpus)
-
-
-def compare_corpus(binary, corpus):
-    observed = set()
-    expected = json.loads(EXPECTED.read_text(encoding="utf-8")) if EXPECTED.exists() else {}
-    agreed = 0
-    out_of_profile = 0
-    divergences: list[tuple[str, list[str]]] = []
-
-    for path in sorted(corpus.glob("*.facet")):
-        try:
-            second = compile_file(path)
-        except FacetError as error:
-            # A document using Hypervisor features is not a divergence: Core is
-            # required to refuse it.
-            if error.code == "F801":
-                out_of_profile += 1
-                print(f"  {path.name:<34} out of Core profile ({error.code})")
-                continue
-            divergences.append((path.name, [f"second implementation: {error}"]))
-            print(f"  {path.name:<34} ERROR {error}")
-            continue
-
-        ok, reference = reference_output(binary, path)
-        if not ok:
-            divergences.append((path.name, [f"reference: {reference}"]))
-            print(f"  {path.name:<34} reference failed: {reference}")
-            continue
-
-        legacy = expected.get(path.name)
-        matched = False
-        if legacy and reference["metadata"]["facet_version"] == "2.1.3":
-            index = legacy["index"]
-            if all(len(output["messages"]) > index and output["messages"][index] ==
-                   {"role": legacy["role"], "content": legacy[profile]}
-                   for profile, output in [("hypervisor", reference), ("core", second)]):
-                second["messages"][index] = reference["messages"][index]
-                matched = True
-                observed.add(path.name)
-        problems = compare(reference, second)
-        if matched and not problems:
-            print(f"  {path.name:<34} matches the historical profile difference")
-        elif problems:
-            divergences.append((path.name, problems))
-            print(f"  {path.name:<34} DIVERGES")
-            for problem in problems:
-                print(f"      {problem}")
-        else:
-            agreed += 1
-            print(f"  {path.name:<34} agrees (document_hash + messages)")
-
-    for name in sorted(expected.keys() - observed):
-        if (corpus / name).exists():
-            divergences.append((name, ["historical difference not reproduced"]))
-            print(f"  {name}: historical difference not reproduced")
-    print(
-        f"\n{agreed} agreed, {len(divergences)} undocumented divergence(s), "
-        f"{len(observed)} documented, {out_of_profile} out of Core profile"
-    )
-    if divergences:
-        print(
-            "\nA new divergence means the two implementations read the same text "
-            "differently. Either one is wrong, or — more usefully — the "
-            "specification did not say enough. Record it in DIVERGENCES.md and in "
-            f"{EXPECTED.name}."
-        )
-    return 1 if divergences else 0
+        root = Path(tmp)
+        copytree(corpus / "imports", root / "imports")
+        for name, source in sorted(sources.items()):
+            path = root / source.name
+            if edition == FACET_VERSION:
+                path.write_bytes(source.read_bytes())
+                try:
+                    core = compile_file(path)
+                except FacetError as error:
+                    if name in HYPERVISOR_ONLY and error.code == "F801":
+                        continue
+                    raise
+                if name in HYPERVISOR_ONLY:
+                    raise ValueError(f"{name}: expected Python Core to reject with F801")
+            else:
+                prefix = f'@meta\n  facet_version: "{edition}"\n'
+                path.write_bytes(prefix.encode() + source.read_bytes())
+                error = "F801" if name in HYPERVISOR_ONLY else None
+                core = compare_core(binary, path, name, error)
+                if error:
+                    continue
+            check_profiles(binary, path, edition, core)
+            path.with_name("execution.json").unlink()
+    if edition == FACET_VERSION:
+        print(f"{edition}: {len(HASHES)} profile checks passed, {len(HYPERVISOR_ONLY)} Python Core F801")
+    else:
+        print(f"{edition}: {len(HASHES)} identical Core requests, {len(HYPERVISOR_ONLY)} matching F801")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    for version in (FACET_VERSION, ALPHA10_VERSION, PREVIEW_VERSION):
+        check_corpus(Path(sys.argv[1]).resolve(), Path(sys.argv[2]), version)

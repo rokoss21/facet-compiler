@@ -35,7 +35,7 @@ Purpose:
 - list/map handling in `@vars`
 - no non-spec `@context.documents` pattern
 
-This is the **assembly step** of a retrieval workflow. The example on this review branch uses
+This is the **assembly step** of a retrieval workflow. The example uses
 three fixed excerpts, not a search engine or an external database. Run:
 
 ```bash

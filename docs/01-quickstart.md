@@ -5,12 +5,15 @@ title: Quick Start
 
 # 01. FACET v2.1.3 Quick Start
 
-This quick start uses only **normative FACET v2.1.3 syntax**.
+The default branch builds **fct 0.2.0-alpha.11**. This example uses the
+default language, **FACET 2.1.3**, and also works with the
+[released v0.1.4 binary](https://github.com/rokoss21/facet-compiler/releases/tag/v0.1.4).
+For the opt-in language preview, see [Portable Core](06-cli.html#portable-core).
 
 ## 1) Install
 
 ```bash
-cargo install --git https://github.com/rokoss21/facet-compiler --bin facet-fct
+cargo install --locked --git https://github.com/rokoss21/facet-compiler --branch master --bin facet-fct
 facet-fct --version
 ```
 
