@@ -32,17 +32,20 @@ FACET performance is constrained by deterministic semantics in the spec.
 - keep `@vars` DAG shallow and explicit
 - use Level-0 deterministic lenses where possible
 - avoid unnecessary large string payloads in messages
-- tune `--budget` for realistic context sizes
+- set `@context.budget` for the contract; `run --budget` is the host fallback when the contract supplies no budget
 - separate heavy documents into inputs/vars and compact before message emission
 
 ## Useful commands
 
 ```bash
 facet-fct build --input contract.facet
-facet-fct inspect --input contract.facet --dag dag.json --layout layout.json --policy policy.json
+facet-fct inspect --input contract.facet --budget 8192 --dag dag.json --layout layout.json --policy policy.json
 facet-fct run --input contract.facet --format pretty --budget 8192
 facet-fct test --input contract.facet --output summary --gas-limit 10000
 ```
+
+Use a contract without required runtime inputs for these commands.
+`inspect` uses the supplied preview budget. In the review build, `run --context-budget` controls gas, not layout. See [CLI limits](06-cli.html#run).
 
 ## Reproducibility guidance
 

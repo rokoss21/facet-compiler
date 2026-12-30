@@ -3,9 +3,11 @@ permalink: /16-production-scenario.html
 title: Production Scenario
 ---
 
-# 16. Production Scenario (Spec-Conformant)
+# 16. Assemble a support request
 
-Example: support-query contract with typed runtime input and deterministic normalization.
+Use `scenario.facet` to build a support request from a tenant label and
+a question. Keep the tenant label separate from the question. The label
+is data for the prompt, **not** an authenticated tenant identity.
 
 ```facet
 @meta
@@ -34,19 +36,26 @@ Example: support-query contract with typed runtime input and deterministic norma
   content: "You are a support assistant. Keep answers concise and policy-compliant."
 
 @user
-  content: "[$tenant] $normalized_query"
+  content: { tenant: $tenant, query: $normalized_query } |> json()
 ```
 
-Run:
+Use this `runtime.json`:
+
+```json
+{ "tenant": "demo", "query": "  Where is Order 42?  " }
+```
 
 ```bash
-facet-fct run --input scenario.facet --runtime-input runtime.json --format pretty --exec
+facet-fct build --input scenario.facet
+facet-fct run --input scenario.facet --runtime-input runtime.json --format pretty --pure
 ```
 
-Why this is production-safe by spec:
+The user message contains JSON text. After decoding that string, the
+application sees `{"query":"where is order 42?","tenant":"demo"}`.
+The default tenant is `"default"` when omitted. A numeric query instead of
+a string fails with `F453`; an oversized critical message fails with
+`F901`. Neither failure yields a usable request.
 
-- explicit runtime inputs (`@input`)
-- type declarations (`@var_types`)
-- deterministic normalization pipeline
-- bounded context budget
-- canonical JSON output for downstream systems
+The host must authenticate the tenant, apply access controls before
+fetching private data and validate any downstream reply. The compiler does
+not contact a model or enforce tenant isolation in this example.

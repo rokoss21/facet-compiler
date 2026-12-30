@@ -110,6 +110,8 @@ cargo install --locked --git https://github.com/rokoss21/facet-compiler \
 
 Set `facet_version: "2.2.0-alpha.11"` in the entry file's `@meta` only.
 See [compatibility and verification](./docs/conformance/offline-review.md#version-decision).
+Before switching, check [how `replace()` handles patterns](./docs/08-lenses.md#replacement-in-the-review-compiler):
+the built-in lens uses literal search through alpha.10 and a restricted regex in alpha.11.
 
 ### Option B: Download release binary
 
@@ -177,10 +179,12 @@ facet-fct run --help
 
 - Documentation portal: [rokoss21.github.io/facet-compiler](https://rokoss21.github.io/facet-compiler/)
 - Quick Start: [docs/01-quickstart.md](./docs/01-quickstart.md)
+- [Lenses and replacement patterns](./docs/08-lenses.md)
+- [Testing contracts](./docs/09-testing.md)
 - Execution Model: [docs/15-execution-model.md](./docs/15-execution-model.md)
 - Production Failure Scenario: [docs/16-production-scenario.md](./docs/16-production-scenario.md)
 - Integration Guide: [docs/18-integration-guide.md](./docs/18-integration-guide.md)
-- Spec-conformance checklist: [docs/14-v2.1.3-migration-checklist.md](./docs/14-v2.1.3-migration-checklist.md)
+- Historical 2.1.3 migration checklist: [docs/14-v2.1.3-migration-checklist.md](./docs/14-v2.1.3-migration-checklist.md)
 - [Preview requirements and named tests](./docs/conformance/coverage-report.md)
 - Production specification: [FACET-v2.1.3-Production-Language-Specification.md](./FACET-v2.1.3-Production-Language-Specification.md)
 

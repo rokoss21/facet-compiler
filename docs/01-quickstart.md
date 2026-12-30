@@ -33,15 +33,18 @@ Create `hello.facet`:
   budget: 32000
 
 @vars
-  name: "World"
-  greeting: "Hello"
+  greeting: "Hello, World!"
 
 @system
   content: "You are a helpful assistant."
 
 @user
-  content: "$greeting, $name!"
+  content: $greeting
 ```
+
+Use `$greeting` as a value. Quoting it would send the literal text
+`$greeting`, not the value of the variable. `@meta.version` is application
+metadata, not a language selector. This example uses the default language (2.1.3).
 
 ## 3) Validate and run
 
@@ -50,7 +53,8 @@ facet-fct build --input hello.facet
 facet-fct run --input hello.facet --format pretty
 ```
 
-Expected canonical JSON shape:
+The result is a request, not a model reply. The messages below are exact;
+host identifiers and the source hash are abbreviated.
 
 ```json
 {
@@ -75,6 +79,8 @@ Expected canonical JSON shape:
 
 ## 4) Add pipeline transforms
 
+Try this as a separate file, `transform.facet`:
+
 ```facet
 @vars
   raw_query: "  What is FACET?  "
@@ -87,9 +93,13 @@ Expected canonical JSON shape:
   content: $query
 ```
 
-`|>` is the FACET pipeline operator. In v2.1.3, standard Level-0 lenses are listed in Appendix A.
+Run `facet-fct run --input transform.facet --pure`. The user message is
+`what is facet?`: the pipeline (`|>`) trims the input before converting
+it to lowercase. See [standard lenses](08-lenses.html).
 
 ## 5) Add runtime input (`@input`)
+
+Use this contract as `input.facet`:
 
 ```facet
 @vars
@@ -113,6 +123,9 @@ Run:
 ```bash
 facet-fct run --input input.facet --runtime-input runtime.json --format pretty
 ```
+
+The user message is `Explain R-DAG in FACET`. Passing a number instead
+of a string for `query` fails with `F453`.
 
 ## 6) Common invalid patterns (spec violations)
 

@@ -36,7 +36,7 @@ Forward references are allowed; unknown references are not.
 
 ```facet
 @vars
-  final_prompt: "$prefix: $query"
+  final_prompt: { label: $prefix, text: $query } |> json()
   prefix: "Question"
   query: @input(type="string") |> trim()
 
@@ -46,6 +46,20 @@ Forward references are allowed; unknown references are not.
 @user
   content: $final_prompt
 ```
+
+Run the contract as `forward.facet` with a file named `runtime.json`:
+
+```json
+{ "query": "  What is FACET?  " }
+```
+
+```bash
+facet-fct run --input forward.facet --runtime-input runtime.json --pure
+```
+
+The user message is JSON **text**. Decode it once to get
+`{"label":"Question","text":"What is FACET?"}`. A quoted string containing
+dollar signs would not create dependencies.
 
 - `query` comes from runtime input.
 - `final_prompt` depends on `prefix` and `query`.
@@ -82,7 +96,7 @@ Invalid (must raise `F452`):
   status: null
 ```
 
-Constraint examples:
+A floating-point declaration:
 
 ```facet
 @var_types
@@ -96,7 +110,7 @@ Type mismatch must raise `F451`; constraint/placement violations must raise `F45
 
 ## 5) Message blocks and `when`
 
-Valid message fields are limited to `content`, layout fields (`id|priority|min|grow|shrink|strategy`), and `when`.
+Messages require `content` and may specify layout fields (`id|priority|min|grow|shrink|strategy`) and `when`. Only `@system` can also specify `tools`.
 
 ```facet
 @vars
@@ -136,10 +150,12 @@ Non-boolean `when` must raise `F451`.
   b: "new"
 
 @user
-  content: "$a / $b"
+  content: [$a, $b] |> json()
 ```
 
-Rules:
+Keep both files in the same directory. Run `facet-fct run --input main.facet --pure`.
+The system message comes from the import; the user message is the JSON
+string `["override","new"]`.
 
 - Imports are expanded in source order.
 - Singleton facets are deep-merged with stable first-insertion key positions.
@@ -162,11 +178,17 @@ Rules:
   content: "Weather in Minsk?"
 ```
 
-Missing function `effect` must raise `F456`.
+Missing function `effect` must raise `F456`. Referencing an interface does not grant permission to call it.
 
 ## 8) Policy basics
 
+This standalone example authorizes schema exposure and invocation separately.
+Rendering the request exposes the schema; it does not call the tool.
+
 ```facet
+@interface WeatherAPI
+  fn get_current(city: string) -> string (effect="read")
+
 @policy
   deny:
     - id: "deny-write-tools"
@@ -174,6 +196,10 @@ Missing function `effect` must raise `F456`.
       name: "WeatherAPI.*"
       effect: "write"
   allow:
+    - id: "expose-weather-read"
+      op: "tool_expose"
+      name: "WeatherAPI.get_current"
+      effect: "read"
     - id: "allow-weather-read"
       op: "tool_call"
       name: "WeatherAPI.get_current"
@@ -193,6 +219,8 @@ Key properties:
 - Deterministic deny is `F454`; undecidable guard state is `F455`.
 
 ## 9) Testing (`@test`)
+
+Use this separate file as `tutorial-test.facet`:
 
 ```facet
 @vars

@@ -32,16 +32,17 @@ To inspect a stopped agent without replaying a tool, use [run checkpoints](19-ag
 - [Architecture](03-architecture.html)
 - [Execution Model](15-execution-model.html)
 - [Type System](04-type-system.html)
-- [Lenses](08-lenses.html)
+- [Lenses](08-lenses.html), including [literal vs. regex replacement](08-lenses.html#replacement-in-the-review-compiler)
 - [Testing](09-testing.html)
+- [Build a support request](16-production-scenario.html)
 - [Security](11-security.html)
 - [Error Codes](12-errors.html)
 - [Import System](13-import-system.html)
 - [API Reference](07-api-reference.html)
 - [FAQ](faq.html)
 
-## Normative References
+## Specification and migration history
 
 - [FACET v2.1.3 Production Language Specification](https://github.com/rokoss21/facet-compiler/blob/master/FACET-v2.1.3-Production-Language-Specification.md)
-- [v2.1.3 Migration Checklist](14-v2.1.3-migration-checklist.html)
+- [Historical v2.1.3 Migration Checklist](14-v2.1.3-migration-checklist.html)
 - [MIGRATION Summary](https://github.com/rokoss21/facet-compiler/blob/master/MIGRATION.md)

@@ -35,7 +35,16 @@ Purpose:
 - list/map handling in `@vars`
 - no non-spec `@context.documents` pattern
 
-RAG in FACET v2.1.3 is represented by variables + messages, while `@context` remains layout configuration.
+This is the **assembly step** of a retrieval workflow. The example on this review branch uses
+three fixed excerpts, not a search engine or an external database. Run:
+
+```bash
+facet-fct run --input examples/rag_pipeline.facet --runtime-input examples/rag_pipeline.input.json --pure
+```
+
+The user message is JSON text containing the normalized `query` and all
+three `snippets`. Computing a variable does not include it in the request
+unless a message references it. `@context` configures layout only.
 
 ## 3) `examples/advanced_features.facet`
 
@@ -51,7 +60,16 @@ Purpose:
 
 - interface declaration with mandatory `effect`
 - policy allow rules for `tool_expose` and `tool_call`
-- `@test` with mocked tool behavior
+- `@test` with a local mock, not a live weather service
+
+```bash
+facet-fct test --input examples/policy_guard_test.facet --exec --output json
+```
+
+In the review compiler's default **2.1.3** path, this mock exercises the
+tool guard. The test passes in Exec. With `--pure` the simulated call is
+denied with `F801`, even though the policy permits it. This describes
+this runner and fixture, not a requirement that every mock perform I/O.
 
 ## 5) `examples/spec/*`
 
@@ -59,7 +77,7 @@ The `examples/spec` directory contains focused conformance snippets for parser/v
 
 ## Valid syntax checklist for examples
 
-- Message facets (`@system/@user/@assistant`) use `content` and optional layout fields/`when`.
+- Message facets require `content` and may include layout fields and `when`. Only `@system` can reference tools.
 - `@system.tools` references interfaces as `$InterfaceName`.
 - `@context` includes only `budget` and optional `defaults` map.
 - `@input(...)` appears only as base expression in `@vars` values (optionally piped).
@@ -72,7 +90,7 @@ The `examples/spec` directory contains focused conformance snippets for parser/v
 | `examples/basic_prompt.facet` | ✅ | ✅ | n/a |
 | `examples/rag_pipeline.facet` | ✅ | ✅ | n/a |
 | `examples/advanced_features.facet` | ✅ | ✅ | n/a |
-| `examples/policy_guard_test.facet` | ✅ | n/a | ✅ |
+| `examples/policy_guard_test.facet` | ✅ | n/a | Exec: pass; Pure: `F801` |
 
 ## Notes on legacy syntax
 

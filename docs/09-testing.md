@@ -9,6 +9,10 @@ title: Testing
 
 ## Minimal syntax
 
+This section 15 fragment illustrates the four test sections. It assumes a contract
+with variables, messages and `WeatherAPI.get_current`. For a standalone
+example, use the [example file](#example-file) below.
+
 ```facet
 @test "basic"
   vars:
@@ -68,9 +72,16 @@ In pure mode tests:
 - disallowed I/O → `F801`
 - policy/guard deny/undecidable → `F454` / `F455`
 
+The [weather mock](05-examples-guide.html)
+exercises the guard in the review compiler's default 2.1.3 runner.
+A policy allow does not override Pure mode. For the standalone example
+above, both `--pure` and `--exec` pass without a tool call.
+
 ## Practical tips
 
 - keep tests deterministic (fixed inputs/mocks)
 - assert on canonical structure and key values
 - add policy tests for allow/deny behavior
-- use `facet-fct inspect` when debugging failing assertions
+- `facet-fct inspect` shows the base document, not a test's input or overrides.
+  For per-test results use `facet-fct test --input test_example.facet --output json`.
+  Treat the report as private.

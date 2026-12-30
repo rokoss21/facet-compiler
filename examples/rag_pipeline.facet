@@ -24,4 +24,4 @@
   content: "Use only the provided snippets and answer briefly."
 
 @user
-  content: $normalized_query
+  content: { query: $normalized_query, snippets: $snippets } |> json()
