@@ -131,6 +131,9 @@
   "6e381be2879d8849": {
     "tests": [
       "run_checkpoint_tests::agent_preserves_guards_and_returns_across_terminal_outcomes",
+      "run_checkpoint_tests::provider_failures_keep_one_committed_return_and_stop_before_turn_three",
+      "run_checkpoint_tests::render_failure_is_terminal_before_a_provider_call",
+      "run_checkpoint_tests::a_bad_second_scripted_turn_does_not_erase_a_valid_return",
       "run_checkpoint_tests::reject_rehashed_illegal_transitions_and_corrupt_framing"
     ],
     "positive": "run_checkpoint_tests::agent_preserves_guards_and_returns_across_terminal_outcomes",

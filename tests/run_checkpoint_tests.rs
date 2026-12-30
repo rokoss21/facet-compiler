@@ -167,6 +167,157 @@ fn agent_preserves_guards_and_returns_across_terminal_outcomes() {
 }
 
 #[test]
+fn provider_failures_keep_one_committed_return_and_stop_before_turn_three() {
+    let call = |id: &str| {
+        json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant",
+        "tool_calls":[{"id":id,"type":"function","function":{"name":"Stock__reserve","arguments":"{\"units\":1}"}}]}}]})
+    };
+    for (status, kind, reason) in [
+        ("transport", "transport_failed", "transport_failed"),
+        ("cancelled", "cancelled", "cancelled"),
+        ("incomplete", "incomplete", "incomplete"),
+        (
+            "schema_enforcement_failed",
+            "schema_failed",
+            "schema_enforcement_failed",
+        ),
+        ("refusal", "refused", "refusal"),
+        ("failed", "provider_failed", "failed"),
+        (
+            "private-unsupported",
+            "unsupported",
+            "unsupported_terminal_status",
+        ),
+        ("malformed", "malformed", "malformed_response"),
+    ] {
+        let dir = tempdir().unwrap();
+        let mut second = call("second");
+        let mut stage = "response";
+        match status {
+            "transport" => stage = "transport",
+            "malformed" => {
+                second["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] =
+                    json!("private-broken")
+            }
+            _ => second["status"] = json!(status),
+        };
+        let mut recording = json!({"responses":[call("first"),second,call("third")],"tool_results":{"Stock.reserve":"private-receipt"}});
+        if status == "transport" {
+            recording["transport_failure_at"] = json!(2);
+        }
+        let out = run(
+            dir.path(),
+            SOURCE,
+            recording,
+            &["--exec", "--provider", "openai-compat"],
+        );
+        assert!(!out.status.success(), "{status}");
+        let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(summary["turns"], 2);
+        assert_eq!(summary["stop"], "provider_rejected");
+        assert_eq!(summary["provider_error"], reason);
+        assert_eq!(
+            summary["provider_failure"],
+            json!({"kind":kind,"stage":stage})
+        );
+        assert_eq!(summary["dispatch_count"], 1);
+        assert!(!summary.to_string().contains("private-"));
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("private-"));
+        let path = dir.path().join("run.jsonl");
+        let recovered = report(&path);
+        assert_eq!(recovered["returns"], json!(["validated_result"]));
+        assert_eq!(recovered["stop"], "provider_rejected");
+        assert_eq!(recovered["turns"], 2);
+        assert_eq!(recovered["outcome_hash"], summary["outcome_hash"]);
+        assert_eq!(
+            recovered["artifact"],
+            serde_json::from_slice::<Value>(&fs::read(dir.path().join("result.json")).unwrap())
+                .unwrap()
+        );
+        let events = recovered["artifact"]["provenance"]["events"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event["op"] == "tool_call")
+                .count(),
+            1
+        );
+        assert!(!fs::read_to_string(path).unwrap().contains("private-"));
+    }
+}
+
+#[test]
+fn render_failure_is_terminal_before_a_provider_call() {
+    let dir = tempdir().unwrap();
+    let out = run(
+        dir.path(),
+        SOURCE,
+        json!({"responses":[{}]}),
+        &["--exec", "--provider", "anthropic-messages", "--model", ""],
+    );
+    assert!(!out.status.success());
+    let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        summary["provider_failure"],
+        json!({"kind":"unsupported","stage":"request"})
+    );
+    assert_eq!(summary["dispatch_count"], 0);
+    let recovered = report(&dir.path().join("run.jsonl"));
+    assert_eq!(recovered["stop"], "provider_rejected");
+    assert_eq!(recovered["returns"], json!([]));
+}
+
+#[test]
+fn a_bad_second_scripted_turn_does_not_erase_a_valid_return() {
+    for (second, stop) in [
+        (json!({}), "provider_rejected"),
+        (
+            json!({"tool_calls":[{"id":"c2","name":"Stock.reserve","arguments":{"units":"invalid"}}]}),
+            "invalid_arguments",
+        ),
+    ] {
+        let mut recorded = script();
+        recorded["turns"][1] = second;
+        recorded["turns"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"text":"private-never"}));
+        check(
+            SOURCE,
+            recorded,
+            &["--exec"],
+            stop,
+            json!(["validated_result"]),
+        );
+    }
+}
+
+#[test]
+fn invalid_transport_injection_cannot_start_a_run() {
+    for (turn, options) in [
+        (1, vec!["--exec"]),
+        (0, vec!["--exec", "--provider", "openai-compat"]),
+        (
+            2,
+            vec!["--exec", "--provider", "openai-compat", "--max-turns", "1"],
+        ),
+    ] {
+        let dir = tempdir().unwrap();
+        let out = run(
+            dir.path(),
+            SOURCE,
+            json!({"transport_failure_at":turn}),
+            &options,
+        );
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(!dir.path().join("run.jsonl").exists());
+        assert!(!dir.path().join("result.json").exists());
+    }
+}
+
+#[test]
 fn incompatible_editions_and_existing_files_fail_before_dispatch() {
     let dir = tempdir().unwrap();
     let p = dir.path();

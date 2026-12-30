@@ -166,6 +166,43 @@ into mock handlers separately as `dispatch_count`. A guard decision is not
 a receipt: the same chain can accompany different terminal outcomes. Keep
 the summary and exit status alongside the artifact.
 
+### Diagnose a rejected turn
+
+A provider failure ends the offline loop with a nonzero exit. For example,
+a cancelled second response after one validated tool result produces these
+summary fields:
+
+```json
+{
+  "turns": 2,
+  "dispatch_count": 1,
+  "stop": "provider_rejected",
+  "provider_error": "cancelled",
+  "provider_failure": { "stage": "response", "kind": "cancelled" }
+}
+```
+
+`stage` identifies request rendering, simulated transport, response parsing,
+call preflight or continuation rendering (`request`, `transport`, `response`,
+`preflight`, `continuation`). The fixed kinds are `refused`, `incomplete`,
+`schema_failed`, `transport_failed`, `cancelled`, `provider_failed`,
+`malformed` and `unsupported`. Unknown status text is never echoed. No
+contract repair, implicit retries or third turn follow a failure. A scripted
+answer with neither calls nor nonempty text is malformed, not completion.
+
+To simulate transport loss before reading response two, add
+`"transport_failure_at": 2` to the root of a provider recording. This
+one-based turn must fit the run limit. It is not a FACET field, a live
+transport or an interruption of a running tool. Provider cancellation means
+a recorded terminal status, not rollback.
+
+`provider_failure` is null for non-provider stops such as contract errors,
+handler failures and exhausted recordings. A run journal, when requested,
+keeps the prior decisions, observed return statuses and the original stop
+category. It does not store the finer diagnostic, private result or provider
+body. The outcome hash still uses the stop category alone. Invalid source
+or configuration can fail before a run starts, with no journal.
+
 ## Replay
 
 With a fixed build, configuration, contract, inputs and recording, the

@@ -59,6 +59,10 @@ pub struct ModelTurn {
 pub enum ClientError {
     #[error("recording exhausted")]
     RecordingExhausted,
+    #[error("recorded transport failure")]
+    TransportFailed,
+    #[error("request rendering failed")]
+    Render(AdapterError),
     #[error(transparent)]
     Adapter(#[from] AdapterError),
 }
@@ -86,6 +90,9 @@ pub struct Script {
     pub turns: Vec<ModelTurn>,
     #[serde(default)]
     pub responses: Vec<serde_json::Value>,
+    /// Host-only fault injection, counted from turn one, before reading a response.
+    #[serde(default)]
+    pub transport_failure_at: Option<usize>,
     /// Tool results by canonical `Interface.fn` name.
     #[serde(default)]
     pub tool_results: HashMap<String, serde_json::Value>,
@@ -98,14 +105,20 @@ pub struct Script {
 pub struct RecordedProviderClient {
     adapter: Option<Box<dyn ProviderAdapter>>,
     session: Option<ToolSession>,
+    transport_failure_at: Option<usize>,
     responses: Vec<serde_json::Value>,
 }
 
 impl RecordedProviderClient {
-    pub fn new(adapter: Box<dyn ProviderAdapter>, responses: Vec<serde_json::Value>) -> Self {
+    pub fn new(
+        adapter: Box<dyn ProviderAdapter>,
+        responses: Vec<serde_json::Value>,
+        transport_failure_at: Option<usize>,
+    ) -> Self {
         Self {
             adapter: Some(adapter),
             session: None,
+            transport_failure_at,
             responses,
         }
     }
@@ -125,14 +138,18 @@ impl ModelClient for RecordedProviderClient {
         request: &CanonicalPayload,
     ) -> Result<ModelTurn, ClientError> {
         if let Some(adapter) = self.adapter.take() {
-            self.session = Some(ToolSession::new(adapter, request)?);
+            self.session = Some(ToolSession::new(adapter, request).map_err(ClientError::Render)?);
         }
-        let session = self
-            .session
-            .as_mut()
-            .ok_or_else(|| AdapterError::UnsupportedRequest("session not started".into()))?;
+        let session = self.session.as_mut().ok_or_else(|| {
+            ClientError::Render(AdapterError::UnsupportedRequest(
+                "session not started".into(),
+            ))
+        })?;
         // An offline recording stands in for transport of this native request.
-        session.request()?;
+        session.request().map_err(ClientError::Render)?;
+        if self.transport_failure_at == Some(turn + 1) {
+            return Err(ClientError::TransportFailed);
+        }
         let raw = self
             .responses
             .get(turn)
@@ -183,6 +200,50 @@ impl ModelClient for ScriptedClient {
     }
 }
 
+/// Host diagnostics, not new §13.11 stop reasons or provider-supplied text.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderStage {
+    Request,
+    Transport,
+    Response,
+    Preflight,
+    Continuation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ProviderError {
+    Refused,
+    Incomplete,
+    SchemaFailed,
+    TransportFailed,
+    Cancelled,
+    ProviderFailed,
+    Malformed,
+    Unsupported,
+}
+
+impl ProviderError {
+    fn classify(reason: &str) -> Self {
+        match reason {
+            "refusal" | "content_filter" => Self::Refused,
+            "incomplete"
+            | "length"
+            | "max_tokens"
+            | "pause_turn"
+            | "stop_sequence"
+            | "model_context_window_exceeded" => Self::Incomplete,
+            "schema_enforcement_failed" => Self::SchemaFailed,
+            "transport_failed" => Self::TransportFailed,
+            "cancelled" => Self::Cancelled,
+            "failed" | "provider_error" => Self::ProviderFailed,
+            "invalid_call_id" | "unknown_tool_call" | "malformed_response" => Self::Malformed,
+            _ => Self::Unsupported,
+        }
+    }
+}
+
 /// Why the loop stopped.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentStop {
@@ -199,6 +260,7 @@ pub enum AgentStop {
     IoProhibited,
     /// An adapter rejected the whole provider turn before any call could execute.
     ProviderRejected {
+        stage: ProviderStage,
         reason: String,
     },
     /// Neither a successful text completion nor a provider refusal.
@@ -252,6 +314,21 @@ pub struct AgentOutcome {
     artifact: Option<fs::File>,
 }
 
+impl From<ClientError> for AgentStop {
+    fn from(error: ClientError) -> Self {
+        let (stage, reason) = match &error {
+            ClientError::RecordingExhausted => return Self::RecordingExhausted,
+            ClientError::TransportFailed => (ProviderStage::Transport, "transport_failed"),
+            ClientError::Render(e) => (ProviderStage::Request, e.public_reason()),
+            ClientError::Adapter(e) => (ProviderStage::Response, e.public_reason()),
+        };
+        Self::ProviderRejected {
+            stage,
+            reason: reason.into(),
+        }
+    }
+}
+
 fn preflight_turn(
     calls: Vec<ToolCallRequest>,
     executor: &ToolExecutor,
@@ -265,11 +342,13 @@ fn preflight_turn(
             .is_some_and(|id| !id.trim().is_empty() && ids.insert(id.clone()))
         {
             return Err(AgentStop::ProviderRejected {
+                stage: ProviderStage::Preflight,
                 reason: "invalid_call_id".into(),
             });
         }
         if executor.get_tool(&call.name).is_none() {
             return Err(AgentStop::ProviderRejected {
+                stage: ProviderStage::Preflight,
                 reason: "unknown_tool_call".into(),
             });
         }
@@ -281,6 +360,7 @@ fn preflight_turn(
                 .map(|(key, value)| json_to_value_node(&value).map(|v| (key, v)))
                 .collect::<Result<_>>()
                 .map_err(|_| AgentStop::ProviderRejected {
+                    stage: ProviderStage::Preflight,
                     reason: "malformed_response".into(),
                 })?,
             invocation_id: call.id,
@@ -429,20 +509,21 @@ pub fn drive(
         turn += 1;
         let answer = match next {
             Ok(answer) => answer,
-            Err(ClientError::Adapter(error)) => {
-                stop = AgentStop::ProviderRejected {
-                    reason: error.public_reason().to_owned(),
-                };
-                break;
-            }
-            Err(ClientError::RecordingExhausted) => {
-                stop = AgentStop::RecordingExhausted;
+            Err(error) => {
+                stop = error.into();
                 break;
             }
         };
 
         if answer.tool_calls.is_empty() {
-            has_final_text = answer.text.is_some();
+            if answer.text.as_deref().is_none_or(str::is_empty) {
+                stop = AgentStop::ProviderRejected {
+                    stage: ProviderStage::Response,
+                    reason: "malformed_response".into(),
+                };
+                break;
+            }
+            has_final_text = true;
             stop = AgentStop::Completed;
             break;
         }
@@ -550,6 +631,7 @@ pub fn drive(
         }
         if let Err(error) = client.finish(&replies) {
             stop = AgentStop::ProviderRejected {
+                stage: ProviderStage::Continuation,
                 reason: error.public_reason().to_owned(),
             };
             break;
@@ -591,6 +673,13 @@ pub fn execute_agent(
     let script: Script = serde_json::from_value(raw)
         .map_err(|_| anyhow::anyhow!("Invalid turn script structure"))?;
 
+    if let Some(turn) = script.transport_failure_at {
+        anyhow::ensure!(
+            provider.is_some() && turn > 0 && turn <= max_turns,
+            "transport_failure_at requires a recorded provider and a turn within the run limit"
+        );
+    }
+
     // With a provider, recorded responses are replayed through its adapter, so
     // the translation is part of the run. Without one, the script speaks
     // canonical terms directly.
@@ -609,6 +698,7 @@ pub fn execute_agent(
                 Box::new(RecordedProviderClient::new(
                     Box::new(adapter),
                     script.responses,
+                    script.transport_failure_at,
                 )),
                 provider_id,
             )
@@ -625,6 +715,7 @@ pub fn execute_agent(
                 Box::new(RecordedProviderClient::new(
                     Box::new(adapter),
                     script.responses,
+                    script.transport_failure_at,
                 )),
                 provider_id,
             )
@@ -695,7 +786,13 @@ pub fn execute_agent(
                 _ => None,
             },
             "provider_error": match &outcome.stop {
-                AgentStop::ProviderRejected { reason } => Some(reason),
+                AgentStop::ProviderRejected { reason, .. } => Some(reason),
+                _ => None,
+            },
+            "provider_failure": match &outcome.stop {
+                AgentStop::ProviderRejected { reason, stage } => Some(serde_json::json!({
+                    "kind": ProviderError::classify(reason), "stage": stage,
+                })),
                 _ => None,
             },
             "has_final_text": outcome.has_final_text,
@@ -720,7 +817,7 @@ pub fn execute_agent(
             "recording exhausted at turn {}",
             outcome.turns
         )),
-        AgentStop::ProviderRejected { reason } => {
+        AgentStop::ProviderRejected { reason, .. } => {
             Err(anyhow::anyhow!("provider turn rejected: {}", reason))
         }
         AgentStop::PolicyDenied { name } => Err(anyhow::anyhow!("F454: policy denied {}", name)),
@@ -735,6 +832,58 @@ pub fn execute_agent(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn continuation_failure_stops_after_the_validated_return() {
+        struct Broken;
+        impl ModelClient for Broken {
+            fn complete(
+                &mut self,
+                turn: usize,
+                _: &CanonicalPayload,
+            ) -> Result<ModelTurn, ClientError> {
+                assert_eq!(turn, 0, "no retry after a render error");
+                Ok(serde_json::from_value(json!({"tool_calls":[{
+                    "id":"c1","name":"WeatherAPI.get_current","arguments":{"city":"Minsk"}
+                }]}))
+                .unwrap())
+            }
+            fn finish(&mut self, replies: &[ToolReply]) -> Result<(), AdapterError> {
+                assert_eq!(replies.len(), 1);
+                Err(AdapterError::UnsupportedRequest("private-error".into()))
+            }
+        }
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/spec/06_interfaces_policy.facet");
+        let results = HashMap::from([("WeatherAPI.get_current".into(), json!("Rain"))]);
+        let outcome = drive(
+            &path,
+            None,
+            100000,
+            32000,
+            ExecutionMode::Exec,
+            &mut Broken,
+            &results,
+            &[],
+            3,
+            "unknown-provider",
+            None,
+        )
+        .unwrap();
+        assert_eq!(outcome.turns, 1);
+        assert_eq!(outcome.dispatch_count, 1);
+        assert_eq!(
+            outcome.stop,
+            AgentStop::ProviderRejected {
+                stage: ProviderStage::Continuation,
+                reason: "unsupported_request".into()
+            }
+        );
+        assert!(matches!(
+            outcome.handler_entries[0].status,
+            EntryStatus::ValidatedResult
+        ));
+    }
 
     #[test]
     fn validated_output_enters_only_the_native_continuation() {
@@ -759,6 +908,7 @@ mod tests {
             let mut replay = RecordedProviderClient::new(
                 adapter,
                 vec![serde_json::from_str(&response).unwrap()],
+                None,
             );
             let run = drive(
                 &contract,

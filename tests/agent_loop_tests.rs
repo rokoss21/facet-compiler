@@ -1116,6 +1116,15 @@ fn failed_provider_turns_do_not_reach_guard_or_handler() {
         assert_eq!(summary["stop"], "provider_rejected");
         assert_eq!(summary["dispatch_count"], 0);
         assert!(summary["provider_error"].as_str().unwrap().contains(reason));
+        assert_eq!(summary["provider_failure"]["stage"], "response");
+        assert_eq!(
+            summary["provider_failure"]["kind"],
+            if reason == "length" {
+                "incomplete"
+            } else {
+                "schema_failed"
+            }
+        );
         assert_eq!(summary["turns"], 1);
         assert_eq!(summary["has_final_text"], false);
         assert_eq!(
