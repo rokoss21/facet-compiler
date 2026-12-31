@@ -80,9 +80,12 @@ pub trait ModelClient {
 }
 ```
 
-This trait is internal to the CLI, not a public provider API. `ScriptedClient`
+This trait is internal to the host loop, not a public provider API. `ScriptedClient`
 replays canonical turns. `RecordedProviderClient` renders the request and
 parses recorded responses through a provider adapter. Both clients run offline.
+The [optional Rust HTTP host](20-adapters.md#optional-native-http-transport)
+uses the same `ProviderClient` and `ToolSession` as recorded responses.
+Only the transport changes. It does not add a network mode to the CLI.
 
 ## Running a scripted conversation
 

@@ -100,6 +100,7 @@ form above remains valid.
 | Run guarded Python reads or a ledger-backed write without a model | [Local wheel and example](./bindings/python/README.md) (review only, not on PyPI) |
 | Embed the review compiler and guard tool calls in Rust | [Native host API](./docs/19-agent-loop.md#native-read-session) |
 | Replay a recorded conversation | [Agent loop](./docs/19-agent-loop.md) and [adapter profiles](./docs/20-adapters.md) |
+| Test the opt-in Rust HTTP transport without API keys | [Loopback tests and host limits](./docs/20-adapters.md#optional-native-http-transport) (review only) |
 | Investigate failures without retrying a tool | [Offline replay](./docs/06-cli.md#offline-replay), [checkpoints](./docs/19-agent-loop.md#run-checkpoints) and [private evidence](./docs/06-cli.md#private-evidence) |
 
 ### What changes in the preview?

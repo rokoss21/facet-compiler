@@ -262,14 +262,78 @@ the observed return status. It never retries or truncates the exchange.
 Run `cargo test --locked --offline --test turn_envelope_tests --test run_checkpoint_tests`
 to check all three wire formats and the journal boundary.
 
+## Optional native HTTP transport
+
+The review compiler exposes a blocking Rust host API, `facet_compiler::http::run`,
+behind the **non-default** `http-transport` Cargo feature on native targets.
+It is separate from the language, the CLI, Python and the pure adapters.
+Compiling a contract, enabling a feature or selecting `--exec` in the CLI
+does not make a model request. The host must explicitly invoke the API in
+`ExecutionMode::Exec`. Pure mode returns `TransportError::Pure` before I/O.
+
+Start with the local tests from a checkout with cached dependencies:
+
+```bash
+cargo test --locked --offline --lib --features http-transport commands::agent::http
+```
+
+The [tests](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/src/commands/agent/http/tests.rs)
+start their own loopback server. They use `examples/agent/stock-read.facet`,
+return a synthetic `Stock.lookup` result and inspect the next Chat request.
+No server installation, provider account or key is required.
+
+### Host choices
+
+Call `http::run(contract, runtime_input, mode, endpoint, model, &mock_results, limits)`
+on a thread outside a Tokio runtime. The first two arguments are a contract
+path and an optional input path. Supply a trusted route and model, not values
+from a prompt. Only use a server you control: it receives request content,
+tool schemas and continuation data, including mock results.
+
+| `http::Endpoint` | Destination | Authentication |
+|---|---|---|
+| `LocalChat(SocketAddr)` | Literal loopback IP and nonzero port, HTTP `/v1/chat/completions` | None |
+| `OpenAiChat` | HTTPS `api.openai.com/v1/chat/completions` | Bearer header |
+| `OpenAiResponses` | HTTPS `api.openai.com/v1/responses` | Bearer header |
+| `AnthropicMessages` | HTTPS `api.anthropic.com/v1/messages` | `x-api-key`; version `2023-06-01`, positive `max_tokens` |
+
+Remote variants require a host-supplied `api_key`; calling one can incur
+provider charges. The transport puts the key in a sensitive header, not in
+Canonical JSON. Never put credentials in the contract, model, inputs or
+results. Host routing does not authorize tool execution. See the provider
+references for [Chat](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create),
+[Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
+and [Messages](https://platform.claude.com/docs/en/api/messages/create).
+Fixed routes are not evidence of live compatibility.
+
+### Bounds and failures
+
+- `Limits::default()`: eight turns, 1 MiB per payload, 5 s connect,
+  15 s per read and 30 s total **per request**. At most 128 turns,
+  1 MiB per payload and 300 s per request. This is not a billing cap.
+- No automatic proxies, redirects, retries or decompression. Only an
+  HTTP 200 response with one `application/json` content type and no
+  content encoding proceeds to bounded, duplicate-key-aware decoding.
+- Configuration and preparation failures return `Err`. For `Ok(report)`,
+  check `report.stop`: success requires `AgentStop::Completed`.
+  A transport failure gives `ProviderRejected` at `Transport` and a
+  `transport_error` such as `Status(429)` or `Timeout`, without raw
+  headers, body or library diagnostics. An error envelope inside a valid
+  HTTP 200 response is an adapter rejection, not a transport error.
+- A rejected response cannot dispatch its proposed tools. The same session,
+  preflight and Guard used for recordings handle complete turns. Only mock
+  handlers from the host's result map are available. A later timeout does
+  not undo a prior call: inspect `dispatch_count` separately from
+  `guard_decisions`. This API reports outcomes, not the model's text.
+
 ## What is not here yet
 
-- **No HTTP.** The optional streaming reader is limited to recorded Chat
+- **No HTTP streaming.** The optional streaming reader is limited to recorded Chat
   Completions. It is not an Anthropic or Responses streaming transport.
 - The Anthropic system list preserves text-block order, not the boundaries
   between multiple system messages. This mapping is experimental, not a
   claim of one-to-one message equivalence.
-- These profiles cover offline client tools only. Canonical media, server
+- These profiles cover client tools only. Canonical media, server
   tools and unsupported assistant blocks are rejected. There is no lossy
   history compression or cross-model conversion.
 - JSON-object parsing is not full Appendix D argument or result validation.

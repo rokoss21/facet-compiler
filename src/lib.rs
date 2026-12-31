@@ -4,6 +4,9 @@
 mod cli;
 mod commands;
 
+#[cfg(all(feature = "http-transport", not(target_family = "wasm")))]
+pub use commands::agent::http;
+
 #[doc(hidden)]
 pub use cli::main as cli_main;
 pub use commands::runtime::{

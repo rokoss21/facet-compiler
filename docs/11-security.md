@@ -30,12 +30,19 @@ Import cycle must raise `F602`.
 
 ## 3) Runtime I/O restrictions
 
-Runtime I/O is allowed only through:
+While evaluating a FACET contract, §17.3 permits runtime I/O only through:
 
 - `@input`
 - registered Level-1/2 lenses under mode/policy/guard rules
 
-Anything else must raise `F801`.
+Anything else during that evaluation must raise `F801`.
+
+Provider communication is a separate host action after request construction
+(§1). The [opt-in HTTP host](20-adapters.md#optional-native-http-transport)
+requires explicit Exec mode. A contract cannot select its endpoint, supply
+its authentication header or use it as a lens. Sending a request discloses
+its contents to the selected server, even when tool calls are later denied.
+The host must decide what data may leave the process before sending it.
 
 ## 4) Policy and runtime guard
 

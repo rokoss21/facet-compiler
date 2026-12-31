@@ -98,7 +98,7 @@ pub enum ClientError {
     Limit(#[from] ActionLimit),
     #[error("recording exhausted")]
     RecordingExhausted,
-    #[error("recorded transport failure")]
+    #[error("transport failure")]
     TransportFailed,
     #[error("request rendering failed")]
     Render(AdapterError),
@@ -141,16 +141,52 @@ pub struct Script {
     pub tool_errors: Vec<String>,
 }
 
-/// Replays recorded provider responses through an adapter.
-pub struct RecordedProviderClient {
+#[cfg(all(feature = "http-transport", not(target_family = "wasm")))]
+pub mod http;
+
+/// Adapters own request/response semantics. A transport only exchanges one
+/// complete JSON document and can never inspect or dispatch tool handlers.
+trait Transport {
+    fn exchange(
+        &mut self,
+        turn: usize,
+        request: &serde_json::Value,
+        limits: &ActionLimits,
+    ) -> Result<serde_json::Value, ClientError>;
+}
+
+struct ProviderClient<T> {
     adapter: Option<Box<dyn ProviderAdapter>>,
     session: Option<ToolSession>,
+    transport: T,
+}
+
+struct Recording {
     transport_failure_at: Option<usize>,
     responses: Vec<serde_json::Value>,
 }
 
+impl Transport for Recording {
+    fn exchange(
+        &mut self,
+        turn: usize,
+        _: &serde_json::Value,
+        _: &ActionLimits,
+    ) -> Result<serde_json::Value, ClientError> {
+        if self.transport_failure_at == Some(turn + 1) {
+            return Err(ClientError::TransportFailed);
+        }
+        self.responses
+            .get_mut(turn)
+            .map(serde_json::Value::take)
+            .ok_or(ClientError::RecordingExhausted)
+    }
+}
+
+type RecordedProviderClient = ProviderClient<Recording>;
+
 impl RecordedProviderClient {
-    pub fn new(
+    fn new(
         adapter: Box<dyn ProviderAdapter>,
         responses: Vec<serde_json::Value>,
         transport_failure_at: Option<usize>,
@@ -158,13 +194,15 @@ impl RecordedProviderClient {
         Self {
             adapter: Some(adapter),
             session: None,
-            transport_failure_at,
-            responses,
+            transport: Recording {
+                transport_failure_at,
+                responses,
+            },
         }
     }
 }
 
-impl ModelClient for RecordedProviderClient {
+impl<T: Transport> ModelClient for ProviderClient<T> {
     fn finish(&mut self, replies: &[ToolReply]) -> Result<(), AdapterError> {
         self.session
             .as_mut()
@@ -186,18 +224,11 @@ impl ModelClient for RecordedProviderClient {
                 "session not started".into(),
             ))
         })?;
-        // An offline recording stands in for transport of this native request.
-        limits.check_payload(session.request().map_err(ClientError::Render)?)?;
-        if self.transport_failure_at == Some(turn + 1) {
-            return Err(ClientError::TransportFailed);
-        }
-        let raw = self
-            .responses
-            .get(turn)
-            .ok_or(ClientError::RecordingExhausted)?;
-
-        limits.check_payload(raw)?;
-        let parsed = session.accept(raw)?;
+        let request = session.request().map_err(ClientError::Render)?;
+        limits.check_payload(request)?;
+        let raw = self.transport.exchange(turn, request, limits)?;
+        limits.check_payload(&raw)?;
+        let parsed = session.accept(&raw)?;
 
         Ok(ModelTurn {
             text: parsed.text,
