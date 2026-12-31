@@ -1,0 +1,4 @@
+# CPython wheel builder for macOS arm64 and Linux x86_64, not a runtime dependency.
+maturin==1.17.3 \
+    --hash=sha256:acda77fb73c018e01a65961abce7eb27e7efb79c289818d278733608bccd4d54 \
+    --hash=sha256:9b00f3605010486727a61e13927c01ea67f2028a1af50c6f72624c4726a4104f

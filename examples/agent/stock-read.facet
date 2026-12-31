@@ -1,0 +1,15 @@
+@meta
+  facet_version: "2.2.0-alpha.12"
+@vars
+  permitted: @input(type="bool", default=true)
+@interface Stock
+  fn lookup(sku: string) -> string (effect="read")
+@policy
+  allow:
+    - {id: "show", op: "tool_expose", name: "Stock.lookup"}
+    - {id: "lookup", op: "tool_call", name: "Stock.lookup", effect: "read", when: $permitted}
+@system
+  tools: [$Stock]
+  content: "Look up stock."
+@user
+  content: "A1"

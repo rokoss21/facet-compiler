@@ -22,6 +22,7 @@ streaming = ["fct-adapter/streaming"]
 [workspace]
 resolver = "2"
 members = [
+    "bindings/python",
     "crates/fct-ast",
     "crates/fct-parser",
     "crates/fct-resolver",
@@ -99,3 +100,7 @@ fct-wasm = { path = "crates/fct-wasm" }
 lto = true
 codegen-units = 1
 strip = true
+
+# Stripping the extension can misalign the Mach-O LINKEDIT string pool on arm64.
+[profile.release.package.facet-runtime]
+strip = false

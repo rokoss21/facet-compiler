@@ -17,22 +17,7 @@ use std::{
 
 const NAME: &str = "Stock.lookup";
 const ARGS: &[u8] = br#"{"sku":"A1"}"#;
-const SOURCE: &str = r#"@meta
-  facet_version: "2.2.0-alpha.12"
-@vars
-  permitted: @input(type="bool", default=true)
-@interface Stock
-  fn lookup(sku: string) -> string (effect="read")
-@policy
-  allow:
-    - {id: "show", op: "tool_expose", name: "Stock.lookup"}
-    - {id: "lookup", op: "tool_call", name: "Stock.lookup", effect: "read", when: $permitted}
-@system
-  tools: [$Stock]
-  content: "Look up stock."
-@user
-  content: "A1"
-"#;
+const SOURCE: &str = include_str!("../examples/agent/stock-read.facet");
 
 fn scope() -> TrustedScope {
     let hash = |ch: &str| format!("sha256:{}", ch.repeat(64));

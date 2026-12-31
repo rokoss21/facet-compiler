@@ -4,6 +4,9 @@ This directory contains runnable FACET examples aligned with the v2.1.3 producti
 
 Primary suite: `examples/spec/` (ordered from simple to complex).
 
+[Guarded read](agent/stock-read.facet) is a synthetic alpha.12 contract shared
+by the Rust and [Python wheel](../bindings/python/README.md) guard tests.
+
 Separate preview fixture: [attempt receipt](replay/attempt.json) and
 [sanitized result](replay/result.json) for the [offline replay walkthrough](../docs/06-cli.md#offline-replay).
 These are not FACET 2.1.3 language examples.

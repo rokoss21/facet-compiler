@@ -1,0 +1,19 @@
+[package]
+name = "facet-runtime"
+version = "0.2.0-alpha.12"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Offline Python bindings for the FACET compiler and guarded reads"
+repository = "https://github.com/rokoss21/facet-compiler"
+
+[lib]
+name = "facet_runtime"
+crate-type = ["cdylib"]
+
+[dependencies]
+facet-compiler = { path = "../..", version = "=0.2.0-alpha.12" }
+fct-adapter = { path = "../../crates/fct-adapter" }
+pyo3 = "=0.29.3"
+serde_json = { workspace = true }

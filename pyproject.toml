@@ -1,0 +1,16 @@
+[build-system]
+requires = ["maturin==1.17.3"]
+build-backend = "maturin"
+
+[project]
+name = "facet-runtime"
+dynamic = ["version"]
+requires-python = ">=3.14,<3.15"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
+
+[tool.maturin]
+manifest-path = "bindings/python/Cargo.toml"
+module-name = "facet_runtime"
+bindings = "pyo3"
+locked = true

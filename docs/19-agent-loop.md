@@ -17,7 +17,8 @@ decisions; it does not execute a model turn or invoke a tool.
 ## Native read session
 
 The review branch also exposes the Rust library `facet_compiler`. This is a
-host API, not new FACET syntax, a published Python package or a live provider.
+host API, not new FACET syntax or a live provider. The [local Python wheel](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/bindings/python)
+wraps this API for one synchronous read. It is not published.
 Run the [offline integration test](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/tests/runtime_facade_tests.rs)
 from the compiler checkout:
 
