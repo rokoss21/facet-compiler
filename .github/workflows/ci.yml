@@ -108,7 +108,10 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - name: Build and check the local wheel without publishing
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
         run: |
+          test "$(rustc --version | cut -d' ' -f2)" = "$RUST_VERSION"
           python3 -m pip install --require-hashes --only-binary=:all: --no-deps -r bindings/python/build-requirements.txt
           cargo fetch --locked
           bash bindings/python/check-wheel.sh
