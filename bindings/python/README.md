@@ -1,7 +1,10 @@
-# Python read sessions (review only)
+# Guarded Python sessions (review only)
 
-Run one trusted, synchronous Python callback behind the same Rust guard as
-the [native read session](../../docs/19-agent-loop.md#native-read-session).
+Bind a trusted synchronous Python callback for one turn. The
+[native Rust API](../../docs/19-agent-loop.md#native-read-session)
+checks the contract, authorizes each invocation and records decisions. Use
+`bind_read` for observational tools and `bind_keyed_write` only for a service
+that honors a stable operation key. A session cannot change roles.
 This build targets standard CPython 3.14 (GIL) on macOS arm64 and Linux x86_64.
 Check the **Offline Python wheel** job for your platform and commit. No wheel is
 published. Do not install a similarly named project from an index.
@@ -58,8 +61,81 @@ returns `"available"` after a single entry. No model or remote tool is involved.
   anchors independently. Both return JSON bytes. See [tested cases](test_wheel.py).
 
 This is not process isolation. A host that retains a function can call it
-outside the wrapper. No mutation, recovery, automatic retry, batching, async
-callback, MCP transport or schema conversion is provided by this binding.
+outside the wrapper. The host must bound and trust the recorder and confirmation
+functions. They run synchronously, outside the worker timeout. No async
+callbacks, provider transport or schema conversion are provided.
+
+## Read a whole turn
+
+For a single read, use the default `max_reads=1`. To authorize up to two
+calls to the **same** exposed read tool, set the limit while binding. The
+host supplies the compiled contract, callbacks and scope as in [example.py](example.py):
+
+```python
+session = contract.bind_read("Stock.lookup", lookup, record=record, max_reads=2, **scope)
+results = session.guarded_batch(
+    b'[{"id":"a","name":"Stock.lookup","arguments":{"sku":"A1"}},'
+    b'{"id":"b","name":"Stock.lookup","arguments":{"sku":"B2"}}]'
+)
+```
+
+Pass the complete turn as a nonempty JSON array of objects with exactly
+`id` (unique nonblank string), `name` and `arguments`. This is a host API,
+not a provider wire format. The binding allows at most 32 reads, 1 MiB
+of input per turn and 256 KiB per callback result. The default worker wait
+is 30 seconds per call. A malformed last call prevents **all** entries.
+After preflight each call needs a fresh decision and acknowledgement.
+Success returns a JSON array of results in order. An error stops the turn
+without undoing previous calls or returning partial results. Either method
+consumes the session, including rejected attempts.
+
+## Track one write
+
+Use a separate exposed `effect="write"` contract in exec mode. The
+[offline tests](test_wheel.py) use a synthetic warehouse and a real SQLite
+store. Do not split a mixed or multi-write turn into one-call sessions.
+The host must validate the whole turn and reject unsupported combinations.
+
+```python
+# Provision once, never as a fallback after an open error.
+facet.create_ledger(path, scope_hash=scope["scope_hash"], budget=10)
+session = contract.bind_keyed_write(
+    "Stock.reserve", reserve, record=record, confirm=confirm, **scope,
+    ledger=path, service="warehouse", budget=10, charge=7, max_calls=2,
+)
+result = session.guarded_invoke("Stock.reserve", b'{"sku":"A1"}')
+```
+
+- Authenticate the actor and bind one intent independently of the model.
+  Keep one authoritative private ledger per scope across workers and
+  restarts. Budget and charge are host integers in the same unit. Losing
+  or rolling back the file requires trusted recovery, not a new store.
+- Only after acknowledgement, reservation and the committed dispatch
+  transition does Rust call `reserve(validated_bytes, operation_id)`.
+  The service must honor that key. It is not a provider call ID.
+- Only a typed reply reaches the separate host confirmation step.
+  `confirm(operation_id, attempt_id)` must check independent evidence.
+  Return `"succeeded"` to accept the result or `"failed_confirmed"` only
+  for verified absence of effect. The latter refunds the charge and raises
+  `FacetError("failed_confirmed")`. No other value confirms either outcome.
+- The default `max_calls=1` forbids retry. With a larger fixed cap,
+  recompile and bind again with the **same** inputs and
+  `retry_of=<latest failed attempt ID>` from the trusted host. Each retry
+  needs a fresh permission and reservation. There is no automatic retry.
+- Lost acknowledgement, callback failure, invalid output or cancellation
+  after entry can leave `outcome_unknown`. Stop; do not change the intent
+  to work around a duplicate. An unknown attempt retains its claim and
+  charge. External status checks and reconciliation are not Python APIs.
+- After a crash, **stop all workers first**. Call
+  `facet.recover_quiescent(path, scope_hash=..., budget=...)`. It cancels
+  abandoned reservations and marks interrupted dispatches unknown, without
+  calling the service. Inspect private JSON bytes from
+  `facet.ledger_attempts(path, scope_hash=..., budget=..., operation_id=...)`.
+  This history is separate from the Appendix F decision log.
+
+This binding uses the base policy and durable lifecycle (§§13.5–13.9).
+It does not implement the optional snapshot or human approval profiles.
+Never register a handler that requires those profiles through this API.
 
 ## Packaging decision
 

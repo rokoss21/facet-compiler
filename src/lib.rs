@@ -8,6 +8,8 @@ mod commands;
 pub use cli::main as cli_main;
 pub use commands::runtime::{
     compile, replay, verify, CompileOptions, ReadSession, Runtime, RuntimeError, TrustedScope,
+    WriteOptions, WriteSession,
 };
 pub use fct_engine::{ActionLimit, ActionLimits, Cancellation, ExecutionMode};
+pub use fct_engine::{ConfirmedOutcome, OperationLedger};
 pub use fct_render::GuardDecision;

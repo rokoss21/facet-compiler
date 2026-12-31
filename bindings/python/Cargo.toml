@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 publish = false
-description = "Offline Python bindings for the FACET compiler and guarded reads"
+description = "Offline Python bindings for the FACET compiler and guarded tool calls"
 repository = "https://github.com/rokoss21/facet-compiler"
 
 [lib]

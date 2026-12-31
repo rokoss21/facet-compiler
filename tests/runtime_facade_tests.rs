@@ -57,6 +57,120 @@ fn cli(dir: &Path, args: &[&str], ok: bool) -> Vec<u8> {
 }
 
 #[test]
+fn tracked_write_reopens_the_store_and_retries_only_a_confirmed_failure() {
+    use facet_compiler::{ConfirmedOutcome, OperationLedger, WriteOptions};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("operations.sqlite");
+    let source = SOURCE
+        .replace("lookup", "reserve")
+        .replace("\"read\"", "\"write\"");
+    let name = "Stock.reserve";
+    let hash = scope().scope_hash;
+    OperationLedger::create(&path, &hash, 10).unwrap();
+    let open = || OperationLedger::open(&path, &hash, 10).unwrap();
+    let entries = Arc::new(AtomicUsize::new(0));
+    let approvals = Arc::new(AtomicUsize::new(0));
+    let bind = |retry_of| {
+        let options = WriteOptions {
+            path: path.clone(),
+            budget: 10,
+            charge: 7,
+            service: "warehouse".into(),
+            max_calls: 2,
+            retry_of,
+        };
+        let entries = entries.clone();
+        let approvals = approvals.clone();
+        let path = path.clone();
+        let hash = hash.clone();
+        runtime(dir.path(), &source, ExecutionMode::Exec)
+            .bind_keyed_write(
+                name,
+                scope(),
+                options,
+                ActionLimits::default(),
+                move |args, key| {
+                    assert_eq!(args, json!({"sku":"A1"}));
+                    let ledger = OperationLedger::open(&path, &hash, 10).unwrap();
+                    assert_eq!(ledger.available().unwrap(), 3);
+                    let history = ledger.attempts(key).unwrap();
+                    assert_eq!(
+                        history.last().unwrap().states.last().unwrap(),
+                        "dispatching"
+                    );
+                    assert_eq!(
+                        approvals.load(Ordering::SeqCst),
+                        entries.fetch_add(1, Ordering::SeqCst) + 1
+                    );
+                    Ok(json!("typed"))
+                },
+            )
+            .unwrap()
+    };
+    let allow = |_: &facet_compiler::GuardDecision| {
+        approvals.fetch_add(1, Ordering::SeqCst);
+        true
+    };
+    let mut receipt = None;
+    let mut first = bind(None);
+    let failure = first.guarded_invoke(name, ARGS, allow, |key, id| {
+        receipt = Some((key.to_owned(), id));
+        Some(ConfirmedOutcome::FailedConfirmed)
+    });
+    assert_eq!(failure, Err(RuntimeError::FailedConfirmed));
+    assert_eq!(open().available().unwrap(), 10);
+    assert_eq!(
+        first.guarded_invoke(name, ARGS, allow, |_, _| unreachable!()),
+        Err(RuntimeError::Context)
+    );
+    let (key, id) = receipt.unwrap();
+    let mut second = bind(Some(id));
+    let reply = second.guarded_invoke(name, ARGS, allow, |retry_key, attempt| {
+        assert_eq!(retry_key, key);
+        assert!(attempt > id);
+        Some(ConfirmedOutcome::Succeeded)
+    });
+    assert_eq!(reply, Ok(json!("typed")));
+    assert_eq!(open().available().unwrap(), 3);
+    assert_eq!(
+        bind(None).guarded_invoke(name, ARGS, allow, |_, _| unreachable!()),
+        Err(RuntimeError::Duplicate)
+    );
+    assert_eq!(entries.load(Ordering::SeqCst), 2);
+    assert_eq!(open().attempts(&key).unwrap().len(), 2);
+}
+
+#[test]
+fn read_batch_preflights_limits_and_schema_before_any_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = br#"[{"id":"a","name":"Stock.lookup","arguments":{"sku":"A1"}},{"id":"b","name":"Stock.lookup","arguments":{"sku":2}}]"#;
+    for (limit, expected) in [
+        (1, RuntimeError::Limit(ActionLimit::CallsPerTurn)),
+        (2, RuntimeError::Arguments),
+    ] {
+        let mut session = runtime(dir.path(), SOURCE, ExecutionMode::Exec)
+            .bind_read(
+                NAME,
+                scope(),
+                ActionLimits {
+                    max_calls_per_turn: limit,
+                    ..Default::default()
+                },
+                |_| unreachable!(),
+            )
+            .unwrap();
+        assert_eq!(
+            session.guarded_batch(raw, |_| unreachable!()),
+            Err(expected)
+        );
+        assert_eq!(
+            session.guarded_invoke(NAME, ARGS, |_| unreachable!()),
+            Err(RuntimeError::Context)
+        );
+    }
+}
+
+#[test]
 fn request_and_guard_chain_match_cli_byte_for_byte_on_allow_and_deny() {
     for allowed in [false, true] {
         let dir = tempfile::tempdir().unwrap();

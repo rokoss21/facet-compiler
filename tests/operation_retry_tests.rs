@@ -51,6 +51,15 @@ fn service(name: &str, keyed: bool, limit: u32) -> Downstream {
 type Calls = Arc<Mutex<Vec<Option<String>>>>;
 
 fn executor(v: &Value, config: Downstream, calls: &Calls) -> ToolExecutor {
+    downstream_executor(v, config, calls, false)
+}
+
+fn downstream_executor(
+    v: &Value,
+    config: Downstream,
+    calls: &Calls,
+    bounded: bool,
+) -> ToolExecutor {
     let mut exec = ToolExecutor::for_edition(Edition::Alpha5);
     exec.register_contract(
         typed::contract(v["retry"]["source"].as_str().unwrap()),
@@ -58,10 +67,20 @@ fn executor(v: &Value, config: Downstream, calls: &Calls) -> ToolExecutor {
     )
     .unwrap();
     let log = calls.clone();
-    exec.register_downstream("Stock.reserve".into(), config, move |_, key| {
+    let handler = move |_: &ToolInvocation, key: Option<&str>| {
         log.lock().unwrap().push(key.map(str::to_owned));
         Ok(ValueNode::String("reserved".into()))
-    })
+    };
+    if bounded {
+        exec.register_bounded_downstream(
+            "Stock.reserve".into(),
+            config,
+            Default::default(),
+            handler,
+        )
+    } else {
+        exec.register_downstream("Stock.reserve".into(), config, handler)
+    }
     .unwrap();
     exec
 }
@@ -401,9 +420,21 @@ fn durable_calls_cannot_claim_or_enter_through_nonledger_routes() {
     let v = fixture();
     let policy = object(&v["policy"]);
     let ctx = context(&v, &policy);
-    for keyed in [true, false] {
+    for (keyed, bounded) in [(true, false), (false, false), (true, true), (false, true)] {
         let calls = Calls::default();
-        let exec = executor(&v, service("inventory", keyed, 1), &calls);
+        let exec = downstream_executor(&v, service("inventory", keyed, 1), &calls, bounded);
+        assert!(matches!(
+            exec.execute(request("a")),
+            Err(EngineError::GuardUndecidable { .. })
+        ));
+        assert!(matches!(
+            exec.execute_batch(vec![request("a")]).as_slice(),
+            [Err(EngineError::GuardUndecidable { .. })]
+        ));
+        assert!(matches!(
+            exec.execute_read(request("a"), &ctx, |_| unreachable!()),
+            Err(EngineError::InvalidOperationContext)
+        ));
         let proposal = exec.propose_operation(&request("a"), &ctx).unwrap();
         let mut claims = fct_engine::OperationClaims::new(1);
         let mut recorded = 0;
@@ -445,7 +476,10 @@ fn durable_calls_cannot_claim_or_enter_through_nonledger_routes() {
             .unwrap()
             .dispatch(|_, _| Some(Succeeded))
             .unwrap();
-        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![keyed.then(|| proposal.operation_id().to_owned())]
+        );
     }
 }
 

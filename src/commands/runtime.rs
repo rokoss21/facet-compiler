@@ -7,6 +7,8 @@ use fct_engine::{
 use fct_render::GuardDecision;
 use serde_json::Value;
 use std::path::Path;
+mod tracked;
+pub use tracked::{WriteOptions, WriteSession};
 
 pub struct CompileOptions<'a> {
     pub runtime_input: Option<&'a Path>,
@@ -35,7 +37,7 @@ pub enum RuntimeError {
     Compile { code: Option<&'static str> },
     #[error("invalid operation context")]
     Context,
-    #[error("expected a bound, exposed read tool in the current preview")]
+    #[error("expected a matching, exposed tool in the current preview")]
     Tool,
     #[error("invalid arguments")]
     Arguments,
@@ -51,6 +53,20 @@ pub enum RuntimeError {
     Limit(#[from] ActionLimit),
     #[error("handler failed")]
     Handler,
+    #[error("operation already attempted")]
+    Duplicate,
+    #[error("operation binding changed")]
+    Conflict,
+    #[error("retry rejected")]
+    Retry,
+    #[error("operation budget exceeded")]
+    Budget,
+    #[error("ledger unavailable")]
+    Ledger,
+    #[error("operation outcome unknown")]
+    Unknown,
+    #[error("confirmed no effect")]
+    FailedConfirmed,
     #[error("invalid evidence")]
     Evidence,
     #[error("runtime failed")]
@@ -68,6 +84,16 @@ impl From<EngineError> for RuntimeError {
             EngineError::ToolIoProhibited { .. } => Self::Pure,
             EngineError::ActionLimit(limit) => Self::Limit(limit),
             EngineError::HandlerFailed { .. } => Self::Handler,
+            EngineError::DuplicateOperation => Self::Duplicate,
+            EngineError::OperationConflict => Self::Conflict,
+            EngineError::RetryRejected => Self::Retry,
+            EngineError::InsufficientBudget => Self::Budget,
+            EngineError::LedgerUnavailable
+            | EngineError::LedgerBusy
+            | EngineError::LedgerFull
+            | EngineError::LedgerStateMismatch => Self::Ledger,
+            EngineError::LedgerOutcomeUnknown => Self::Unknown,
+            EngineError::OperationFailedConfirmed => Self::FailedConfirmed,
             _ => Self::Internal,
         }
     }
@@ -148,7 +174,7 @@ impl Runtime {
     }
 }
 
-/// One attempt only, even on rejection. Recompile and rebind for another intent.
+/// One turn only, even on rejection. Recompile and rebind for another intent.
 ///
 /// ```compile_fail,E0616
 /// fn bypass(session: &facet_compiler::ReadSession) {
@@ -179,6 +205,63 @@ pub(super) fn invocation(
     })
 }
 
+fn single_call(
+    bound: &str,
+    name: &str,
+    arguments: &[u8],
+    limits: &ActionLimits,
+) -> Result<ToolInvocation, RuntimeError> {
+    if name != bound {
+        return Err(RuntimeError::Tool);
+    }
+    limits.check_start()?;
+    limits.check_count(1)?;
+    if arguments.len() > limits.max_payload_bytes {
+        return Err(ActionLimit::PayloadBytes.into());
+    }
+    let Value::Object(args) =
+        fct_adapter::decode_json(arguments).map_err(|_| RuntimeError::Arguments)?
+    else {
+        return Err(RuntimeError::Arguments);
+    };
+    limits.check_payload(&serde_json::json!({"name":name,"arguments":args,"id":null}))?;
+    invocation(name.to_owned(), args, None)
+}
+
+fn guard_inputs<'a>(
+    runtime: &'a mut Runtime,
+    scope: &'a TrustedScope,
+) -> (OperationContext<'a>, &'a mut Vec<GuardDecision>) {
+    let compiled = &mut runtime.compiled;
+    let meta = &compiled.payload.metadata;
+    (
+        OperationContext {
+            scope_hash: &scope.scope_hash,
+            actor_hash: &scope.actor_hash,
+            intent_hash: &scope.intent_hash,
+            document_hash: &meta.document_hash,
+            host_profile_id: &meta.host_profile_id,
+            mode: runtime.mode,
+            policy: compiled.effective_policy.as_ref(),
+            computed_vars: Some(&compiled.computed_vars),
+        },
+        &mut compiled.guard_decisions,
+    )
+}
+
+fn acknowledge(
+    events: &mut Vec<GuardDecision>,
+    decision: &fct_engine::ExecutionGuardDecision,
+    record: impl FnOnce(&GuardDecision) -> bool,
+) -> fct_engine::EngineResult<()> {
+    let event = guard::render_decision(decision, events.len() + 1);
+    let acknowledged = record(&event);
+    events.push(event);
+    acknowledged
+        .then_some(())
+        .ok_or(EngineError::LedgerUnavailable)
+}
+
 impl ReadSession {
     pub fn execution_bytes(&self) -> Result<Vec<u8>, RuntimeError> {
         self.runtime.execution_bytes()
@@ -193,43 +276,73 @@ impl ReadSession {
         record: impl FnOnce(&GuardDecision) -> bool,
     ) -> Result<Value, RuntimeError> {
         let executor = self.executor.take().ok_or(RuntimeError::Context)?;
-        if name != self.name {
-            return Err(RuntimeError::Tool);
+        let call = single_call(&self.name, name, arguments, &self.limits)?;
+        self.dispatch(&executor, call, record)
+    }
+
+    /// One nonempty turn of calls to this read binding. Preflight the entire
+    /// turn before recording or entering any callback. No rollback on failure.
+    pub fn guarded_batch(
+        &mut self,
+        raw: &[u8],
+        mut record: impl FnMut(&GuardDecision) -> bool,
+    ) -> Result<Vec<Value>, RuntimeError> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Call {
+            id: String,
+            name: String,
+            arguments: serde_json::Map<String, Value>,
         }
+
+        let executor = self.executor.take().ok_or(RuntimeError::Context)?;
         self.limits.check_start()?;
-        self.limits.check_count(1)?;
-        if arguments.len() > self.limits.max_payload_bytes {
+        if raw.len() > self.limits.max_payload_bytes {
             return Err(ActionLimit::PayloadBytes.into());
         }
-        let Value::Object(args) =
-            fct_adapter::decode_json(arguments).map_err(|_| RuntimeError::Arguments)?
+        let Value::Array(items) =
+            fct_adapter::decode_json(raw).map_err(|_| RuntimeError::Arguments)?
         else {
             return Err(RuntimeError::Arguments);
         };
-        self.limits
-            .check_payload(&serde_json::json!({"name":name,"arguments":args,"id":null}))?;
-        let invocation = invocation(self.name.clone(), args, None)?;
-        let compiled = &mut self.runtime.compiled;
-        let meta = &compiled.payload.metadata;
-        let context = OperationContext {
-            scope_hash: &self.scope.scope_hash,
-            actor_hash: &self.scope.actor_hash,
-            intent_hash: &self.scope.intent_hash,
-            document_hash: &meta.document_hash,
-            host_profile_id: &meta.host_profile_id,
-            mode: self.runtime.mode,
-            policy: compiled.effective_policy.as_ref(),
-            computed_vars: Some(&compiled.computed_vars),
-        };
-        let events = &mut compiled.guard_decisions;
-        let result = executor.execute_read(invocation, &context, |decision| {
-            let event = guard::render_decision(decision, events.len() + 1);
-            let acknowledged = record(&event);
-            events.push(event);
-            if !acknowledged {
-                return Err(EngineError::LedgerUnavailable);
+        if items.is_empty() {
+            return Err(RuntimeError::Arguments);
+        }
+        self.limits.check_count(items.len())?;
+        self.limits.check_payload(&items)?;
+        let mut ids = std::collections::HashSet::new();
+        let mut calls = Vec::with_capacity(items.len());
+        for item in items {
+            if !item.is_object() {
+                return Err(RuntimeError::Arguments);
             }
-            Ok(())
+            let call: Call = serde_json::from_value(item).map_err(|_| RuntimeError::Arguments)?;
+            if call.name != self.name {
+                return Err(RuntimeError::Tool);
+            }
+            if call.id.trim().is_empty() || !ids.insert(call.id.clone()) {
+                return Err(RuntimeError::Arguments);
+            }
+            let call = invocation(call.name, call.arguments, Some(call.id))?;
+            executor.validate_invocation(&call)?;
+            calls.push(call);
+        }
+        calls
+            .into_iter()
+            .map(|call| self.dispatch(&executor, call, &mut record))
+            .collect()
+    }
+
+    fn dispatch(
+        &mut self,
+        executor: &ToolExecutor,
+        invocation: ToolInvocation,
+        record: impl FnOnce(&GuardDecision) -> bool,
+    ) -> Result<Value, RuntimeError> {
+        self.limits.check_start()?;
+        let (context, events) = guard_inputs(&mut self.runtime, &self.scope);
+        let result = executor.execute_read(invocation, &context, |decision| {
+            acknowledge(events, decision, record)
         })?;
         Ok(fct_engine::value_node_to_json(&result.result)?)
     }

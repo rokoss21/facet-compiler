@@ -18,7 +18,7 @@ decisions; it does not execute a model turn or invoke a tool.
 
 The review branch also exposes the Rust library `facet_compiler`. This is a
 host API, not new FACET syntax or a live provider. The [local Python wheel](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/bindings/python)
-wraps this API for one synchronous read. It is not published.
+wraps the read and tracked write APIs. It is not published.
 Run the [offline integration test](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/tests/runtime_facade_tests.rs)
 from the compiler checkout:
 
@@ -43,14 +43,33 @@ cargo test --locked --test runtime_facade_tests
    the contract before it is returned.
 4. Inspect `execution_bytes()` even on denial. An allow event is permission,
    not proof of execution. A timeout stops waiting, not necessarily the worker.
-   This session cannot dispatch mutations, process a batch or retry. Use the
-   [ledger path](conformance/offline-review.md#durable-operation-ledger)
-   for tracked effects, not a callback labelled as a read.
+   A read session cannot dispatch mutations or retry. For a complete turn
+   of reads to one registered tool, use `guarded_batch` **instead of**
+   `guarded_invoke`. The host sets `ActionLimits.max_calls_per_turn`
+   (Python: `max_reads`, default 1). A bad ID, name or argument anywhere
+   stops the turn before entry. After validation each call is separately
+   authorized in order; there is no rollback.
 
 `verify` requires an expected head and the correct context for Appendix F.
 `replay` checks an offline attempt against the head and snapshot supplied by
 the host, plus the recorded result for success. Neither dispatches tools.
 Keep the anchors independently of the untrusted artifact.
+
+## Native tracked write
+
+`Runtime::bind_keyed_write` consumes a fresh alpha.12 exec contract for
+one exposed `write` and a key-aware service. This host API uses the
+[ledger path](conformance/offline-review.md#durable-operation-ledger),
+not the optional snapshot or human approval profiles. Only accept
+single-operation turns. Provision the private ledger once. Bind its path,
+scope, budget, charge, service and dispatch cap outside the tool arguments.
+
+`WriteSession::guarded_invoke` requires a decision recorder and a separate
+trusted confirmation function. Permission, committed dispatch and a typed
+return are **not** success receipts. A confirmed absence of effect can allow
+one explicit retry against that failed attempt under the original limit.
+On uncertainty keep the charge and stop. Quiescent recovery does not call
+a handler. See the [Python examples and failure cases](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/bindings/python#track-one-write).
 
 ## The model is behind a trait
 

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -52,6 +53,227 @@ class Wheel(unittest.TestCase):
         with self.assertRaises(facet.FacetError) as error:
             call(*args, **kwargs)
         self.assertEqual(error.exception.args, (code,))
+
+    def batch(self, n=3):
+        return [{"id": str(i), "name": NAME, "arguments": {"sku": str(i)}} for i in range(n)]
+
+    def test_read_permissions_do_not_expand_without_host_opt_in(self):
+        raw = json.dumps(self.batch(2)).encode()
+        self.expect("action_limit", self.bind().guarded_batch, raw)
+        for n in (0, 33):
+            self.expect("action_limit", self.bind, max_reads=n)
+        self.assertEqual((self.calls, self.log), ([], []))
+
+    def test_batch_preflights_every_call_and_consumes_binding(self):
+        a, b = self.batch(2)
+        for bad in [[], {}, [a, a], [a, b | {"id": " "}], [a, b | {"arguments": {"sku": 5}}],
+                    [a, b | {"arguments": []}], [a, b | {"grant": True}], [a, list(b.values())]]:
+            session = self.bind(max_reads=32)
+            self.expect("invalid_arguments", session.guarded_batch, json.dumps(bad).encode())
+            self.expect("consumed", session.guarded_invoke, NAME, ARGS)
+        raw = json.dumps([a, b]).encode().replace(b'"sku": "1"', b'"sku":"X","sku":"1"')
+        self.expect("invalid_arguments", self.bind(max_reads=32).guarded_batch, raw)
+        self.expect("unavailable_tool", self.bind(max_reads=32).guarded_batch,
+                    json.dumps([a, b | {"name": "Stock.write"}]).encode())
+        self.expect("action_limit", self.bind(max_reads=32).guarded_batch, json.dumps(self.batch(33)).encode())
+        self.assertEqual((self.calls, self.log), ([], []))
+
+    def test_batch_records_each_call_before_ordered_entry(self):
+        def record(raw):
+            self.log.append(json.loads(raw))
+            return len(self.log) == len(self.calls) + 1
+
+        def lookup(raw):
+            self.calls.append(json.loads(raw))
+            return json.dumps(self.calls[-1]["sku"]).encode()
+
+        session = self.bind(max_reads=3, record=record, handler=lookup)
+        raw = json.dumps(self.batch()).encode()
+        self.assertEqual(json.loads(session.guarded_batch(raw)), ["0", "1", "2"])
+        self.assertEqual(self.log, json.loads(session.execution_bytes())["provenance"]["events"][-3:])
+        self.expect("consumed", session.guarded_batch, raw)
+
+    def test_batch_stops_on_denial_recorder_failure_and_cancellation(self):
+        raw = json.dumps(self.batch()).encode()
+        self.expect("F454", self.bind(max_reads=3, permitted=False).guarded_batch, raw)
+        self.assertEqual(self.calls, [])
+        self.log.clear()
+        # The default recorder stops acknowledging after the first callback.
+        self.expect("F455", self.bind(max_reads=32).guarded_batch, raw)
+        self.assertEqual((len(self.calls), len(self.log)), (1, 2))
+
+        def stop(raw):
+            self.calls.append(json.loads(raw))
+            cancel.cancel()
+            return b'"late"'
+
+        session = self.bind(max_reads=3, handler=stop, record=lambda raw: True)
+        cancel = session.cancellation
+        self.expect("cancelled", session.guarded_batch, raw)
+        self.assertEqual(self.calls, [{"sku": "0"}, {"sku": "0"}])
+
+    def setup_store(self):
+        self.path.write_text(SOURCE.read_text().replace("lookup", "reserve").replace('"read"', '"write"'))
+        self.name = "Stock.reserve"
+        self.store = self.dir / "ledger.db"
+        self.settings = {"scope_hash": SCOPE["scope_hash"], "budget": 10}
+        facet.create_ledger(self.store, **self.settings)
+
+    def write(self, *, permitted=True, mode="exec", handler=None, **overrides):
+        self.inputs.write_text(json.dumps({"permitted": permitted}))
+        self.contract = facet.compile(self.path, runtime_input=self.inputs, mode=mode)
+
+        def reserve(raw, key):
+            self.calls.append((json.loads(raw), key))
+            return b'"reserved"'
+
+        options = dict(**SCOPE, ledger=self.store, budget=10, charge=7, service="warehouse",
+                       record=lambda raw: self.log.append(json.loads(raw)) is None,
+                       confirm=lambda key, attempt: "succeeded")
+        return self.contract.bind_keyed_write(self.name, handler or reserve, **(options | overrides))
+
+    def history(self, key):
+        return json.loads(facet.ledger_attempts(self.store, operation_id=key, **self.settings))
+
+    def test_write_no_alternate_dispatch_and_no_entry_on_rejection(self):
+        self.setup_store()
+        self.expect("F801", self.write, mode="pure")
+        self.expect("unavailable_tool", facet.compile(SOURCE, mode="exec").bind_keyed_write,
+                    NAME, self.lookup, **SCOPE, ledger=self.store, budget=10, charge=7,
+                    service="warehouse", record=self.record, confirm=self.record)
+
+        async def async_receipt(key, attempt):
+            return "succeeded"
+
+        with self.assertRaises(TypeError):
+            self.write(confirm=async_receipt)
+        session = self.write(permitted=False)
+        for attr in ("handler", "executor", "confirm", "execute", "guarded_batch"):
+            self.assertFalse(hasattr(session, attr))
+        self.expect("F454", session.guarded_invoke, self.name, ARGS)
+        self.expect("consumed", session.guarded_invoke, self.name, ARGS)
+        self.assertEqual(json.loads(session.execution_bytes())["provenance"]["events"][-1],
+                         self.log[-1])
+        self.expect("F455", self.write(record=lambda raw: 1).guarded_invoke, self.name, ARGS)
+        self.expect("unavailable_tool", self.write().guarded_invoke, NAME, ARGS)
+        for bad in (b'{"sku":"X","sku":"A"}', b'{"sku":1}', b'{"sku":"X","retry_of":1}'):
+            self.expect("invalid_arguments", self.write().guarded_invoke, self.name, bad)
+        self.expect("insufficient_budget", self.write(charge=11).guarded_invoke, self.name, ARGS)
+        self.expect("ledger_unavailable", self.write(ledger=self.dir / "missing").guarded_invoke,
+                    self.name, ARGS)
+        self.assertFalse((self.dir / "missing").exists())
+        self.assertEqual(self.calls, [])
+
+    def test_only_confirmed_failure_allows_explicit_same_key_retry(self):
+        self.setup_store()
+        receipts = []
+
+        def confirm(key, attempt):
+            receipts.append((key, attempt))
+            return "failed_confirmed" if len(receipts) == 1 else "succeeded"
+
+        def attempt(**kwargs):
+            return self.write(max_calls=2, confirm=confirm, **kwargs).guarded_invoke
+
+        self.expect("failed_confirmed", attempt(), self.name, ARGS)
+        key, previous = receipts[0]
+        self.expect("duplicate_operation", attempt(), self.name, ARGS)
+        self.expect("retry_rejected", attempt(retry_of=previous + 1), self.name, ARGS)
+        self.expect("operation_conflict", attempt(retry_of=previous), self.name, b'{"sku":"Y"}')
+        self.expect("operation_conflict", attempt(retry_of=previous, service="other"), self.name, ARGS)
+        self.expect("F454", attempt(retry_of=previous, permitted=False), self.name, ARGS)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(attempt(retry_of=previous)(self.name, ARGS), b'"reserved"')
+        self.expect("retry_rejected", attempt(retry_of=previous), self.name, ARGS)
+        self.assertEqual(self.calls, [({"sku": "A1"}, key)] * 2)
+        self.assertEqual(receipts[1][0], key)
+        self.assertGreater(receipts[1][1], previous)
+        states = [a["states"][-1] for a in self.history(key)]
+        self.assertEqual(states, ["failed_confirmed", "denied", "succeeded"])
+        self.expect("insufficient_budget", attempt(intent_hash="sha256:" + "4" * 64), self.name, ARGS)
+
+    def test_no_retry_by_default_even_after_confirmed_failure(self):
+        self.setup_store()
+        self.expect("failed_confirmed", self.write(confirm=lambda *_: "failed_confirmed").guarded_invoke,
+                    self.name, ARGS)
+        previous = self.history(self.calls[0][1])[0]["id"]
+        self.expect("retry_rejected", self.write(retry_of=previous).guarded_invoke, self.name, ARGS)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_lost_receipt_invalid_result_and_handler_exception_hold_claim(self):
+        self.setup_store()
+
+        def lost(*args):
+            raise RuntimeError("private")
+
+        for i, failure in enumerate(("receipt", "handler", "invalid", "ambiguous", "oversize"), 4):
+            def dispatch(raw, key):
+                self.calls.append(key)
+                if failure == "handler":
+                    lost()
+                if failure == "oversize":
+                    return b'"' + b'x' * (1 << 18) + b'"'
+                return b'42' if failure == "invalid" else b'"typed"'
+
+            options = dict(handler=dispatch, max_calls=2, charge=2,
+                           intent_hash="sha256:" + str(i) * 64)
+            if failure in ("receipt", "ambiguous"):
+                options["confirm"] = lost if failure == "receipt" else lambda *_: True
+            self.expect("outcome_unknown", self.write(**options).guarded_invoke, self.name, ARGS)
+            row, = self.history(self.calls[-1])
+            self.assertEqual(row["states"][-1], "unknown")
+            self.expect("retry_rejected", self.write(**options, retry_of=row["id"]).guarded_invoke,
+                        self.name, ARGS)
+        self.expect("insufficient_budget", self.write().guarded_invoke, self.name, ARGS)
+        self.assertEqual(len(self.calls), 5)
+
+    def test_cancellation_before_and_after_write_entry(self):
+        self.setup_store()
+        session = self.write(record=lambda raw: token.cancel() is None)
+        token = session.cancellation
+        self.expect("cancelled", session.guarded_invoke, self.name, ARGS)
+        self.assertEqual(self.calls, [])
+
+        def cancel(raw, key):
+            self.calls.append(key)
+            token.cancel()
+            return b'"late"'
+
+        session = self.write(handler=cancel)
+        token = session.cancellation
+        self.expect("outcome_unknown", session.guarded_invoke, self.name, ARGS)
+        self.assertEqual([a["states"][-1] for a in self.history(self.calls[0])],
+                         ["cancelled", "unknown"])
+        self.expect("duplicate_operation", self.write().guarded_invoke, self.name, ARGS)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_recover_exited_worker_never_redispatches(self):
+        self.setup_store()
+        script = """
+import facet_runtime as facet, json, os, sys
+def crash(raw, key):
+    print(key, flush=True)
+    os._exit(77)
+contract = facet.compile(sys.argv[1], mode="exec")
+session = contract.bind_keyed_write("Stock.reserve", crash, **json.loads(sys.argv[3]),
+    ledger=sys.argv[2], service="warehouse", budget=10, charge=7, max_calls=2,
+    record=lambda raw: True, confirm=lambda *_: "succeeded")
+session.guarded_invoke("Stock.reserve", b'{"sku":"A1"}')
+"""
+        child = subprocess.run([sys.executable, "-I", "-c", script, self.path, self.store,
+                                json.dumps(SCOPE)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(child.returncode, 77, child.stderr)
+        key = child.stdout.strip()
+        self.assertEqual(self.history(key)[0]["states"][-1], "dispatching")
+        for count in (1, 0):
+            self.assertEqual(facet.recover_quiescent(self.store, **self.settings), count)
+        row, = self.history(key)
+        self.assertEqual(row["states"][-1], "unknown")
+        self.expect("ledger_unavailable", facet.create_ledger, self.store, **self.settings)
+        self.expect("duplicate_operation", self.write(max_calls=2).guarded_invoke, self.name, ARGS)
+        self.expect("retry_rejected", self.write(max_calls=2, retry_of=row["id"]).guarded_invoke,
+                    self.name, ARGS)
+        self.assertEqual(self.calls, [])
 
     def test_installed_distribution(self):
         self.assertNotEqual(sys.prefix, sys.base_prefix)

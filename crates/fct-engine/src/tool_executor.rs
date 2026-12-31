@@ -296,7 +296,7 @@ impl ToolExecutor {
             tool_name,
             Handler::Bounded(std::sync::Arc::new(bounds::BoundedHandler::new(
                 limits,
-                Box::new(handler),
+                Box::new(move |call, _| handler(call)),
             ))),
         )
     }
@@ -318,6 +318,23 @@ impl ToolExecutor {
 
         self.handlers.insert(tool_name, handler);
         Ok(())
+    }
+
+    /// Use the same worker limits for tracked calls, keeping the operation
+    /// key separate from the invocation and any provider correlation ID.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn register_bounded_downstream(
+        &mut self,
+        name: String,
+        downstream: Downstream,
+        limits: ActionLimits,
+        handler: impl Fn(&ToolInvocation, Option<&str>) -> EngineResult<ValueNode>
+            + Send
+            + Sync
+            + 'static,
+    ) -> EngineResult<()> {
+        let worker = std::sync::Arc::new(bounds::BoundedHandler::new(limits, Box::new(handler)));
+        self.register_downstream(name, downstream, move |call, key| worker.invoke(call, key))
     }
 
     /// Durable-only registration. The optional key is separate from provider correlation.
@@ -858,7 +875,7 @@ impl AuthorizedCall<'_> {
         let result = match handler {
             Handler::Plain(call) => call(&invocation),
             #[cfg(not(target_family = "wasm"))]
-            Handler::Bounded(call) => Ok(call.invoke(&invocation)?),
+            Handler::Bounded(call) => Ok(call.invoke(&invocation, None)?),
             #[cfg(not(target_family = "wasm"))]
             Handler::Durable(config, call) => {
                 let key = _key.ok_or(EngineError::InvalidOperationContext)?;

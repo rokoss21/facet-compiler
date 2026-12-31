@@ -385,15 +385,20 @@ permits. Recording an ALLOW is necessary but not evidence of entry.
 | `execute`, `execute_batch` | Compatibility stubs return F455, even for registered handlers. |
 | `execute_with_guard`, `execute_recorded` | Immediate call with trusted host policy. No tenant authentication, ledger or retry protection. |
 | `execute_operation`, `execute_read` | Check the §13.7 host commitments. Reads require a registered read effect; only the former claims a logical operation. |
-| `register_downstream` | Ledger only. Immediate and in-memory paths reject the registration before recording an ALLOW or consuming a claim. |
+| `register_downstream`, `register_bounded_downstream` | Ledger only. Immediate and in-memory paths reject the registration before recording an ALLOW or consuming a claim. |
 | `GuardedTool`, `execute_guarded_turn` | Isolated registration, revocable binding and durable reservation (below). |
+| Rust and Python read sessions | One turn per binding, preflight before any call, decision per read. Python defaults to one read. |
+| Rust and Python keyed write sessions | One call, private ledger-only executor, explicit confirmation and no automatic retry. Not the optional snapshot profile. |
 | CLI `agent` / `test` | Recorded or mock handlers only. No authority from the recording. |
 
 Run `cargo test -p fct-engine --doc` for API privacy and single-use checks,
 then `cargo test --test operation_retry_tests --test agent_loop_tests --test guard_defaults_tests --test guarded_dispatch_tests --test test_runner_tests`.
 Host commitments are checked for well-formedness, not authenticated by Rust.
-The independent Python Core is not a dispatch SDK. These tests do not cover
-a Python wrapper or an MCP gateway.
+Check the [native sessions](../19-agent-loop.md#native-read-session) with
+`cargo test --test runtime_facade_tests` and the installed review wheel with
+`bash bindings/python/check-wheel.sh` (see [setup](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/bindings/python)).
+The independent Python Core is not a dispatch SDK. An MCP gateway needs
+its own transport and handler-entry tests.
 
 ### Binding an isolated handler
 

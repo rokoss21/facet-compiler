@@ -1,5 +1,5 @@
 //! Native host limits. These are not part of the FACET wire format.
-use super::{value_node_map_to_json, value_node_to_json, ToolHandler, ToolInvocation};
+use super::{value_node_map_to_json, value_node_to_json, DurableHandler, ToolInvocation};
 use crate::{ActionLimit, EngineError, EngineResult};
 use fct_ast::ValueNode;
 use serde::Serialize;
@@ -109,7 +109,7 @@ pub(super) fn check_calls<'a>(
 
 pub(super) struct BoundedHandler {
     limits: ActionLimits,
-    handler: ToolHandler,
+    handler: DurableHandler,
     busy: AtomicBool,
 }
 
@@ -121,7 +121,7 @@ impl Drop for Lease {
 }
 
 impl BoundedHandler {
-    pub(super) fn new(limits: ActionLimits, handler: ToolHandler) -> Self {
+    pub(super) fn new(limits: ActionLimits, handler: DurableHandler) -> Self {
         Self {
             limits,
             handler,
@@ -133,7 +133,11 @@ impl BoundedHandler {
         self.busy.load(Ordering::Acquire)
     }
 
-    pub(super) fn invoke(self: &Arc<Self>, invocation: &ToolInvocation) -> EngineResult<ValueNode> {
+    pub(super) fn invoke(
+        self: &Arc<Self>,
+        invocation: &ToolInvocation,
+        key: Option<&str>,
+    ) -> EngineResult<ValueNode> {
         let start = Instant::now();
         self.limits.check_start()?;
         if self.busy.swap(true, Ordering::AcqRel) {
@@ -142,13 +146,14 @@ impl BoundedHandler {
         // The worker owns the slot, even after the caller stops waiting.
         let lease = Lease(self.clone());
         let request = invocation.clone();
+        let key = key.map(str::to_owned);
         let failed = || EngineError::HandlerFailed {
             name: invocation.tool_name.clone(),
         };
         let (send, receive) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .spawn(move || {
-                let result = lease.0.call(&request, start);
+                let result = lease.0.call(&request, start, key.as_deref());
                 drop(lease);
                 let _ = send.send(result);
             })
@@ -167,9 +172,14 @@ impl BoundedHandler {
         }
     }
 
-    fn call(&self, invocation: &ToolInvocation, start: Instant) -> EngineResult<ValueNode> {
+    fn call(
+        &self,
+        invocation: &ToolInvocation,
+        start: Instant,
+        key: Option<&str>,
+    ) -> EngineResult<ValueNode> {
         self.limits.check_wait(start.elapsed())?;
-        let value = (self.handler)(invocation).map_err(|_| EngineError::HandlerFailed {
+        let value = (self.handler)(invocation, key).map_err(|_| EngineError::HandlerFailed {
             name: invocation.tool_name.clone(),
         })?;
         let json = value_node_to_json(&value).map_err(|_| EngineError::HandlerFailed {

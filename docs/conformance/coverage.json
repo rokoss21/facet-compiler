@@ -989,6 +989,7 @@
   },
   "ad801794c2692885": {
     "tests": [
+      "runtime_facade_tests::tracked_write_reopens_the_store_and_retries_only_a_confirmed_failure",
       "operation_retry_tests::rfc_0011_restarts_query_or_stop_and_retry_only_confirmed_failures",
       "operation_retry_tests::retry_rejects_binding_changes_stale_evidence_and_limit_escalation",
       "operation_retry_tests::racing_retries_consume_a_failed_predecessor_only_once_even_if_successor_fails"
@@ -2130,6 +2131,7 @@
   },
   "38c31ada71e5e6ae": {
     "tests": [
+      "runtime_facade_tests::read_batch_preflights_limits_and_schema_before_any_entry",
       "evidence_tests::preview_mocks_validate_returns_without_fabricating_arguments",
       "constrained_interface_tests::valid_args_dispatched_once",
       "agent_loop_tests::preview_preflights_the_whole_turn_and_checks_the_return_before_continuation",

@@ -10,6 +10,7 @@ use pyo3::{
     types::{PyBool, PyBytes},
 };
 use std::path::PathBuf;
+mod tracked;
 
 create_exception!(facet_runtime, FacetError, PyException);
 
@@ -26,6 +27,13 @@ fn diagnostic(error: RuntimeError) -> PyErr {
         RuntimeError::Limit(ActionLimit::Cancelled) => "cancelled",
         RuntimeError::Limit(_) => "action_limit",
         RuntimeError::Handler => "handler_failed",
+        RuntimeError::Duplicate => "duplicate_operation",
+        RuntimeError::Conflict => "operation_conflict",
+        RuntimeError::Retry => "retry_rejected",
+        RuntimeError::Budget => "insufficient_budget",
+        RuntimeError::Ledger => "ledger_unavailable",
+        RuntimeError::Unknown => "outcome_unknown",
+        RuntimeError::FailedConfirmed => "failed_confirmed",
         RuntimeError::Evidence => "invalid_evidence",
         RuntimeError::Internal => "internal",
     };
@@ -63,6 +71,59 @@ fn consumed() -> PyErr {
     FacetError::new_err("consumed")
 }
 
+fn synchronous(callbacks: &[&Bound<'_, PyAny>]) -> PyResult<()> {
+    let inspect = callbacks[0].py().import("inspect")?;
+    for callback in callbacks {
+        if !callback.is_callable() {
+            return Err(PyTypeError::new_err("expected synchronous callbacks"));
+        }
+        for test in [
+            "iscoroutinefunction",
+            "isasyncgenfunction",
+            "isgeneratorfunction",
+        ] {
+            if inspect.call_method1(test, (callback,))?.is_truthy()?
+                || inspect
+                    .call_method1(test, (callback.getattr("__call__")?,))?
+                    .is_truthy()?
+            {
+                return Err(PyTypeError::new_err("expected synchronous callbacks"));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn invoke(
+    handler: &Py<PyAny>,
+    stopped: &Cancellation,
+    args: serde_json::Value,
+    key: Option<&str>,
+) -> Result<serde_json::Value, RuntimeError> {
+    let bytes = serde_json::to_vec(&args).map_err(|_| RuntimeError::Handler)?;
+    Python::try_attach(|py| {
+        if stopped.is_cancelled() {
+            return Err(RuntimeError::Handler);
+        }
+        let data = PyBytes::new(py, &bytes);
+        let returned = match key {
+            Some(id) => handler.call1(py, (data, id)),
+            None => handler.call1(py, (data,)),
+        }
+        .map_err(|_| RuntimeError::Handler)?;
+        let raw = returned
+            .bind(py)
+            .cast::<PyBytes>()
+            .map_err(|_| RuntimeError::Handler)?;
+        if raw.as_bytes().len() > ActionLimits::default().max_result_bytes {
+            return Err(RuntimeError::Handler);
+        }
+        fct_adapter::decode_json(raw.as_bytes()).map_err(|_| RuntimeError::Handler)
+    })
+    .ok_or(RuntimeError::Handler)?
+}
+
 #[pymethods]
 impl Contract {
     fn request_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
@@ -85,8 +146,61 @@ impl Contract {
         Ok(PyBytes::new(py, &bytes))
     }
 
+    /// One keyed write. Only the host may select the service, store or retry.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(name, handler, *, record, confirm, scope_hash, actor_hash, intent_hash, ledger, service, budget, charge, max_calls=1, retry_of=None))]
+    fn bind_keyed_write(
+        &mut self,
+        name: &str,
+        handler: &Bound<'_, PyAny>,
+        record: &Bound<'_, PyAny>,
+        confirm: &Bound<'_, PyAny>,
+        scope_hash: String,
+        actor_hash: String,
+        intent_hash: String,
+        ledger: PathBuf,
+        service: String,
+        budget: i64,
+        charge: i64,
+        max_calls: u32,
+        retry_of: Option<i64>,
+    ) -> PyResult<tracked::Session> {
+        synchronous(&[handler, record, confirm])?;
+        let handler = handler.clone().unbind();
+        let limits = ActionLimits::default();
+        let cancel = limits.cancellation.clone();
+        let stopped = cancel.clone();
+        let scope = TrustedScope {
+            scope_hash,
+            actor_hash,
+            intent_hash,
+        };
+        let options = facet_compiler::WriteOptions {
+            path: ledger,
+            budget,
+            charge,
+            service,
+            max_calls,
+            retry_of,
+        };
+        let session = self
+            .0
+            .take()
+            .ok_or_else(consumed)?
+            .bind_keyed_write(name, scope, options, limits, move |args, key| {
+                invoke(&handler, &stopped, args, Some(key))
+            })
+            .map_err(diagnostic)?;
+        Ok(tracked::Session {
+            session,
+            cancel,
+            callbacks: Some((record.clone().unbind(), confirm.clone().unbind())),
+        })
+    }
+
     /// The trusted host binds an observational function and a decision recorder once.
-    #[pyo3(signature=(name, handler, *, record, scope_hash, actor_hash, intent_hash))]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(name, handler, *, record, scope_hash, actor_hash, intent_hash, max_reads=1))]
     fn bind_read(
         &mut self,
         name: &str,
@@ -95,28 +209,15 @@ impl Contract {
         scope_hash: String,
         actor_hash: String,
         intent_hash: String,
+        max_reads: usize,
     ) -> PyResult<Session> {
-        let inspect = handler.py().import("inspect")?;
-        for callback in [handler, record] {
-            if !callback.is_callable() {
-                return Err(PyTypeError::new_err("expected synchronous callbacks"));
-            }
-            for test in [
-                "iscoroutinefunction",
-                "isasyncgenfunction",
-                "isgeneratorfunction",
-            ] {
-                if inspect.call_method1(test, (callback,))?.is_truthy()?
-                    || inspect
-                        .call_method1(test, (callback.getattr("__call__")?,))?
-                        .is_truthy()?
-                {
-                    return Err(PyTypeError::new_err("expected synchronous callbacks"));
-                }
-            }
-        }
+        synchronous(&[handler, record])?;
         let handler = handler.clone().unbind();
-        let limits = ActionLimits::default();
+        let mut limits = ActionLimits::default();
+        if !(1..=limits.max_calls_per_turn).contains(&max_reads) {
+            return Err(diagnostic(RuntimeError::Limit(ActionLimit::CallsPerTurn)));
+        }
+        limits.max_calls_per_turn = max_reads;
         let cancel = limits.cancellation.clone();
         let stopped = cancel.clone();
         let scope = TrustedScope {
@@ -129,21 +230,7 @@ impl Contract {
             .take()
             .ok_or_else(consumed)?
             .bind_read(name, scope, limits, move |args| {
-                let bytes = serde_json::to_vec(&args).map_err(|_| RuntimeError::Handler)?;
-                Python::try_attach(|py| {
-                    if stopped.is_cancelled() {
-                        return Err(RuntimeError::Handler);
-                    }
-                    let returned = handler
-                        .call1(py, (PyBytes::new(py, &bytes),))
-                        .map_err(|_| RuntimeError::Handler)?;
-                    let raw = returned
-                        .bind(py)
-                        .cast::<PyBytes>()
-                        .map_err(|_| RuntimeError::Handler)?;
-                    fct_adapter::decode_json(raw.as_bytes()).map_err(|_| RuntimeError::Handler)
-                })
-                .ok_or(RuntimeError::Handler)?
+                invoke(&handler, &stopped, args, None)
             })
             .map_err(diagnostic)?;
         Ok(Session {
@@ -184,6 +271,22 @@ impl Session {
         Ok(PyBytes::new(py, &bytes))
     }
 
+    fn guarded_batch<'py>(
+        &mut self,
+        py: Python<'py>,
+        raw: &Bound<'py, PyBytes>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let record = self.record.take().ok_or_else(consumed)?;
+        let bytes = raw.as_bytes();
+        let results = py
+            .detach(|| {
+                self.session
+                    .guarded_batch(bytes, |event| acknowledge(&record, event))
+            })
+            .map_err(diagnostic)?;
+        encode(py, &serde_json::Value::Array(results))
+    }
+
     /// Raw bytes preserve duplicate keys until Rust validates the complete object.
     fn guarded_invoke<'py>(
         &mut self,
@@ -196,21 +299,24 @@ impl Session {
         // The bounded native worker must be able to acquire Python while we wait.
         let result = py
             .detach(|| {
-                self.session.guarded_invoke(name, arguments, |event| {
-                    let Ok(bytes) = serde_json::to_vec(event) else {
-                        return false;
-                    };
-                    Python::try_attach(|py| {
-                        record
-                            .call1(py, (PyBytes::new(py, &bytes),))
-                            .is_ok_and(|ack| ack.bind(py).is(PyBool::new(py, true)))
-                    })
-                    .unwrap_or(false)
-                })
+                self.session
+                    .guarded_invoke(name, arguments, |event| acknowledge(&record, event))
             })
             .map_err(diagnostic)?;
         encode(py, &result)
     }
+}
+
+fn acknowledge(record: &Py<PyAny>, event: &facet_compiler::GuardDecision) -> bool {
+    let Ok(bytes) = serde_json::to_vec(event) else {
+        return false;
+    };
+    Python::try_attach(|py| {
+        record
+            .call1(py, (PyBytes::new(py, &bytes),))
+            .is_ok_and(|ack| ack.bind(py).is(PyBool::new(py, true)))
+    })
+    .unwrap_or(false)
 }
 
 fn encode<'py>(py: Python<'py>, value: &serde_json::Value) -> PyResult<Bound<'py, PyBytes>> {
@@ -259,6 +365,7 @@ fn facet_runtime(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Contract>()?;
     m.add_class::<Session>()?;
     m.add_class::<Stop>()?;
+    tracked::register(m)?;
     m.add_function(wrap_pyfunction!(compile, m)?)?;
     m.add_function(wrap_pyfunction!(verify, m)?)?;
     m.add_function(wrap_pyfunction!(replay, m)?)?;
