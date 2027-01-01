@@ -7,6 +7,7 @@ use fct_engine::{
 use fct_render::GuardDecision;
 use serde_json::Value;
 use std::path::Path;
+mod schema;
 mod tracked;
 pub use tracked::{WriteOptions, WriteSession};
 
@@ -39,6 +40,8 @@ pub enum RuntimeError {
     Context,
     #[error("expected a matching, exposed tool in the current preview")]
     Tool,
+    #[error("unsupported or mismatched tool schema")]
+    Schema,
     #[error("invalid arguments")]
     Arguments,
     #[error("invalid tool result")]

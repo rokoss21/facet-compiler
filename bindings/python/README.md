@@ -63,7 +63,64 @@ returns `"available"` after a single entry. No model or remote tool is involved.
 This is not process isolation. A host that retains a function can call it
 outside the wrapper. The host must bound and trust the recorder and confirmation
 functions. They run synchronously, outside the worker timeout. No async
-callbacks, provider transport or schema conversion are provided.
+callbacks, provider transport or generation of FACET source are provided.
+
+## Check a tool schema before binding
+
+Have a Pydantic v2 model or an existing JSON Schema? Check it against a
+**specific exposed tool** in a compiled alpha.12 contract. Run this from
+the compiler checkout with the local wheel and your own Pydantic v2.
+For an existing JSON Schema, pass the original bytes instead of exporting a
+model. The wheel does not depend on Pydantic.
+
+```python
+import json
+from pydantic import BaseModel
+import facet_runtime as facet
+
+
+class Lookup(BaseModel, extra="forbid"):
+    sku: str
+
+
+contract = facet.compile("examples/agent/stock-read.facet")
+schema = Lookup.model_json_schema(mode="validation")
+report = json.loads(contract.verify_tool_schema(
+    "Stock.lookup", json.dumps(schema).encode(), output_schema=b'{"type":"string"}'
+))
+assert report["output_checked"]
+print(report["descriptor"]["name"], report["schema_hash"])
+```
+
+The check returns JSON bytes. `descriptor` and `schema_hash` come from the
+compiler, **not** from the export. The §13.7 digest covers the tool name,
+effect, profile, edition and both schemas. Omit `output_schema` to check only
+arguments: the digest still covers both sides but `output_checked` is false.
+Use the same contract for binding. Verification does not consume it, register
+a callback, authorize a call or change the execution record.
+
+This is a narrow host profile, not a general JSON Schema equivalence test:
+
+- Match the closed argument object and nested structs exactly, including
+  `additionalProperties: false`, every required field in declaration order
+  and explicit null branches. A nullable field is not an omitted field.
+  Typed maps use a schema for `additionalProperties`. Arrays use `items`.
+- Primitive types, bounds, patterns, enum values and array lengths must match
+  the compiled Appendix D schema. Preserve enum and union order. Pydantic
+  `anyOf` may match `oneOf` only because §13.5 already requires disjoint
+  JSON kinds. Only string `title` and `description` annotations are ignored.
+- Local `#/$defs/Identifier` references may point directly to concrete root
+  definitions. All definitions must be used. No remote, recursive or chained
+  references, defaults, format hints or extra validation keywords.
+- The strict JSON decoder rejects duplicate keys and oversized inputs
+  (1 MiB per schema, nesting limit 32). Malformed, unsupported or mismatched
+  schemas raise `FacetError("invalid_schema")`. A hidden, unknown or
+  wrong-edition tool raises `FacetError("unavailable_tool")`. Stop before
+  binding on either error.
+
+Only the exported schema is checked. Python coercions, custom validators
+and callback behavior are not inferred. Keep runtime checks on the original
+arguments and results: JSON Schema alone cannot enforce FTS numeric token kinds.
 
 ## Read a whole turn
 

@@ -98,6 +98,7 @@ form above remains valid.
 | Trace a value to its source before and after overrides | [Inspect the syntax tree and merged blocks](./docs/06-cli.md#inspect) |
 | Test contracts without a provider | [Isolated tests](./docs/09-testing.md) and [example suite](./examples/spec/08_test_suite.facet) |
 | Run guarded Python reads or a ledger-backed write without a model | [Local wheel and example](./bindings/python/README.md) (review only, not on PyPI) |
+| Check an exported Pydantic v2 or JSON Schema against a compiled tool | [Verify the input and optional result schema](./bindings/python/README.md#check-a-tool-schema-before-binding) before binding a handler |
 | Embed the review compiler and guard tool calls in Rust | [Native host API](./docs/19-agent-loop.md#native-read-session) |
 | Replay a recorded conversation | [Agent loop](./docs/19-agent-loop.md) and [adapter compatibility matrix](./docs/20-adapters.md#adapter-compatibility) |
 | Test model requests without API keys | [Loopback HTTP tests](./docs/20-adapters.md#optional-native-http-transport) and [initial request retries](./docs/20-adapters.md#retrying-the-initial-request) (Rust review feature) |

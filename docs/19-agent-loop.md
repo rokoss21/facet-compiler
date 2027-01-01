@@ -19,6 +19,14 @@ decisions; it does not execute a model turn or invoke a tool.
 The review branch also exposes the Rust library `facet_compiler`. This is a
 host API, not new FACET syntax or a live provider. The [local Python wheel](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/bindings/python)
 wraps the read and tracked write APIs. It is not published.
+
+Before binding, `Runtime::verify_tool_schema(name, input_bytes, optional_output_bytes)`
+compares an export against the closed schemas of an exposed alpha.12 tool.
+The [Python preflight example](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/bindings/python#check-a-tool-schema-before-binding)
+shows the supported subset. The returned §13.7 hash identifies the compiled
+descriptor, not the export. This optional host check neither grants permission
+nor replaces §13.5 argument and result validation.
+
 Run the [offline integration test](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/tests/runtime_facade_tests.rs)
 from the compiler checkout:
 

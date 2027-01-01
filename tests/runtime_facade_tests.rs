@@ -41,6 +41,52 @@ fn runtime(dir: &Path, source: &str, mode: ExecutionMode) -> Runtime {
     .unwrap()
 }
 
+#[test]
+fn schema_preflight_returns_the_compiler_descriptor_without_authority() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = runtime(dir.path(), SOURCE, ExecutionMode::Pure);
+    let schema = br#"{"type":"object","properties":{"sku":{"type":"string","title":"SKU"}},"required":["sku"],"additionalProperties":false}"#;
+    let before = rt.execution_bytes().unwrap();
+    let checked = rt
+        .verify_tool_schema(NAME, schema, Some(br#"{"type":"string"}"#))
+        .unwrap();
+    let report: Value = serde_json::from_slice(&checked).unwrap();
+    let descriptor = json!({
+        "profile":"facet.tool-contract/1", "facet_version":fct_ast::PREVIEW_VERSION,
+        "name":NAME, "effect":"read",
+        "input_schema":{"type":"object","properties":{"sku":{"type":"string"}},
+                        "required":["sku"],"additionalProperties":false},
+        "output_schema":{"type":"string"}
+    });
+    let hash = Sha256::digest(serde_json_canonicalizer::to_vec(&descriptor).unwrap());
+    assert_eq!(report["descriptor"], descriptor);
+    assert_eq!(report["schema_hash"], format!("sha256:{hash:x}"));
+    assert_eq!(report["output_checked"], true);
+    let input_only: Value =
+        serde_json::from_slice(&rt.verify_tool_schema(NAME, schema, None).unwrap()).unwrap();
+    assert_eq!(input_only["schema_hash"], report["schema_hash"]);
+    assert_eq!(input_only["output_checked"], false);
+    assert_eq!(rt.execution_bytes().unwrap(), before);
+    assert_eq!(
+        rt.verify_tool_schema(NAME, schema, Some(br#"{"type":"integer"}"#)),
+        Err(RuntimeError::Schema)
+    );
+    assert_eq!(
+        rt.verify_tool_schema("Stock.hidden", schema, None),
+        Err(RuntimeError::Tool)
+    );
+    for source in [
+        SOURCE.replace("tool_expose", "tool_call"),
+        SOURCE.replace(fct_ast::PREVIEW_VERSION, "2.2.0-alpha.11"),
+    ] {
+        let hidden = runtime(dir.path(), &source, ExecutionMode::Pure);
+        assert_eq!(
+            hidden.verify_tool_schema(NAME, schema, None),
+            Err(RuntimeError::Tool)
+        );
+    }
+}
+
 fn cli(dir: &Path, args: &[&str], ok: bool) -> Vec<u8> {
     let out = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
         .current_dir(dir)

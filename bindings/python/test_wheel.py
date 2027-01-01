@@ -57,6 +57,95 @@ class Wheel(unittest.TestCase):
     def batch(self, n=3):
         return [{"id": str(i), "name": NAME, "arguments": {"sku": str(i)}} for i in range(n)]
 
+    def test_pydantic_export_matches_the_compiled_descriptor(self):
+        # Frozen validation schema so the offline wheel job needs no Pydantic.
+        schema = {
+            "$defs": {
+                "Item": {
+                    "additionalProperties": False,
+                    "properties": {
+                        "sku": {"pattern": "^[A-Z]+$", "title": "Sku", "type": "string"},
+                        "units": {"maximum": 8, "minimum": 1, "title": "Units", "type": "integer"},
+                    },
+                    "required": ["sku", "units"], "title": "Item", "type": "object",
+                },
+                "Lane": {"enum": ["normal", "rush"], "title": "Lane", "type": "string"},
+            },
+            "additionalProperties": False,
+            "properties": {
+                "items": {"items": {"$ref": "#/$defs/Item"}, "title": "Items", "type": "array"},
+                "lane": {"anyOf": [{"$ref": "#/$defs/Lane"}, {"type": "null"}]},
+                "tags": {"additionalProperties": {"type": "integer"}, "title": "Tags", "type": "object"},
+                "title": {"anyOf": [{"type": "string"}, {"type": "integer"}], "title": "Title"},
+            },
+            "required": ["items", "lane", "tags", "title"], "title": "Order", "type": "object",
+        }
+        params = ('items: list<struct {sku: string<pattern="^[A-Z]+$">, units: int<min=1,max=8>}>, '
+                  'lane: string<enum=["normal","rush"]> | null, tags: map<string,int>, title: string | int')
+        self.path.write_text(SOURCE.read_text().replace("sku: string", params))
+        contract = facet.compile(self.path)
+        verify = contract.verify_tool_schema
+        raw = json.dumps(schema).encode()
+        report = json.loads(verify(NAME, raw, output_schema=b'{"type":"string"}'))
+        self.assertTrue(report["output_checked"])
+        descriptor = report["descriptor"]
+        canonical = json.dumps(descriptor, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(report["schema_hash"], "sha256:" + hashlib.sha256(canonical).hexdigest())
+        compiled = descriptor["input_schema"]
+        self.assertEqual(compiled["properties"]["lane"]["oneOf"], [
+            {"type": "string", "enum": ["normal", "rush"]}, {"type": "null"}])
+        self.assertEqual(json.loads(verify(NAME, json.dumps(compiled).encode()))["descriptor"], descriptor)
+
+        for path, replacement in [
+            ("required", ["items", "tags", "title"]),
+            ("required", ["items", "lane", "tags", "tags"]),
+            ("additionalProperties", True),
+            ("$defs.Item.additionalProperties", True),
+            ("$defs.Item.properties.extra", {"type": "string"}),
+            ("$defs.Item.properties.units.minimum", 0),
+            ("$defs.Item.properties.units.exclusiveMaximum", 10),
+            ("$defs.Item.properties.sku.pattern", ".*"),
+            ("$defs.Item.properties.sku.format", "email"),
+            ("$defs.Item.properties.sku", {"$ref": "#/$defs/Item"}),
+            ("$defs.Lane.enum", ["normal"]),
+            ("$defs.Lane", {"$ref": "#/$defs/Lane"}),
+            ("$defs.Unused", {"$ref": "https://invalid.example/secret"}),
+            ("properties.lane", {"$ref": "#/$defs/Lane"}),
+            ("properties.lane.default", None),
+            ("properties.title.oneOf", []),
+            ("properties.title.anyOf", [{"type": "string"}, {"type": "string"}]),
+            ("properties.tags.additionalProperties", False),
+            ("properties.items.items.$ref", "#/$defs/Missing"),
+            ("properties.items.items.$ref", "https://invalid.example/private"),
+            ("properties.items.items.$ref", "#/$defs/Item/properties/sku"),
+            ("properties.items.items.allOf", []),
+        ]:
+            with self.subTest(path=path, replacement=replacement):
+                altered = node = json.loads(raw)
+                *keys, field = path.split(".")
+                for key in keys:
+                    node = node[key]
+                node[field] = replacement
+                self.expect("invalid_schema", verify, NAME, json.dumps(altered).encode())
+
+    def test_schema_preflight_is_strict_and_does_not_authorize(self):
+        self.inputs.write_text('{"permitted":false}')
+        contract = facet.compile(self.path, runtime_input=self.inputs, mode="exec")
+        verify = contract.verify_tool_schema
+        raw = (b'{"properties":{"sku":{"type":"string"}},"required":["sku"],'
+               b'"type":"object","additionalProperties":false}')
+        for bad in (b'{}', b'[]', b' ' * (1 << 20) + raw,
+                    raw.replace(b',"additionalProperties":false', b''),
+                    raw.replace(b'"type":"string"', b'"type":"string","type":"string"')):
+            self.expect("invalid_schema", verify, NAME, bad)
+        self.expect("invalid_schema", verify, NAME, raw, output_schema=b'{"type":"boolean"}')
+        self.expect("unavailable_tool", verify, "Stock.other", raw)
+        self.assertFalse(json.loads(verify(NAME, raw))["output_checked"])
+        session = contract.bind_read(NAME, self.lookup, record=self.record, **SCOPE)
+        self.expect("consumed", verify, NAME, raw)
+        self.expect("F454", session.guarded_invoke, NAME, ARGS)
+        self.assertEqual(self.calls, [])
+
     def test_read_permissions_do_not_expand_without_host_opt_in(self):
         raw = json.dumps(self.batch(2)).encode()
         self.expect("action_limit", self.bind().guarded_batch, raw)

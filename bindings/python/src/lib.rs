@@ -19,6 +19,7 @@ fn diagnostic(error: RuntimeError) -> PyErr {
         RuntimeError::Compile { code } => code.unwrap_or("compile"),
         RuntimeError::Context => "invalid_context",
         RuntimeError::Tool => "unavailable_tool",
+        RuntimeError::Schema => "invalid_schema",
         RuntimeError::Arguments => "invalid_arguments",
         RuntimeError::Result => "invalid_result",
         RuntimeError::Denied => "F454",
@@ -126,6 +127,24 @@ fn invoke(
 
 #[pymethods]
 impl Contract {
+    /// Compare exported JSON Schema bytes with an exposed tool before binding.
+    #[pyo3(signature=(name, input_schema, *, output_schema=None))]
+    fn verify_tool_schema<'py>(
+        &self,
+        py: Python<'py>,
+        name: &str,
+        input_schema: &[u8],
+        output_schema: Option<&[u8]>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = self
+            .0
+            .as_ref()
+            .ok_or_else(consumed)?
+            .verify_tool_schema(name, input_schema, output_schema)
+            .map_err(diagnostic)?;
+        Ok(PyBytes::new(py, &bytes))
+    }
+
     fn request_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         let bytes = self
             .0
