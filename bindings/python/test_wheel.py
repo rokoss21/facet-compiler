@@ -1,4 +1,5 @@
 """Offline tests of the installed wheel. No Rust toolchain or source imports."""
+import base64
 import hashlib
 import json
 import shutil
@@ -366,7 +367,7 @@ session.guarded_invoke("Stock.reserve", b'{"sku":"A1"}')
 
     def test_installed_distribution(self):
         self.assertNotEqual(sys.prefix, sys.base_prefix)
-        for tool in ("cargo", "rustc", "maturin", "facet-fct"):
+        for tool in ("cargo", "rustc", "maturin", "facet-fct", "cc", "clang", "gcc"):
             self.assertIsNone(shutil.which(tool))
         dist = metadata.distribution("facet-runtime")
         self.assertIn(Path(facet.__file__).resolve(),
@@ -375,10 +376,26 @@ session.guarded_invoke("Stock.reserve", b'{"sku":"A1"}')
         self.assertEqual(facet.compiler_version, tomllib.loads(
             (ROOT / "Cargo.toml").read_text())["package"]["version"])
         self.assertFalse(dist.requires)
+        self.assertEqual(dist.metadata["License-Expression"], "MIT OR Apache-2.0")
+        self.assertEqual(dist.metadata["Requires-Python"], ">=3.14, <3.15")
         self.assertEqual({p.name for p in dist.files if "licenses" in p.parts},
                          {"LICENSE-MIT", "LICENSE-APACHE"})
+        for path in dist.files:
+            if "licenses" in path.parts:
+                self.assertEqual(path.read_binary(), (ROOT / path.name).read_bytes())
+            if path.suffix == ".so" or "sboms" in path.parts:
+                data = path.read_binary()
+                self.assertEqual(path.size, len(data))
+                self.assertEqual(path.hash.mode, "sha256")
+                digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest())
+                self.assertEqual(path.hash.value, digest.decode().rstrip("="))
+                for marker in (str(ROOT), str(Path.home()), "/.cargo/", "file://"):
+                    self.assertFalse(marker.encode() in data, f"build path in {path.name}")
         sbom, = [p for p in dist.files if p.name.endswith(".cyclonedx.json")]
-        self.assertEqual(json.loads(sbom.read_text())["bomFormat"], "CycloneDX")
+        bom = json.loads(sbom.read_text())
+        self.assertEqual((bom["bomFormat"], bom["specVersion"]), ("CycloneDX", "1.5"))
+        self.assertEqual(bom["metadata"]["component"]["version"], facet.compiler_version)
+        self.assertNotIn("file://", sbom.read_text())
 
     def test_same_request_and_chains_as_cli_with_one_callback(self):
         # Pinned by tests/runtime_facade_tests.rs against CLI run and agent.

@@ -397,6 +397,10 @@ Host commitments are checked for well-formedness, not authenticated by Rust.
 Check the [native sessions](../19-agent-loop.md#native-read-session) with
 `cargo test --test runtime_facade_tests` and the installed review wheel with
 `bash bindings/python/check-wheel.sh` (see [setup](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/bindings/python)).
+This includes offline packaging regressions, a clean installation, license,
+SBOM and installed file checks. Run `python3 -I bindings/python/audit_builder.py`
+separately with network access for public Python tooling advisories. Neither
+step publishes a wheel or proves release readiness.
 The independent Python Core is not a dispatch SDK. An MCP gateway needs
 its own transport and handler-entry tests.
 

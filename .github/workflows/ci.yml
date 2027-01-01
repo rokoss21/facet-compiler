@@ -107,13 +107,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_VERSION }}
-      - name: Build and check the local wheel without publishing
+      - name: Fetch pinned dependencies and check Python advisories
+        run: |
+          python3 -m pip install --require-hashes --only-binary=:all: --no-deps -r bindings/python/build-requirements.txt
+          python3 -I bindings/python/audit_builder.py
+          cargo fetch --locked
+      - name: Build and check the local wheel offline without publishing
         env:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
         run: |
           test "$(rustc --version | cut -d' ' -f2)" = "$RUST_VERSION"
-          python3 -m pip install --require-hashes --only-binary=:all: --no-deps -r bindings/python/build-requirements.txt
-          cargo fetch --locked
           bash bindings/python/check-wheel.sh
 
   spec-examples-matrix:

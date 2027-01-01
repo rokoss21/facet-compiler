@@ -17,18 +17,32 @@ From the compiler checkout with Python 3.14 and the pinned Rust toolchain:
 python3 -m venv target/wheel-builder
 source target/wheel-builder/bin/activate
 python -m pip install --require-hashes --only-binary=:all: --no-deps -r bindings/python/build-requirements.txt
+python -I bindings/python/audit_builder.py
 cargo fetch --locked
 bash bindings/python/check-wheel.sh
 ```
 
-The script builds locally, installs the exact wheel into a fresh consumer
-environment without an index or dependencies, runs `pip check`, and exercises
-callbacks and evidence with no Rust tools on PATH. It discards the temporary
-wheel. For an interactive local check in the builder environment instead:
+Installing the builder, querying PyPI and fetching crates require network access. The [builder audit](audit_builder.py)
+checks the pinned maturin wheel hashes, pip in the builder and pip bundled
+with Python against [PyPI release metadata](https://docs.pypi.org/api/json/).
+Missing data, yanked versions and reported advisories fail the check. The SDK
+has no Python runtime dependencies. CI checks the Rust lock separately with
+`cargo audit`. These checks do not certify the release.
+
+`check-wheel.sh` runs offline with cached dependencies. It builds and checks
+one local wheel, installs it in a fresh consumer without an index, runs
+`pip check`, and tests guarded calls with no compilers on PATH. It discards
+the temporary wheel. To keep a local test build instead, start with a fresh
+directory in the same builder environment:
 
 ```bash
-maturin develop --release --locked --offline
-python -I bindings/python/example.py
+work=$(mktemp -d)
+python -I bindings/python/build_wheel.py "$work"
+python -I -m venv "$work/consumer"
+py="$work/consumer/bin/python"
+"$py" -I -m pip --isolated install --no-index --no-deps "$work"/facet_runtime-*.whl
+"$py" -I -m pip --isolated check
+"$py" -I bindings/python/example.py
 ```
 
 [The example](example.py) compiles [Stock.lookup](../../examples/agent/stock-read.facet)
@@ -210,6 +224,18 @@ separate callback protocol or a second enforcement layer. The tradeoff is
 a native wheel for each interpreter and platform. Python reports `0.2.0a12`
 for compiler `0.2.0-alpha.12`; neither is the language version.
 
-Review wheels are local test artifacts. The generated CycloneDX inventory
-and native binary can include build paths. Do not redistribute them; release
-builds need a clean build environment and a separate provenance review.
+## What the archive checks cover
+
+Use [the review builder](build_wheel.py), not raw `maturin build` or
+`maturin develop`, for these checks. It remaps Rust source prefixes and
+disables native debug paths during compilation. It does not patch the linked
+extension. The generated CycloneDX 1.5 inventory is checked against
+`Cargo.lock`. Workspace references and edges use path-independent IDs;
+local download URLs are removed. The builder checks the original wheel
+`RECORD`, updates it for the changed SBOM and rejects known local path markers.
+Installed tests check the extension and SBOM hashes and both license texts.
+
+This is a review build, not a byte-reproducibility guarantee or permission
+to redistribute. Repeat the matrix and provenance review on the release
+candidate. Other Python versions, free-threaded builds, Windows and other
+architectures are outside this wheel matrix; CLI support is separate.
