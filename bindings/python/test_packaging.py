@@ -66,8 +66,10 @@ class Packaging(unittest.TestCase):
                         archive.writestr(name, value)
                     archive.writestr(index, b"" if data == b"tampered" else wheel.record(files, index))
                 if data != b"ok":
-                    with self.assertRaises(ValueError):
+                    message = "invalid input RECORD" if data == b"tampered" else "wheel extension"
+                    with self.assertRaisesRegex(ValueError, message) as error:
                         wheel.package(raw, out, ["/build/demo"])
+                    self.assertNotIn(data.decode(), str(error.exception))
                     self.assertFalse(out.exists())
             wheel.package(raw, out, ["/build/demo"])
             with ZipFile(out) as archive:
@@ -80,6 +82,17 @@ class Packaging(unittest.TestCase):
                     encoded = base64.urlsafe_b64encode(hashlib.sha256(payload).digest())
                     self.assertEqual(digest, "sha256=" + encoded.decode().rstrip("="))
                     self.assertEqual(int(size), len(payload))
+
+    def test_only_apple_linker_omits_debug_map(self):
+        for system, machine in [("Darwin", "arm64"), ("Linux", "x86_64")]:
+            with tempfile.TemporaryDirectory() as work, patch("platform.system", return_value=system), \
+                    patch("platform.machine", return_value=machine), \
+                    patch("subprocess.check_output", return_value="maturin 1.17.3"), \
+                    patch("subprocess.run", side_effect=InterruptedError) as run:
+                with self.assertRaises(InterruptedError):
+                    wheel.build(Path(work))
+                args = run.call_args.args[0]
+                self.assertEqual("-Clink-arg=-Wl,-S" in args, system == "Darwin")
 
     def test_unsupported_machine_stops_before_build(self):
         with patch("platform.machine", return_value="unknown"), patch("subprocess.run") as run:

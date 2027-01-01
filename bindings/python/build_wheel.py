@@ -103,8 +103,11 @@ def package(raw, destination, prefixes):
     markers = ["/Users/", "/home/", "/private/tmp/", "/private/var/folders/",
                "/opt/homebrew/", "/.cargo/", "/.rustup/", "file://", *prefixes]
     for name, data in files.items():
-        require(not any(marker.encode() in data or marker in name for marker in markers),
-                "local build path in wheel")
+        for marker in sorted(markers, key=len, reverse=True):
+            if marker.encode() in data or marker in name:
+                member = "extension" if name.endswith(".so") else "SBOM" if name == sbom else "metadata"
+                source = "build prefix" if marker in prefixes else "local path marker"
+                raise ValueError(f"{source} in wheel {member}")
     with ZipFile(destination, "x") as output:
         for info in infos:
             output.writestr(info, files[info.filename])
@@ -121,9 +124,12 @@ def build(output):
     env, prefixes = build_environment()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as work:
-        subprocess.run(["maturin", "build", "--release", "--locked", "--offline",
-                        "--interpreter", sys.executable, "--out", work],
-                       check=True, env=env, cwd=ROOT)
+        command = ["maturin", "build", "--release", "--locked", "--offline",
+                   "--interpreter", sys.executable, "--out", work]
+        if target[0] == "Darwin":
+            # Apple ld otherwise emits OSO paths even for prebuilt rustup objects.
+            command.extend(["--", "-Clink-arg=-Wl,-S"])
+        subprocess.run(command, check=True, env=env, cwd=ROOT)
         raw, = Path(work).glob("facet_runtime-*.whl")
         ready = Path(work) / "checked.whl"
         package(raw, ready, [*prefixes, work])

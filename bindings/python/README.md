@@ -228,8 +228,9 @@ for compiler `0.2.0-alpha.12`; neither is the language version.
 
 Use [the review builder](build_wheel.py), not raw `maturin build` or
 `maturin develop`, for these checks. It remaps Rust source prefixes and
-disables native debug paths during compilation. It does not patch the linked
-extension. The generated CycloneDX 1.5 inventory is checked against
+disables native debug paths during compilation. On macOS, the linker omits
+the debug map so prebuilt rustup objects do not leak local paths. The builder
+does not patch the linked extension. The CycloneDX 1.5 inventory is checked against
 `Cargo.lock`. Workspace references and edges use path-independent IDs;
 local download URLs are removed. The builder checks the original wheel
 `RECORD`, updates it for the changed SBOM and rejects known local path markers.
