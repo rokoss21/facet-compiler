@@ -108,7 +108,10 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - name: Fetch pinned dependencies and check Python advisories
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
         run: |
+          test "$(rustc --version | cut -d' ' -f2)" = "$RUST_VERSION"
           python3 -m pip install --require-hashes --only-binary=:all: --no-deps -r bindings/python/build-requirements.txt
           python3 -I bindings/python/audit_builder.py
           cargo fetch --locked
