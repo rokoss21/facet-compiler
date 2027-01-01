@@ -149,12 +149,15 @@ impl ProviderAdapter for AnthropicMessagesAdapter {
                 Some("redacted_thinking") if fields == 2 && nonblank("data") => {
                     ordered.push(AssistantBlock::Protected(block.clone()));
                 }
-                Some("text") if fields == 2 => {
+                Some("text")
+                    if fields == 2
+                        || (fields == 3 && block.get("cache_control") == Some(&Value::Null)) =>
+                {
                     let part = block.get("text").and_then(Value::as_str).ok_or_else(|| {
                         AdapterError::MalformedResponse("missing text in content block".into())
                     })?;
                     has_text |= !part.is_empty();
-                    ordered.push(AssistantBlock::Text(part.to_owned()));
+                    ordered.push(AssistantBlock::NativeText(part.to_owned(), block.clone()));
                 }
                 Some("tool_use") if fields == 4 => {
                     let provider_name =

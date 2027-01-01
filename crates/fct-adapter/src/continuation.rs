@@ -84,7 +84,7 @@ pub struct TurnEnvelope {
 
 pub(crate) enum AssistantBlock {
     Text(String),
-    ResponseMessage(String, Value),
+    NativeText(String, Value),
     Call(CanonicalToolCall, Value),
     Protected(Value),
 }
@@ -94,7 +94,7 @@ impl TurnEnvelope {
         let mut turn = ProviderTurn::default();
         for block in &self.blocks {
             match block {
-                AssistantBlock::Text(part) | AssistantBlock::ResponseMessage(part, _) => {
+                AssistantBlock::Text(part) | AssistantBlock::NativeText(part, _) => {
                     turn.text.get_or_insert_with(String::new).push_str(part)
                 }
                 AssistantBlock::Call(call, _) => turn.tool_calls.push(call.clone()),
@@ -112,14 +112,8 @@ impl TurnEnvelope {
                 (_, AssistantBlock::Call(_, native)) => blocks.push(native),
                 (
                     TurnProfile::Messages | TurnProfile::Responses,
-                    AssistantBlock::Protected(native),
-                )
-                | (TurnProfile::Responses, AssistantBlock::ResponseMessage(_, native)) => {
-                    blocks.push(native)
-                }
-                (TurnProfile::Messages, AssistantBlock::Text(text)) => {
-                    blocks.push(json!({"type":"text","text":text}))
-                }
+                    AssistantBlock::Protected(native) | AssistantBlock::NativeText(_, native),
+                ) => blocks.push(native),
                 (TurnProfile::Chat, AssistantBlock::Text(text))
                     if blocks.is_empty() && chat_text.is_none() =>
                 {

@@ -191,7 +191,7 @@ impl ProviderAdapter for OpenAiResponsesAdapter {
                 }
                 Some("message") => {
                     has_message = true;
-                    AssistantBlock::ResponseMessage(message_text(item)?, item.clone())
+                    AssistantBlock::NativeText(message_text(item)?, item.clone())
                 }
                 Some("function_call") => {
                     fields(

@@ -15,8 +15,8 @@ so "does this preserve canonical semantics" is a question tests can answer.
 
 These are **compiler profiles**, not a list of supported production models.
 The [CLI matrix][cli-matrix] replays synthetic weather calls with the model
-label `fixture-model` in Hypervisor Exec. No live model version, server
-build, quantization or provider-side schema enforcement has been verified.
+label `fixture-model` in Hypervisor Exec. A separate [local Qwen check](#local-qwen-check)
+exercised two formats, not two cloud providers or server-side schema enforcement.
 The suffix `.v1` identifies an adapter, not a vendor API or FACET edition.
 
 | CLI `--provider` | `target_provider_id` | API and turn format | Schema policy | Evidence |
@@ -57,6 +57,38 @@ cargo test --locked --offline -p fct-adapter --features streaming
 [sse]: https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/crates/fct-adapter/tests/chat_stream_tests.rs
 [messages]: https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/crates/fct-adapter/tests/anthropic_messages_tests.rs
 [http]: https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/src/commands/agent/http/tests.rs
+
+## Local Qwen check
+
+On 2027-01-01 UTC the review build ran the same
+[stock read](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/examples/agent/stock-read.facet)
+through oMLX 0.8.10rc1 on macOS arm64 with
+`Qwen4-35B-A3B-Unbound-MLX-4bit` (VERSION 2.0, group size 64).
+This was one local model speaking two wire formats, **not** hosted
+OpenAI, Responses or Claude. The CLI replay tests remain offline.
+
+| Local route | Allowed: first stop, then final stop | Denied | One-token output cap |
+|---|---|---|---|
+| Chat `/v1/chat/completions` | `tool_calls`, `stop`; 1 entry | F454, 0 entries | `length`, 0 entries |
+| Messages `/v1/messages` | `tool_use`, `end_turn`; 1 entry | F454, 0 entries | `max_tokens`, 0 entries |
+
+**Method.** Two runs per cell, 16 local HTTP requests in the final check. An external
+Python host handled loopback authentication, not the credential-free
+`LocalChat` transport. It used the Rust adapters and `ToolSession` with
+the [review Python SDK](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/bindings/python)
+in Exec. Disable streaming and thinking, set temperature to zero, cap
+each reply at 128 tokens (one for truncation), and allow only one
+`Stock.lookup` read of SKU `A1`. Count actual callback entries. Set
+`permitted` to false for denial; do not send a result on failure.
+For success, return a synthetic stock code, correlate the reply by ID
+and check that the final answer contains that code. Check guard events
+against the [SDK test anchors](https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/bindings/python/test_wheel.py).
+
+**Limits.** The first Messages trial rejected a final text block with
+`cache_control: null` after the read. The adapter now preserves that
+field. Earlier attempts also showed that free-form answers need not
+repeat the word `available`. These are functional checks of the updated
+adapter, not a success rate, latency benchmark or guarantee about generated text.
 
 ## Obligations
 
@@ -226,6 +258,11 @@ with a separate top-level `system` text-block list, ordered conversation
 messages, and `tools[].input_schema` preserving each canonical schema.
 It uses the same reversible tool-name mapping. The CLI's recorded replay
 uses `--provider anthropic-messages --model claude-test` (4096 output tokens).
+
+A text block can omit `cache_control` or include it as JSON `null`.
+The [Messages tests][messages] check that a continuation preserves that
+distinction. Non-null cache directives and unknown text fields reject
+the whole turn, including any preceding calls.
 
 All recorded adapters **fail closed on terminal status** before processing any
 call. Chat Completions responses must have exactly one choice and a terminal

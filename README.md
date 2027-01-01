@@ -103,6 +103,7 @@ form above remains valid.
 | Embed the review compiler and guard tool calls in Rust | [Native host API](./docs/19-agent-loop.md#native-read-session) |
 | Replay a recorded conversation | [Agent loop](./docs/19-agent-loop.md) and [adapter compatibility matrix](./docs/20-adapters.md#adapter-compatibility) |
 | Test model requests without API keys | [Loopback HTTP tests](./docs/20-adapters.md#optional-native-http-transport) and [initial request retries](./docs/20-adapters.md#retrying-the-initial-request) (Rust review feature) |
+| See a local Qwen4 run | [oMLX: Chat and Messages](./docs/20-adapters.md#local-qwen-check). One handler entry when allowed, zero on denial or truncation in each format (two trials per case). |
 | Investigate failures without retrying a tool | [Offline replay](./docs/06-cli.md#offline-replay), [checkpoints](./docs/19-agent-loop.md#run-checkpoints) and [private evidence](./docs/06-cli.md#private-evidence) |
 
 ### What changes in the preview?

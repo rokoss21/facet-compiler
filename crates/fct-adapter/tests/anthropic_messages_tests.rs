@@ -1,5 +1,7 @@
 //! Offline conformance tests for native Anthropic Messages translation.
-use fct_adapter::{AdapterError, AnthropicMessagesAdapter, ProviderAdapter};
+use fct_adapter::{
+    AdapterError, AnthropicMessagesAdapter, ProviderAdapter, ToolOutcome, ToolReply, ToolSession,
+};
 use fct_render::{
     CanonicalMessage, CanonicalPayload, Content, ContentItem, Metadata, ParametersSchema,
     ToolDefinition,
@@ -174,6 +176,61 @@ fn text_completion_and_terminal_status_must_agree() {
         assert!(adapter.parse_response(&canonical, &raw).is_err());
     }
 }
+#[test]
+fn messages_preserve_explicit_null_cache_control_through_tool_continuation() {
+    let adapter = AnthropicMessagesAdapter::new("local", 128);
+    let mut session = ToolSession::new(Box::new(adapter), &payload(vec![weather_tool()])).unwrap();
+    let blocks = json!([
+        {"type":"text","text":"Checking.","cache_control":null},
+        call("t1", "WeatherAPI__get_current", json!({"city":"Minsk"})),
+        {"type":"text","text":"One moment."}
+    ]);
+    let turn = session
+        .accept(&response("tool_use", blocks.clone()))
+        .unwrap();
+    assert_eq!(turn.tool_calls.len(), 1);
+    session
+        .finish(&[ToolReply {
+            id: "t1".into(),
+            outcome: ToolOutcome::ToolResult {
+                value: json!("Rain"),
+            },
+        }])
+        .unwrap();
+    assert_eq!(session.request().unwrap()["messages"][1]["content"], blocks);
+    let answer = response(
+        "end_turn",
+        json!([{"type":"text","text":"Rain.","cache_control":null}]),
+    );
+    let turn = session.accept(&answer).unwrap();
+    assert_eq!(turn.text.as_deref(), Some("Rain."));
+    assert!(turn.tool_calls.is_empty());
+}
+
+#[test]
+fn unsupported_text_metadata_rejects_the_entire_tool_turn() {
+    let adapter = AnthropicMessagesAdapter::new("local", 128);
+    let canonical = payload(vec![weather_tool()]);
+    for block in [
+        json!({"type":"text","text":"ok","unknown":null}),
+        json!({"type":"text","text":"ok","cache_control":{"type":"ephemeral"}}),
+        json!({"type":"text","text":"ok","cache_control":null,"extra":null}),
+        json!({"type":"text","text":null,"cache_control":null}),
+    ] {
+        let raw = response(
+            "tool_use",
+            json!([
+                call("t1", "WeatherAPI__get_current", json!({"city":"Minsk"})),
+                block
+            ]),
+        );
+        assert!(matches!(
+            adapter.parse_response(&canonical, &raw),
+            Err(AdapterError::MalformedResponse(_))
+        ));
+    }
+}
+
 #[test]
 fn unsupported_request_is_not_silently_reordered_or_dropped() {
     let adapter = AnthropicMessagesAdapter::new("claude-test", 4096);
