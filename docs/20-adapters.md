@@ -11,6 +11,53 @@ starts after it. An adapter is that boundary made explicit.
 Adapters live in `crates/fct-adapter` and perform no I/O. Translation is pure,
 so "does this preserve canonical semantics" is a question tests can answer.
 
+## Adapter compatibility
+
+These are **compiler profiles**, not a list of supported production models.
+The [CLI matrix][cli-matrix] replays synthetic weather calls with the model
+label `fixture-model` in Hypervisor Exec. No live model version, server
+build, quantization or provider-side schema enforcement has been verified.
+The suffix `.v1` identifies an adapter, not a vendor API or FACET edition.
+
+| CLI `--provider` | `target_provider_id` | API and turn format | Schema policy | Evidence |
+|---|---|---|---|---|
+| `openai-compat` | `openai-compat.v1` | Chat Completions JSON, one terminal choice, `tool_call_id` | Shared, no strict flag | [Chat][chat], [turns][turns], [local HTTP][http] |
+| `openai-chat-sse` | `openai-chat-sse.v1` | Recorded Chat SSE only, numbered chunks through `[DONE]` and EOF. Requires `streaming`. | Shared Chat, no strict flag | [assembly][sse], [incomplete stream][cli-matrix] |
+| `openai-responses` | `openai-responses.v1` | Responses JSON, completed output items, `function_call_output` by `call_id` | Strict subset, no downgrade | [strict requests and replies][turns], [CLI][cli-matrix] |
+| `anthropic-messages` | `anthropic-messages.v1` | Messages JSON, ordered blocks, `tool_result` by `tool_use_id` | Shared, no strict flag | [Messages][messages], [turns][turns], [CLI][cli-matrix] |
+
+**Shared projection.** The [schema tests][schemas] check text, scalar types,
+`minimum`, `maximum`, `pattern`, typed `enum`, arrays with `items` and closed
+objects with `properties`, `required` and `additionalProperties: false`.
+Chat and Messages also preserve the supported Appendix D shapes for
+`oneOf`, nullable fields, typed maps, fixed-size numeric embeddings and
+`any` (`{}`). Unsupported keywords such as `$ref` are not silently dropped.
+Canonical image and audio assets are rejected by all four profiles.
+Schema preservation is not validation of the returned arguments.
+
+**Strict subset.** [Responses][turns] sets `strict: true`, closes the root
+and requires every field. Maps, unions, null and unrestricted schemas are
+rejected even inside arrays. There is no conversion to Chat on failure.
+
+**Transport.** The CLI replays files only. The optional [native Rust
+transport](#optional-native-http-transport) has a synthetic loopback Chat
+test. [Route configuration tests][http] are not a live check of either
+cloud service. HTTP streaming is not supported. An unknown CLI profile
+[fails without an artifact][cli-matrix]; no generic fallback is selected.
+
+```bash
+cargo test --locked --offline --all-features --test adapter_profile_tests --test turn_envelope_tests --test agent_loop_tests
+cargo test --locked --offline -p fct-adapter --features streaming
+```
+
+[cli-matrix]: https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/tests/agent_loop_tests.rs
+[schemas]: https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/tests/adapter_profile_tests.rs
+[turns]: https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/tests/turn_envelope_tests.rs
+[chat]: https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/crates/fct-adapter/tests/openai_compat_tests.rs
+[sse]: https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/crates/fct-adapter/tests/chat_stream_tests.rs
+[messages]: https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/crates/fct-adapter/tests/anthropic_messages_tests.rs
+[http]: https://github.com/rokoss21/facet-compiler/blob/review/provider-turn-safety/src/commands/agent/http/tests.rs
+
 ## Obligations
 
 An adapter is not a convenience layer; it carries obligations.
@@ -65,7 +112,7 @@ flattened, because it could not be reversed.
 facet-fct agent \
   --input contract.facet \
   --script recorded.json \
-  --provider openai-compat --model deepseek-chat \
+  --provider openai-compat --model fixture-model \
   --artifact execution.json --exec
 ```
 
@@ -309,9 +356,10 @@ Fixed routes are not evidence of live compatibility.
 ### Bounds and failures
 
 - `Limits::default()`: eight turns, 1 MiB per payload, 5 s connect,
-  15 s per read and 30 s total **per request**. At most 128 turns,
-  1 MiB per payload and 300 s per request. This is not a billing cap.
-- No automatic proxies, redirects, retries or decompression. Only an
+  15 s per read and 30 s total **per HTTP exchange**, including any retry
+  delays and attempts. At most 128 turns, 1 MiB per payload and 300 s
+  per exchange. This is not a billing cap.
+- No automatic proxies, redirects or decompression. Only an
   HTTP 200 response with one `application/json` content type and no
   content encoding proceeds to bounded, duplicate-key-aware decoding.
 - Configuration and preparation failures return `Err`. For `Ok(report)`,
@@ -325,6 +373,40 @@ Fixed routes are not evidence of live compatibility.
   handlers from the host's result map are available. A later timeout does
   not undo a prior call: inspect `dispatch_count` separately from
   `guard_decisions`. This API reports outcomes, not the model's text.
+
+### Retrying the initial request
+
+The default is **one attempt**. Only opt in if the host knows the initial
+model request can safely be repeated and accepts possible extra charges.
+There is no provider-side deduplication guarantee. In a native Rust host:
+
+```rust
+let limits = facet_compiler::http::Limits {
+    max_initial_attempts: 3, // includes the first POST
+    ..Default::default()
+};
+```
+
+Pass these limits to `http::run`. Existing full struct literals need the
+new field; use `1` for the previous behavior. Values outside 1–3 are
+rejected before connecting.
+
+| First exchange outcome | Host behavior |
+|---|---|
+| HTTP 429, 500, 502, 503 or 504 | Resend the same request if both attempt and time budgets permit. Discard the failed response without interpreting its body as tool calls. |
+| Timeout, TLS failure, interrupted body, other status, invalid JSON, provider error in HTTP 200 or incomplete turn | Stop without a transport retry. |
+| Complete proposal | Run the normal adapter checks, preflight and Guard. Never retry a denial, tool failure or subsequent model request. |
+
+Wait at least 100 ms before attempt two and 200 ms before attempt three.
+A single decimal `Retry-After` in seconds can lengthen the wait. A date,
+invalid or repeated header, or a delay that does not fit the remaining
+deadline stops retries and preserves the HTTP status.
+
+For example, after `429 → 502 → valid tool call → final answer`,
+`report.http_attempts` is 4, `retried_statuses` is `[429, 502]`, `turns`
+is 2 and `dispatch_count` is 1. The final request contains the tool result
+and cannot be replayed by this policy. A later failure does not prove that
+an earlier operation failed. See [the agent loop](19-agent-loop.md#the-model-is-behind-a-trait).
 
 ## What is not here yet
 

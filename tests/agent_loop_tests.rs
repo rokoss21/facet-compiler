@@ -1053,6 +1053,82 @@ const RECORDED_ANTHROPIC: &str = r#"{
   "tool_results":{"WeatherAPI.get_current":"Rain, 11C"}
 }"#;
 
+#[test]
+fn documented_provider_matrix_matches_recorded_cli_dispatch() {
+    let rows = include_str!("../docs/20-adapters.md")
+        .lines()
+        .skip_while(|line| *line != "## Adapter compatibility")
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .filter(|line| line.starts_with("| `"))
+        .collect::<Vec<_>>();
+    let profiles = [
+        ("openai-compat", RECORDED_OPENAI, 1),
+        (
+            "openai-chat-sse",
+            include_str!("../examples/agent/chat-sse.json"),
+            2,
+        ),
+        (
+            "openai-responses",
+            include_str!("../examples/agent/responses.json"),
+            1,
+        ),
+        ("anthropic-messages", RECORDED_ANTHROPIC, 1),
+    ];
+    assert_eq!(rows.len(), profiles.len());
+    for (provider, script, count) in profiles {
+        let id = format!("{provider}.v1");
+        let prefix = format!("| `{provider}` | `{id}` |");
+        assert!(
+            rows.iter().any(|row| row.starts_with(&prefix)),
+            "{provider}"
+        );
+        if provider == "openai-chat-sse" && !cfg!(feature = "streaming") {
+            continue; // streaming_profile_is_not_enabled_by_default covers this binary.
+        }
+        let case = Case::new(&format!("matrix_{provider}"), CONTRACT, script);
+        let (ok, summary, artifact) = run_provider(&case, provider, "matrix.json");
+        assert!(ok, "{provider}: {summary}");
+        assert_eq!(summary["target_provider_id"], id);
+        assert_eq!(summary["stop"], "completed");
+        assert_eq!(summary["turns"], 2);
+        assert_eq!(summary["dispatch_count"], count);
+        assert_eq!(
+            events(&artifact)
+                .iter()
+                .filter(|e| e["op"] == "tool_call" && e["decision"] == "allowed")
+                .count(),
+            count
+        );
+    }
+}
+
+#[test]
+fn unknown_profile_does_not_fall_back_to_chat_or_create_evidence() {
+    let case = Case::new("unsupported_profile", CONTRACT, RECORDED_OPENAI);
+    let out = Command::new(env!("CARGO_BIN_EXE_facet-fct"))
+        .current_dir(&case.dir)
+        .args([
+            "agent",
+            "--input",
+            "contract.facet",
+            "--script",
+            "script.json",
+            "--provider",
+            "unlisted-profile",
+            "--artifact",
+            "attempt.json",
+            "--exec",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown provider"));
+    assert!(out.stdout.is_empty());
+    assert!(!case.dir.join("attempt.json").exists());
+}
+
 fn run_provider(
     case: &Case,
     provider: &str,

@@ -41,6 +41,57 @@ fn recorded_profiles() -> Vec<Box<dyn ProviderAdapter>> {
 }
 
 #[test]
+fn documented_profiles_preserve_scalar_constraints_and_reject_assets() {
+    use fct_adapter::TurnProfile;
+    for adapter in recorded_profiles() {
+        let mut base = fixture();
+        base.metadata.target_provider_id = adapter.provider_id().into();
+        let params = &mut base.tools[0].parameters;
+        params.properties.insert(
+            "lane".into(),
+            json!({"type":"string","enum":["normal","rush"]}),
+        );
+        params.properties.insert("detail".into(),json!({
+            "type":"object","additionalProperties":false,"required":["flags","score"],
+            "properties":{"flags":{"type":"array","items":{"type":"boolean"}},"score":{"type":"number"}}
+        }));
+        params.required.push("detail".into());
+        let mut expected = json!(params);
+        assert_eq!(expected["properties"]["sku"]["pattern"], "^[A-Z]{2}[0-9]+$");
+        assert_eq!(
+            expected["properties"]["units"],
+            json!({"type":"integer","minimum":1,"maximum":8})
+        );
+        let request = adapter.render_request(&base).unwrap();
+        let tool = &request["tools"][0];
+        let profile = adapter.turn_profile().unwrap();
+        let (definition, field) = match profile {
+            TurnProfile::Chat => (&tool["function"], "parameters"),
+            TurnProfile::Messages => (tool, "input_schema"),
+            TurnProfile::Responses => {
+                expected["additionalProperties"] = json!(false);
+                (tool, "parameters")
+            }
+        };
+        assert_eq!(definition[field], expected);
+        assert_eq!(
+            definition.get("strict"),
+            (profile == TurnProfile::Responses).then_some(&Value::Bool(true))
+        );
+        for item in [
+            ContentItem::Image { asset: json!({}) },
+            ContentItem::Audio { asset: json!({}) },
+        ] {
+            base.messages[0].content = Content::Items(vec![item]);
+            assert!(matches!(
+                adapter.render_request(&base),
+                Err(AdapterError::UnsupportedRequest(_))
+            ));
+        }
+    }
+}
+
+#[test]
 fn noncanonical_base_roles_are_rejected_without_repair() {
     for roles in [["user", "system"], ["assistant", "user"], ["user", "tool"]] {
         for adapter in recorded_profiles() {

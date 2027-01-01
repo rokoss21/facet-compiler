@@ -87,6 +87,14 @@ The [optional Rust HTTP host](20-adapters.md#optional-native-http-transport)
 uses the same `ProviderClient` and `ToolSession` as recorded responses.
 Only the transport changes. It does not add a network mode to the CLI.
 
+An [initial HTTP retry](20-adapters.md#retrying-the-initial-request) happens
+before the session accepts a proposal. It cannot restart the agent loop or
+authorize a tool retry. A provider call ID correlates a reply, not a business
+operation. With the same trusted scope and intent, a new provider ID does
+not change the operation key. If a write acknowledgement is lost, follow
+[ledger recovery](conformance/offline-review.md#retry-safety) rather than
+asking the model to try again.
+
 ## Running a scripted conversation
 
 By default the review CLI keeps decisions in memory and prints a

@@ -122,6 +122,10 @@ fn rfc_0011_restarts_query_or_stop_and_retry_only_confirmed_failures() {
         drop(ledger);
         let mut db = OperationLedger::open(&path, ctx.scope_hash, budget).unwrap();
         assert_eq!(db.recover_quiescent().unwrap(), 0);
+        let reproposed = exec
+            .propose_operation(&request("new-provider-id"), &ctx)
+            .unwrap();
+        assert_eq!(proposal.operation_id(), reproposed.operation_id());
         assert!(matches!(
             exec.reserve_operation(request("new-provider-id"), &ctx, &mut db, cost, |_| Ok(())),
             Err(EngineError::DuplicateOperation)

@@ -67,6 +67,14 @@ fn no_connection(server: &TcpListener) {
 }
 
 fn serve(replies: Vec<String>, input: Option<&Path>) -> (Report, Vec<Value>) {
+    serve_with(replies, input, 1)
+}
+
+fn serve_with(
+    replies: Vec<String>,
+    input: Option<&Path>,
+    max_initial_attempts: usize,
+) -> (Report, Vec<Value>) {
     let server = listen();
     let addr = server.local_addr().unwrap();
     server.set_nonblocking(true).unwrap();
@@ -104,12 +112,130 @@ fn serve(replies: Vec<String>, input: Option<&Path>) -> (Report, Vec<Value>) {
             read: Duration::from_secs(2),
             total: Duration::from_secs(4),
             max_bytes: 2048,
+            max_initial_attempts,
             ..Limits::default()
         },
     );
     let (server, requests) = worker.join().unwrap();
     no_connection(&server);
+    assert_eq!(report.http_attempts, requests.len());
     (report, requests)
+}
+
+#[test]
+fn retry_resends_only_the_first_request_and_accepts_one_proposal() {
+    let failed = reply(
+        429,
+        "application/json\r\nRetry-After: 0",
+        &calls().to_string(),
+    );
+    let mut accepted = calls();
+    accepted["choices"][0]["message"]["tool_calls"][0]["id"] = json!("fresh");
+    let (report, requests) = serve_with(
+        vec![
+            failed,
+            reply(502, "text/plain", "bad gateway"),
+            ok(&accepted.to_string()),
+            ok(DONE),
+        ],
+        None,
+        3,
+    );
+    assert_eq!(report.stop, AgentStop::Completed);
+    assert_eq!(report.transport_error, None);
+    assert_eq!(report.retried_statuses, [429, 502]);
+    assert_eq!(
+        (report.turns, report.http_attempts, report.dispatch_count),
+        (2, 4, 1)
+    );
+    assert_eq!(requests[0], requests[1]);
+    assert_eq!(requests[1], requests[2]);
+    let messages = requests[3]["messages"].as_array().unwrap();
+    assert_eq!(messages.last().unwrap()["tool_call_id"], "fresh");
+    assert_eq!(
+        report
+            .guard_decisions
+            .iter()
+            .filter(|d| d.op == "tool_call")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn status_budget_stops_without_a_tool_and_cannot_restart_a_continuation() {
+    let failed = |code| reply(code, "application/json", &calls().to_string());
+    let (report, _) = serve_with(vec![failed(500), failed(503), failed(504)], None, 3);
+    assert_eq!(report.retried_statuses, [500, 503]);
+    assert_eq!(report.transport_error, Some(TransportError::Status(504)));
+    assert_eq!((report.turns, report.dispatch_count), (1, 0));
+    assert!(!report.guard_decisions.iter().any(|d| d.op == "tool_call"));
+
+    let (later, _) = serve_with(vec![ok(&calls().to_string()), failed(429)], None, 3);
+    assert!(later.retried_statuses.is_empty());
+    assert_eq!(later.transport_error, Some(TransportError::Status(429)));
+    assert_eq!((later.turns, later.dispatch_count), (2, 1));
+}
+
+#[test]
+fn a_retry_budget_never_replays_ambiguous_responses_or_policy_failures() {
+    let mut provider_error = calls();
+    provider_error["error"] = json!({"code":429});
+    for response in [
+        reply(400, "application/json", "{}"),
+        reply(501, "application/json", "{}"),
+        reply(429, "text/plain\r\nRetry-After: 60", "slow down"),
+        reply(503, "text/plain\r\nRetry-After: 1\r\nRetry-After: 0", ""),
+        reply(503, "text/plain\r\nRetry-After: invalid", ""),
+        ok(&provider_error.to_string()),
+        reply(200, "text/event-stream", "data: {\"choices\":["),
+        ok("{"),
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2048\r\n\r\n{}",
+            calls()
+        ),
+    ] {
+        let (report, _) = serve_with(vec![response], None, 3);
+        assert!(matches!(report.stop, AgentStop::ProviderRejected { .. }));
+        assert!(report.retried_statuses.is_empty());
+        assert_eq!((report.http_attempts, report.dispatch_count), (1, 0));
+    }
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    file.write_all(br#"{"permitted":false}"#).unwrap();
+    let (report, _) = serve_with(
+        vec![reply(504, "text/plain", ""), ok(&calls().to_string())],
+        Some(file.path()),
+        3,
+    );
+    assert!(matches!(report.stop, AgentStop::PolicyDenied { .. }));
+    assert_eq!(report.retried_statuses, [504]);
+    assert_eq!(report.dispatch_count, 0);
+}
+
+#[test]
+fn backoff_has_a_floor_and_must_fit_the_remaining_deadline() {
+    let mut headers = HeaderMap::new();
+    let second = Duration::from_secs(1);
+    assert_eq!(
+        retry_delay(429, &headers, 1, second),
+        Some(Duration::from_millis(100))
+    );
+    assert_eq!(
+        retry_delay(503, &headers, 2, second),
+        Some(Duration::from_millis(200))
+    );
+    assert_eq!(
+        retry_delay(503, &headers, 2, Duration::from_millis(200)),
+        None
+    );
+    headers.insert(RETRY_AFTER, HeaderValue::from_static("1"));
+    assert_eq!(retry_delay(429, &headers, 1, second), None);
+    assert_eq!(retry_delay(429, &headers, 1, second * 2), Some(second));
+    headers.insert(
+        RETRY_AFTER,
+        HeaderValue::from_static("9999999999999999999999"),
+    );
+    assert_eq!(retry_delay(429, &headers, 1, second * 3), None);
 }
 
 #[test]
@@ -238,6 +364,14 @@ fn pure_bad_limits_and_request_cap_do_not_connect() {
     ));
     for limits in [
         Limits {
+            max_initial_attempts: 0,
+            ..Limits::default()
+        },
+        Limits {
+            max_initial_attempts: 4,
+            ..Limits::default()
+        },
+        Limits {
             connect: Duration::ZERO,
             ..Limits::default()
         },
@@ -337,8 +471,18 @@ fn only_fixed_hosts_or_loopback_and_headers_only_secrets() {
 
 fn probe(server: &TcpListener, scheme: &str, limits: Limits) -> TransportError {
     let url = Url::parse(&format!("{scheme}://{}/", server.local_addr().unwrap())).unwrap();
-    let http = Http::new(url, HeaderMap::new(), limits).unwrap();
-    http.runtime.block_on(http.post(vec![], 1024)).unwrap_err()
+    let mut http = Http::new(
+        url,
+        HeaderMap::new(),
+        Limits {
+            max_initial_attempts: 3,
+            ..limits
+        },
+    )
+    .unwrap();
+    let error = http.post(0, vec![], 1024).unwrap_err();
+    assert_eq!(http.attempts, 1);
+    error
 }
 
 #[test]

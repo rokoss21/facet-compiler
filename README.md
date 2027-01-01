@@ -99,8 +99,8 @@ form above remains valid.
 | Test contracts without a provider | [Isolated tests](./docs/09-testing.md) and [example suite](./examples/spec/08_test_suite.facet) |
 | Run guarded Python reads or a ledger-backed write without a model | [Local wheel and example](./bindings/python/README.md) (review only, not on PyPI) |
 | Embed the review compiler and guard tool calls in Rust | [Native host API](./docs/19-agent-loop.md#native-read-session) |
-| Replay a recorded conversation | [Agent loop](./docs/19-agent-loop.md) and [adapter profiles](./docs/20-adapters.md) |
-| Test the opt-in Rust HTTP transport without API keys | [Loopback tests and host limits](./docs/20-adapters.md#optional-native-http-transport) (review only) |
+| Replay a recorded conversation | [Agent loop](./docs/19-agent-loop.md) and [adapter compatibility matrix](./docs/20-adapters.md#adapter-compatibility) |
+| Test model requests without API keys | [Loopback HTTP tests](./docs/20-adapters.md#optional-native-http-transport) and [initial request retries](./docs/20-adapters.md#retrying-the-initial-request) (Rust review feature) |
 | Investigate failures without retrying a tool | [Offline replay](./docs/06-cli.md#offline-replay), [checkpoints](./docs/19-agent-loop.md#run-checkpoints) and [private evidence](./docs/06-cli.md#private-evidence) |
 
 ### What changes in the preview?
@@ -109,7 +109,7 @@ The preview adds [constrained signatures](./docs/04-type-system.md#preview-const
 [typed outcomes](./docs/19-agent-loop.md#tool-outcomes) and a way for native Rust hosts
 to [bind dispatch to trusted state](./docs/conformance/offline-review.md#trusted-dispatch).
 A host can configure a [durable operation ledger](./docs/conformance/offline-review.md#durable-operation-ledger),
-[bounded retries](./docs/conformance/offline-review.md#retry-safety) and
+[explicit operation retries](./docs/conformance/offline-review.md#retry-safety) and
 [one-use human approval](./docs/conformance/offline-review.md#one-use-human-approval).
 A document cannot turn on a database or grant itself approval.
 
