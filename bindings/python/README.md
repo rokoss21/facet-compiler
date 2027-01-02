@@ -210,9 +210,10 @@ Never register a handler that requires those profiles through this API.
 
 ## Record a portable write attempt
 
-The [Pydantic AI prototype](../../examples/pydantic-ai/README.md) compares three
-dispatch paths and replays five outcomes using a separate CLI. The framework
-is optional. For §13.10 recording pass the **host's** bounded JSON bytes as
+The [optional Pydantic AI adapter](../pydantic-ai/README.md) is a separate
+package. Its [example](../../examples/pydantic-ai/README.md) compares three
+dispatch paths and replays five outcomes using a separate CLI. For §13.10
+recording pass the **host's** bounded JSON bytes as
 `session.guarded_invoke(name, args, recording=raw)`. Omitting the keyword
 keeps the existing unrecorded path. A malformed recording consumes the
 session and fails before dispatch; it never falls back to that path.

@@ -84,8 +84,10 @@ instead. The host supplies the complete correlated turn and a verified
 snapshot; Rust derives the canonical request. Export the recorded attempt
 with `OperationLedger::attempt_evidence_bytes` and retain independent anchors
 for [offline replay](06-cli.md#offline-replay). The
-[Pydantic AI prototype](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/examples/pydantic-ai)
-demonstrates the same path through the Python wheel with a synthetic service.
+[optional Pydantic AI adapter](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/bindings/pydantic-ai)
+registers a single keyed write through this SDK. Its
+[offline example](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/examples/pydantic-ai)
+checks direct SDK parity and replay without the agent.
 
 ## The model is behind a trait
 

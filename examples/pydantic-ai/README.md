@@ -1,24 +1,20 @@
 # Guard a Pydantic AI stock reservation
 
 Keep the agent and the warehouse method. Change **which tool is registered**.
-This offline prototype runs one Pydantic AI `Agent` configuration with three
+This offline example runs one Pydantic AI `Agent` configuration with three
 different dispatch paths. It uses a real tool loop, a local `FunctionModel`,
 a synthetic warehouse and, for FACET, a private SQLite ledger.
 
-**Tested here:** CPython 3.14.7 (GIL), macOS arm64, `pydantic-ai-slim==2.85.0`,
-a local `facet-runtime` 0.2.0a12 wheel and the matching `facet-fct` review build.
-Use this checkout, not a released binary or an index package named facet-runtime.
+Use [the adapter compatibility table](../../bindings/pydantic-ai/README.md#compatibility)
+and the matching local `facet-fct` review build. Neither FACET package is published.
 
 ## Run it
 
-From the repository root, follow [Check the wheel](../../bindings/python/README.md#check-the-wheel)
-through the **retained wheel** example. Keep the same shell with `$py` set
-to the new consumer interpreter. Only this example needs Pydantic AI.
-Installing it requires package access. The agent and tests need no API key.
+From the repository root, [install the adapter and SDK](../../bindings/pydantic-ai/README.md#install-from-this-checkout).
+Keep the same shell with `$py` set to the new consumer interpreter.
+The agent and tests need no API key.
 
 ```bash
-"$py" -I -m pip install --only-binary=:all: 'pydantic-ai-slim==2.85.0'
-"$py" -I -m pip check
 cargo build --offline --locked --release --bin facet-fct
 "$py" -B examples/pydantic-ai/demo.py
 "$py" -B examples/pydantic-ai/test_agent.py -v
@@ -59,7 +55,7 @@ only `reserve(sku)`.
 1. [demo.py](demo.py) selects one tool before constructing the agent.
    The FACET path compiles [stock.facet](stock.facet) with a host-supplied
    boolean (default deny). The agent receives only the guarded tool.
-2. [dispatch.py](dispatch.py) checks the original tool schema against
+2. [The installed adapter](../../bindings/pydantic-ai/src/facet_pydantic_ai/__init__.py) checks the original tool schema against
    `Stock.reserve` and registers a synchronous `Tool.from_schema`. This
    registration delegates argument validation to Rust. The wrapper reads
    the complete model response from `RunContext`, not just decoded kwargs.
@@ -97,7 +93,7 @@ be independently protected. Replay verifies the recorded result, not a
 real-world effect. It never calls the model or the warehouse.
 
 **Boundary:** one initial prompt and one non-streamed write proposal, no
-history, retries, other tools or parallel dispatch. The offline provider
+history, retries, other tools or parallel dispatch. The Pydantic AI
 profile commits to the prompt, tool name and schema, and to the returned
 call ID, name and arguments, not to an HTTP exchange. This is not a
 general framework adapter, an approval flow or a sandbox against host

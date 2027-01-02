@@ -1,0 +1,17 @@
+[build-system]
+requires = ["flit_core==4.2.0"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "facet-pydantic-ai"
+version = "0.1.0a1"
+description = "Single-write Pydantic AI tool adapter for the native FACET review SDK"
+requires-python = ">=3.14,<3.15"
+license = "MIT OR Apache-2.0"
+dependencies = [
+  "facet-runtime==0.2.0a12",
+  "pydantic-ai-slim>=2.84.0,<=2.85.0",
+]
+
+[tool.flit.module]
+name = "facet_pydantic_ai"

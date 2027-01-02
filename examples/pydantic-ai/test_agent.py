@@ -5,13 +5,24 @@ import os
 import subprocess
 import tempfile
 import unittest
+from importlib.metadata import version
 from pathlib import Path
+from types import SimpleNamespace
 
 import demo
 import facet_runtime as facet
-from dispatch import UnsupportedTurn, encode, guarded_tool
+from demo import encode
+from facet_pydantic_ai import UnsupportedTurn, guarded_write
+from pydantic_ai import Agent, Tool
 from pydantic_ai.exceptions import ToolRetriesExceeded, UnexpectedModelBehavior
-from pydantic_ai.messages import TextPart, ToolCallPart
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.function import FunctionModel
 
 
 class StockAgent(unittest.TestCase):
@@ -40,9 +51,12 @@ class StockAgent(unittest.TestCase):
     def test_schema_drift_stops_before_registration(self):
         contract = facet.compile(demo.CONTRACT, mode="exec")
         with self.assertRaisesRegex(facet.FacetError, "invalid_schema"):
-            guarded_tool(
+            guarded_write(
                 contract,
-                {"type": "object"},
+                "Stock.reserve",
+                schema={"type": "object"},
+                output_schema={"type": "string"},
+                description="Reserve one unit.",
                 handler=None,
                 options={},
                 run_id="unused",
@@ -93,6 +107,197 @@ class StockAgent(unittest.TestCase):
                 self.invoke(demo.proposal({"sku": "A1"}), second)
         self.assertEqual(self.warehouse.entries, [])
         self.assertEqual(self.decisions, [])
+
+    def test_registration_excludes_direct_service_and_qualified_aliases(self):
+        for alias in ("Stock.reserve", "warehouse.reserve", "dispatch", "confirm"):
+            with self.subTest(alias=alias), self.assertRaises(ToolRetriesExceeded):
+                self.invoke(ToolCallPart(alias, {"sku": "A1"}, tool_call_id="alias"))
+        self.assertEqual(self.turns, [["reserve"]] * 4)
+        self.assertEqual(self.decisions, [])
+        self.assertEqual(self.warehouse.entries, [])
+
+    def test_incomplete_or_uncorrelated_turn_cannot_enter_service(self):
+        tool = demo.tools(
+            "facet", self.warehouse, True, self.ledger, "first", self.decisions
+        )
+        self.assertEqual(tool.max_retries, 0)
+        self.assertTrue(tool.sequential)
+        for state, reason, call_id in (
+            ("complete", "length", "call-1"),
+            ("complete", "content_filter", "call-1"),
+            ("complete", "error", "call-1"),
+            ("complete", "tool_call", "other"),
+            ("interrupted", None, "call-1"),
+            ("suspended", None, "call-1"),
+            ("incomplete", None, "call-1"),
+        ):
+            ctx = SimpleNamespace(
+                tool_name="reserve",
+                tool_call_id=call_id,
+                messages=[
+                    ModelRequest(parts=[UserPromptPart("A1")]),
+                    ModelResponse(
+                        parts=[demo.proposal({"sku": "A1"})],
+                        state=state,
+                        finish_reason=reason,
+                    ),
+                ],
+            )
+            with (
+                self.subTest(state=state, reason=reason, call_id=call_id),
+                self.assertRaises(UnsupportedTurn),
+            ):
+                tool.function(ctx, sku="A1")
+        self.assertEqual(self.warehouse.entries, [])
+        self.assertEqual(self.decisions, [])
+
+    def test_non_stock_interface_uses_compiled_result_and_only_one_session(self):
+        source = self.directory / "queue.facet"
+        source.write_text(
+            demo.CONTRACT.read_text()
+            .replace("Stock", "Queue")
+            .replace("reserve", "enqueue")
+            .replace("sku", "ticket")
+            .replace("-> string", "-> int")
+            .replace("default=false", "default=true")
+        )
+        contract = facet.compile(source, mode="exec")
+
+        def enqueue(ticket: str) -> int:
+            raise AssertionError("only the exported schema may be used")
+
+        schema = Tool(enqueue).tool_def.parameters_json_schema
+        entered = []
+
+        def handle(raw, key):
+            entered.append((json.loads(raw), key))
+            return b"7"
+
+        def confirm(key, attempt):
+            if entered == [({"ticket": "T1"}, key)]:
+                return "succeeded"
+
+        args = {
+            "schema": schema,
+            "description": "Queue a ticket.",
+            "handler": handle,
+            "options": dict(
+                **demo.SCOPE,
+                ledger=self.ledger,
+                actor_hash=demo.digest(b"agent"),
+                service="queue",
+                charge=1,
+                intent_hash=demo.digest(b"ticket"),
+                record=lambda event: True,
+                confirm=confirm,
+            ),
+            "run_id": "queue",
+            "snapshot": {},
+        }
+        with self.assertRaisesRegex(facet.FacetError, "invalid_schema"):
+            guarded_write(
+                contract, "Queue.enqueue", output_schema={"type": "string"}, **args
+            )
+        tool = guarded_write(
+            contract, "Queue.enqueue", output_schema={"type": "integer"}, **args
+        )
+        schema.clear()
+
+        def respond(messages, info):
+            self.assertEqual([t.name for t in info.function_tools], ["enqueue"])
+            if len(messages) == 1:
+                return ModelResponse(
+                    parts=[ToolCallPart("enqueue", {"ticket": "T1"}, tool_call_id="q")]
+                )
+            self.assertEqual(messages[-1].parts[0].content, 7)
+            return ModelResponse(parts=[TextPart("queued")])
+
+        agent = Agent(FunctionModel(respond), tools=[tool], retries=0)
+        self.assertEqual(agent.run_sync("T1").output, "queued")
+        with self.assertRaisesRegex(facet.FacetError, "consumed"):
+            agent.run_sync("T1")
+        self.assertEqual(len(entered), 1)
+
+    def test_direct_sdk_parity_for_each_attempt(self):
+        for case, (permitted, args, fault) in demo.CASES.items():
+            with self.subTest(case=case):
+                direct = self.attempt(case, permitted, args, fault, direct=True)
+                adapted = self.attempt(case, permitted, args, fault, direct=False)
+                self.assertEqual(direct, adapted)
+
+    def attempt(self, case, permitted, args, fault, *, direct):
+        ledger = self.directory / f"{case}-{direct}.db"
+        facet.create_ledger(ledger, **demo.SCOPE)
+        service, decisions = demo.Warehouse(fault), []
+        identity = {"run_id": case, "turn": 1, "call_id": "call-1"}
+        try:
+            if direct:
+                snapshot = {"permitted": permitted}
+                inputs = self.directory / "inputs.json"
+                inputs.write_bytes(encode(snapshot))
+                contract = facet.compile(
+                    demo.CONTRACT, runtime_input=inputs, mode="exec"
+                )
+                session = contract.bind_keyed_write(
+                    "Stock.reserve",
+                    lambda raw, key: encode(
+                        service.reserve(json.loads(raw)["sku"], key)
+                    ),
+                    **demo.SCOPE,
+                    actor_hash=demo.digest(b"operator"),
+                    intent_hash=demo.INTENT,
+                    ledger=ledger,
+                    charge=7,
+                    service="warehouse",
+                    confirm=service.confirm,
+                    record=lambda event: decisions.append(json.loads(event)) is None,
+                )
+                schema = {
+                    "type": "object",
+                    "properties": {"sku": {"type": "string"}},
+                    "required": ["sku"],
+                    "additionalProperties": False,
+                }
+                recording = encode(
+                    {
+                        **identity,
+                        "provider_id": "pydantic-ai",
+                        "provider_version": version("pydantic-ai-slim"),
+                        "provider_request": {
+                            "prompt": "A1",
+                            "tool": "reserve",
+                            "schema": schema,
+                        },
+                        "provider_response": {
+                            "id": "call-1",
+                            "name": "reserve",
+                            "arguments": args,
+                        },
+                        "verified_snapshot": snapshot,
+                    }
+                )
+                status = json.loads(
+                    session.guarded_invoke(
+                        "Stock.reserve", encode(args), recording=recording
+                    )
+                )
+            else:
+                status = demo.run(
+                    "facet",
+                    service,
+                    ledger,
+                    [demo.proposal(args)],
+                    permitted=permitted,
+                    run_id=case,
+                    decisions=decisions,
+                    turns=[],
+                )
+        except facet.FacetError as error:
+            status = error.args[0]
+        receipt = facet.attempt_evidence(ledger, **demo.SCOPE, **identity)
+        key = json.loads(receipt)["metadata"]["operation_id"]
+        history = facet.ledger_attempts(ledger, **demo.SCOPE, operation_id=key)
+        return status, decisions, service.entries, service.orders, history, receipt
 
     def test_invalid_result_never_reaches_a_model_continuation(self):
         self.warehouse.fault = "invalid"

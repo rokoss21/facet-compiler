@@ -121,6 +121,10 @@ jobs:
         run: |
           test "$(rustc --version | cut -d' ' -f2)" = "$RUST_VERSION"
           bash bindings/python/check-wheel.sh
+      - name: Check optional Pydantic AI adapter against both supported versions
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: bash bindings/pydantic-ai/check-matrix.sh
 
   spec-examples-matrix:
     name: Spec Examples Matrix

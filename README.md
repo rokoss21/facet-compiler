@@ -98,7 +98,7 @@ form above remains valid.
 | Trace a value to its source before and after overrides | [Inspect the syntax tree and merged blocks](./docs/06-cli.md#inspect) |
 | Test contracts without a provider | [Isolated tests](./docs/09-testing.md) and [example suite](./examples/spec/08_test_suite.facet) |
 | Run guarded Python reads or a ledger-backed write without a model | [Local wheel and example](./bindings/python/README.md) (review only, not on PyPI) |
-| Keep a Pydantic AI agent and guard one tool | [Compare plain, native Python and FACET dispatch](./examples/pydantic-ai/README.md), then replay five synthetic outcomes with the CLI (review prototype) |
+| Keep a Pydantic AI agent and guard one write | [Install the optional adapter](./bindings/pydantic-ai/README.md) or [compare three dispatch paths](./examples/pydantic-ai/README.md) and replay five synthetic outcomes (review only) |
 | Build and verify a local Python wheel | [CPython 3.14 with the GIL, macOS arm64 or Linux x86-64](./bindings/python/README.md#check-the-wheel) |
 | Check an exported Pydantic v2 or JSON Schema against a compiled tool | [Verify the input and optional result schema](./bindings/python/README.md#check-a-tool-schema-before-binding) before binding a handler |
 | Embed the review compiler and guard tool calls in Rust | [Native host API](./docs/19-agent-loop.md#native-read-session) |

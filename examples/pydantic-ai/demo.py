@@ -12,7 +12,7 @@ os.environ["PYDANTIC_AI_NO_VERSION_CHECK"] = "1"
 os.environ["PYDANTIC_AI_NO_BANNER"] = "1"
 
 import facet_runtime as facet
-from dispatch import encode, guarded_tool, single_write
+from facet_pydantic_ai import guarded_write, single_write
 from pydantic_ai import Agent, RunContext, Tool, models
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
@@ -20,6 +20,10 @@ from pydantic_ai.models.function import FunctionModel
 
 models.ALLOW_MODEL_REQUESTS = False
 CONTRACT = Path(__file__).with_name("stock.facet")
+
+
+def encode(value):
+    return json.dumps(value, allow_nan=False, separators=(",", ":")).encode()
 
 
 def digest(raw):
@@ -57,7 +61,7 @@ def tools(mode, service, permitted, ledger, run_id, decisions):
         return service.reserve(sku, INTENT)
 
     def native(ctx: RunContext, sku: str) -> str:
-        single_write(ctx)
+        single_write(ctx, "reserve")
         if not permitted:
             raise PermissionError
         result = reserve(sku)
@@ -85,9 +89,12 @@ def tools(mode, service, permitted, ledger, run_id, decisions):
     def dispatch(raw, key):
         return encode(service.reserve(json.loads(raw)["sku"], key))
 
-    return guarded_tool(
+    return guarded_write(
         contract,
-        Tool(reserve).tool_def.parameters_json_schema,
+        "Stock.reserve",
+        schema=Tool(reserve).tool_def.parameters_json_schema,
+        output_schema={"type": "string"},
+        description="Reserve one unit.",
         handler=dispatch,
         options=dict(
             **SCOPE,
