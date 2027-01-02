@@ -298,3 +298,37 @@ fn collect_guard_latency() {
     out.sync_all().unwrap();
     println!("{}", report["summary"]);
 }
+
+#[test]
+fn published_samples() {
+    let bytes = include_bytes!("../docs/benchmarks/guard-m5-max.json");
+    let doc = include_str!("../docs/17-benchmark-report.md");
+    assert!(doc.contains(&digest(bytes)[7..]));
+    let data: Value = serde_json::from_slice(bytes).unwrap();
+    let stages = [
+        ("guard_allow", 1000),
+        ("guard_deny", 1000),
+        ("fresh_compile", 30),
+        ("sqlite_cancel", 50),
+        ("offline_replay", 100),
+        ("loopback_rtt", 100),
+    ];
+    assert_eq!(data["blocks_ns"].as_object().unwrap().len(), stages.len());
+    for (stage, n) in stages {
+        let blocks: Vec<Vec<u64>> =
+            serde_json::from_value(data["blocks_ns"][stage].clone()).unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert!(blocks.iter().all(|block| block.len() == n));
+        let stats = summary(&blocks);
+        assert_eq!(stats, data["summary"][stage]);
+        let us = |ns: u64| format!("{}.{:03}", ns / 1000, ns % 1000);
+        let row = format!(
+            "| `{stage}` | {} | {} | {} | {} |",
+            n * 3,
+            us(stats["p50_ns"].as_u64().unwrap()),
+            us(stats["p95_ns"].as_u64().unwrap()),
+            us(*blocks.iter().flatten().max().unwrap()),
+        );
+        assert!(doc.lines().any(|line| line == row), "{row}");
+    }
+}

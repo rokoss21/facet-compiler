@@ -103,6 +103,7 @@ form above remains valid.
 | Build and verify a local Python wheel | [CPython 3.14 with the GIL, macOS arm64 or Linux x86-64](./bindings/python/README.md#check-the-wheel) |
 | Check an exported Pydantic v2 or JSON Schema against a compiled tool | [Verify the input and optional result schema](./bindings/python/README.md#check-a-tool-schema-before-binding) before binding a handler |
 | Embed the review compiler and guard tool calls in Rust | [Native host API](./docs/19-agent-loop.md#native-read-session) |
+| Estimate local policy overhead | [M5 Max measurements and raw samples](./docs/17-benchmark-report.md) for 100 rules and 20,000-byte arguments, excluding inference |
 | Replay a recorded conversation | [Agent loop](./docs/19-agent-loop.md) and [adapter compatibility matrix](./docs/20-adapters.md#adapter-compatibility) |
 | Test model requests without API keys | [Loopback HTTP tests](./docs/20-adapters.md#optional-native-http-transport) and [initial request retries](./docs/20-adapters.md#retrying-the-initial-request) (Rust review feature) |
 | See a local Qwen4 run | [oMLX: Chat and Messages](./docs/20-adapters.md#local-qwen-check). One handler entry when allowed, zero on denial or truncation in each format (two trials per case). |
