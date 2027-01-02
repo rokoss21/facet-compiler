@@ -8,5 +8,8 @@ fct-ast = { workspace = true }
 fct-parser = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { version = "1.40", features = ["fs", "time", "rt-multi-thread"] }
+
+[dev-dependencies]
 tempfile = "3.10"

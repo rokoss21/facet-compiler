@@ -92,6 +92,7 @@ form above remains valid.
 
 | Goal | Start here |
 |---|---|
+| Preview a single request locally in Node or a browser | [Build the standalone WASM binding](./crates/fct-wasm/README.md) (Pure, review only; no imports or tool dispatch) |
 | Compile literal messages without running lenses or layout | [Portable Core](./docs/06-cli.md#portable-core) for alpha.10 through alpha.12 |
 | Assemble a request from retrieved excerpts | [Retrieval example](./docs/05-examples-guide.md) with typed runtime input |
 | Declare tools and control their exposure | [Interfaces and policy](./examples/spec/06_interfaces_policy.facet) |

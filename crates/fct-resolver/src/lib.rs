@@ -60,8 +60,10 @@
 use fct_ast::{FacetBlock, FacetDocument, FacetNode, ImportNode};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_family = "wasm"))]
 use std::time::Duration;
 use thiserror::Error;
+#[cfg(not(target_family = "wasm"))]
 use tokio::time::timeout;
 
 /// Comprehensive error types for secure import resolution.
@@ -223,6 +225,15 @@ struct ResolverContext {
 }
 
 impl ResolverContext {
+    #[cfg(target_family = "wasm")]
+    fn new(config: ResolverConfig) -> Self {
+        Self {
+            config,
+            import_stack: Vec::new(),
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     fn new(mut config: ResolverConfig) -> Self {
         if let Ok(base_dir) = config.base_dir.canonicalize() {
             config.base_dir = base_dir;
@@ -293,6 +304,7 @@ impl ResolverContext {
 
         // §7.1 sandbox violations take precedence over host diagnostics.
         self.check_suspicious_encoding(import_path)?;
+        #[cfg(any(unix, windows))]
         self.check_sensitive_locations(path)?;
 
         // Resolve relative to the importing file directory if available.
@@ -345,6 +357,7 @@ impl ResolverContext {
     }
 
     /// Check for access to sensitive system locations
+    #[cfg(any(unix, windows))]
     fn check_sensitive_locations(&self, path: &Path) -> ResolverResult<()> {
         #[cfg(windows)]
         {
@@ -707,7 +720,15 @@ impl Resolver {
         resolved
     }
 
+    #[cfg(target_family = "wasm")]
+    fn read_file_with_timeout(&self, path: &Path) -> ResolverResult<String> {
+        Err(ResolverError::ImportNotFound {
+            path: path.display().to_string(),
+        })
+    }
+
     /// Read file with timeout to prevent hanging on slow/network filesystems
+    #[cfg(not(target_family = "wasm"))]
     fn read_file_with_timeout(&self, path: &Path) -> ResolverResult<String> {
         let rt = tokio::runtime::Runtime::new().map_err(|e| {
             ResolverError::Io(std::io::Error::other(format!(

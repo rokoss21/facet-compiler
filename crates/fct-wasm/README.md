@@ -1,231 +1,87 @@
-# fct-wasm
+# fct-wasm: preview a request locally
 
-WebAssembly bindings for FACET v2.0 Compiler - enabling deterministic AI agent behavior compilation in the browser and Node.js.
+Turn one FACET document and a JSON object into a provider-independent
+request in a browser or Node.js. The module builds the request; it never
+sends it to a model or dispatches a tool.
 
-## Installation
+**Source build only.** Binding `0.2.0-alpha.1` is a review build, not a
+published npm package. It uses the same Rust request pipeline as the
+review CLI (`0.2.0-alpha.12`). The language defaults to FACET `2.1.3`;
+select `2.2.0-alpha.12` explicitly with `@meta.facet_version`.
 
-### NPM
-```bash
-npm install @facet/fct-wasm
-```
+## Build and try it
 
-### CDN (Browser)
-```html
-<script type="module">
-  import init, { FacetCompiler } from 'https://cdn.skypack.dev/@facet/fct-wasm';
-</script>
-```
+From the repository root, with the [pinned Rust toolchain](../../rust-toolchain.toml)
+and Node.js 22 or newer:
 
-## Usage
-
-### Browser
-
-```javascript
-import init, { FacetCompiler } from '@facet/fct-wasm';
-
-// Initialize the WASM module
-await init();
-
-// Create compiler instance
-const compiler = new FacetCompiler();
-
-// Parse FACET code
-const parseResult = compiler.parse(`
-  @system {
-    role: "helpful assistant"
-  }
-  
-  @user {
-    query: "Hello, world!"
-  }
-  
-  @assistant {
-    response: "Hello! How can I help you today?"
-  }
-`);
-
-if (parseResult.success) {
-  console.log('Parsed AST:', parseResult.ast);
-  
-  // Validate the AST
-  const validationResult = compiler.validate(parseResult.ast);
-  
-  if (validationResult.success) {
-    // Render to final output
-    const renderResult = compiler.render(parseResult.ast);
-    
-    if (renderResult.success) {
-      console.log('Rendered output:', renderResult.output);
-    }
-  }
-}
-```
-
-### Node.js
-
-```javascript
-const wasm = require('@facet/fct-wasm');
-
-async function main() {
-  // Initialize
-  await wasm.init();
-  
-  // One-shot compilation
-  const result = wasm.compile(`
-    @vars {
-      name: "Alice"
-    }
-    
-    @system {
-      role: "helpful assistant"
-    }
-  `, {
-    // Optional context variables
-    context: { user_type: "premium" }
-  });
-  
-  if (result.success) {
-    console.log('AST:', result.ast);
-    console.log('Rendered:', result.rendered);
-  } else {
-    console.error('Errors:', result.errors);
-  }
-}
-
-main().catch(console.error);
-```
-
-### TypeScript Support
-
-Full TypeScript definitions are included:
-
-```typescript
-interface ParseResult {
-  success: boolean;
-  ast?: any;
-  error?: string;
-}
-
-interface ValidationResult {
-  success: boolean;
-  errors: string[];
-}
-
-interface RenderResult {
-  success: boolean;
-  output?: any;
-  error?: string;
-}
-
-interface CompileResult {
-  success: boolean;
-  ast?: any;
-  rendered?: any;
-  errors: string[];
-}
-
-declare class FacetCompiler {
-  constructor();
-  parse(source: string): ParseResult;
-  validate(ast: any): ValidationResult;
-  render(ast: any, context?: any): RenderResult;
-  compile(source: string, context?: any): CompileResult;
-}
-
-export function init(): Promise<void>;
-export function compile(source: string, context?: any): CompileResult;
-export function version(): string;
-```
-
-## API Reference
-
-### `init(): Promise<void>`
-Initializes the WebAssembly module. Must be called before using any other functions.
-
-### `FacetCompiler`
-Main compiler class for working with FACET documents.
-
-#### Methods
-
-- `parse(source: string): ParseResult`
-  Parses FACET source code into an AST.
-  
-- `validate(ast: any): ValidationResult`
-  Validates a parsed AST.
-  
-- `render(ast: any, context?: any): RenderResult`
-  Renders an AST to final output.
-  
-- `compile(source: string, context?: any): CompileResult`
-  One-shot: parse → validate → render.
-
-### `compile(source: string, context?: any): CompileResult`
-Convenience function for one-shot compilation without creating a compiler instance.
-
-### `version(): string`
-Returns the FACET compiler version.
-
-## Building from Source
-
-```bash
-# Install wasm-pack
-cargo install wasm-pack
-
-# Build for web
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version 0.2.130
+bash crates/fct-wasm/build.sh
 cd crates/fct-wasm
-wasm-pack build --target web --out-dir pkg
-
-# Build for Node.js
-wasm-pack build --target nodejs --out-dir pkg-node
-
-# Build for bundlers
-wasm-pack build --target bundler --out-dir pkg-bundler
+node <<'JS'
+const { compile } = require("./pkg-node/fct_wasm.js");
+const source = `@vars
+  query: @input(type="string") |> trim()
+@user
+  content: $query
+`;
+const result = compile(source, { query: "  Is A1 in stock?  " });
+if (!result.success) throw new Error(result.error);
+console.log(result.rendered.messages[0].content); // Is A1 in stock?
+JS
 ```
 
-## Features
+For the [browser example](example/index.html), run
+`python3 -m http.server 8080 --bind 127.0.0.1` from `crates/fct-wasm`,
+then open [the local page](http://127.0.0.1:8080/example/).
+The browser loads the JS glue and WASM from that server. In your own
+ES module, use `import load, { compile } from "./pkg/fct_wasm.js"`
+and `await load()` once before calling `compile`.
 
-- ✅ Parse FACET documents in the browser
-- ✅ Validate types and constraints
-- ✅ Execute R-DAG and render output
-- ✅ TypeScript definitions
-- ✅ Tree-shakable ES modules
-- ✅ Small footprint (~150KB gzipped)
-- ✅ Fast compilation (sub-millisecond for typical documents)
+## Contract
 
-## Browser Support
+- `compile(source, context?)` and `new FacetCompiler().compile(...)`
+  return `{ success, ast, rendered, canonicalJson, errors }` on success.
+  Use `rendered` for inspection and `canonicalJson` for exact canonical
+  bytes (UTF-8). Do not reconstruct those bytes with `JSON.stringify`.
+- Pass runtime inputs by variable **name**, not by path. Omit context
+  to use declared defaults. Use a plain JSON data object or, for untrusted
+  input, raw JSON object text. Only text can preserve duplicate keys and
+  number spelling for the bounded decoder (1 MiB). Passing a JS object
+  can invoke its getters or `toJSON`; do not pass untrusted executable objects.
+- `compiler.parse(source)` returns a syntax view in `.ast`. After parsing,
+  `compiler.validate(ast)` checks the standalone scope and types without
+  requiring inputs. `compiler.render(ast, context?)` returns the request
+  as `.output` plus `.canonicalJson`. Both reparse `ast.source`: editing
+  the displayed nodes cannot change the compiled contract. Call
+  `compiler.free()` when finished.
+- On failure, check `success === false` and read `error` or `errors[0]`.
+  For example, `{ query: 42 }` fails with `F453` in the example above.
+  There is no partial request. An incompatible profile is not a syntax error.
 
-- Chrome 57+
-- Firefox 52+
-- Safari 11+
-- Edge 16+
+## Supported boundary
 
-## Node.js Support
+Standalone Hypervisor **Pure** only, with the CLI defaults: gas limit
+10,000, fallback budget 4,096 FACET Units, target `unknown-provider`.
+The [shared Rust path](../fct-render/src/request.rs) validates the resolved
+document, evaluates variables, applies layout and renders the request.
+The binding supports policy-filtered **exposure** of tool schemas, not
+permission to **call** tools. Layout sizes must fit wasm32.
 
-- Node.js 14+ (ESM)
-- Node.js 12+ (CommonJS with bundler)
+No file loader, `@test` runner, external lens host, cache seeding, provider
+transport, execution artifact, replay or tool execution is exposed.
+`@import`, `@test` and earlier recognized preview selectors fail with
+`F801` during validation/compilation. Use the [native CLI](../../docs/06-cli.md)
+for those workflows. This is not a full Hypervisor conformance claim.
 
-## Local Development
+## Verify the boundary
 
-To run the example locally:
-
-```bash
-# Build WASM package
-cd crates/fct-wasm
-chmod +x build.sh
-./build.sh
-
-# Serve the example directory
-cd example
-python -m http.server 8000
-# Or use any static file server
-```
-
-Then open http://localhost:8000 in your browser.
-
-### CORS Note
-
-When opening the HTML file directly (`file://`), browsers block WebAssembly loading due to CORS policy. Use a local web server as shown above.
-
-## License
-
-MIT OR Apache-2.0
+From the repository root, run `bash crates/fct-wasm/check.sh`. Set
+`CHROME_BIN` to a Chromium executable if `google-chrome` is not on PATH.
+The [test](tests/parity.mjs) compares Node and headless Chromium with
+`facet-fct run --pure` and a [fixed canonical request](tests/stock.json).
+It checks the [stock contract](tests/stock.facet) with two contexts,
+including a denied exposure, plus a legacy Unicode layout case against
+`inspect`. Negative cases cover malformed inputs, layout, imports and tests.
+Neither a provider nor an API key is needed.

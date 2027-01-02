@@ -1,305 +1,186 @@
-use fct_ast::FacetDocument;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-use std::collections::HashMap;
+//! Pure, standalone request compilation. No provider, filesystem or tool host.
+use anyhow::{anyhow, bail, Context, Result};
+use fct_ast::{BodyNode, Edition, FacetDocument, FacetNode, ScalarValue, ValueNode};
+use fct_render::request::{compile_resolved, runtime_inputs};
+use js_sys::JSON;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use wasm_bindgen::prelude::*;
 
-// Initialize panic hook for better error messages in console
 #[wasm_bindgen(start)]
-pub fn main() {
+pub fn init() {
     console_error_panic_hook::set_once();
 }
 
-/// Result types for WASM interface
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ParseResult {
-    success: bool,
-    ast: Option<serde_json::Value>,
-    error: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ValidationResult {
-    success: bool,
-    errors: Vec<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RenderResult {
-    success: bool,
-    output: Option<serde_json::Value>,
-    error: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompileResult {
-    success: bool,
-    ast: Option<serde_json::Value>,
-    rendered: Option<serde_json::Value>,
-    errors: Vec<String>,
-}
-
-/// FACET WebAssembly Compiler
-#[wasm_bindgen]
-pub struct FacetCompiler {
-    validator: fct_validator::TypeChecker,
-}
-
-impl Default for FacetCompiler {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[wasm_bindgen]
-impl FacetCompiler {
-    /// Create a new FACET compiler instance
-    #[wasm_bindgen(constructor)]
-    pub fn new() -> FacetCompiler {
-        FacetCompiler {
-            validator: fct_validator::TypeChecker::new(),
-        }
-    }
-
-    /// Parse FACET source code into AST
-    #[wasm_bindgen(js_name = parse)]
-    pub fn parse_facet(&self, source: &str) -> JsValue {
-        match fct_parser::parse_document(source) {
-            Ok(doc) => {
-                let json = serde_json::to_value(&doc).unwrap_or_default();
-                let result = ParseResult {
-                    success: true,
-                    ast: Some(json),
-                    error: None,
-                };
-                serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED)
-            }
-            Err(e) => {
-                let result = ParseResult {
-                    success: false,
-                    ast: None,
-                    error: Some(e.to_string()),
-                };
-                serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED)
-            }
-        }
-    }
-
-    /// Validate parsed AST
-    #[wasm_bindgen(js_name = validate)]
-    pub fn validate_ast(&mut self, ast_json: JsValue) -> JsValue {
-        // Convert JsValue to FacetDocument
-        let doc: Result<FacetDocument, _> = serde_wasm_bindgen::from_value(ast_json);
-
-        match doc {
-            Ok(document) => match self.validator.validate(&document) {
-                Ok(_) => {
-                    let result = ValidationResult {
-                        success: true,
-                        errors: vec![],
-                    };
-                    serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED)
-                }
-                Err(e) => {
-                    let result = ValidationResult {
-                        success: false,
-                        errors: vec![e.to_string()],
-                    };
-                    serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED)
-                }
-            },
-            Err(e) => {
-                let result = ValidationResult {
-                    success: false,
-                    errors: vec![format!("Invalid AST: {}", e)],
-                };
-                serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED)
-            }
-        }
-    }
-
-    /// Render AST to final output
-    #[wasm_bindgen(js_name = render)]
-    pub fn render_ast(&self, ast_json: JsValue, context_json: Option<JsValue>) -> JsValue {
-        let doc: Result<FacetDocument, _> = serde_wasm_bindgen::from_value(ast_json);
-
-        if let Err(e) = doc {
-            let result = RenderResult {
-                success: false,
-                output: None,
-                error: Some(format!("Invalid AST: {}", e)),
-            };
-            return serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED);
-        }
-
-        let document = doc.unwrap();
-
-        // Parse context if provided
-        let _context_map = if let Some(ctx) = context_json {
-            match serde_wasm_bindgen::from_value::<HashMap<String, serde_json::Value>>(ctx) {
-                Ok(map) => Some(map),
-                Err(e) => {
-                    let result = RenderResult {
-                        success: false,
-                        output: None,
-                        error: Some(format!("Invalid context: {}", e)),
-                    };
-                    return serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED);
-                }
-            }
-        } else {
-            None
-        };
-
-        // Build R-DAG and execute
-        let mut engine = fct_engine::RDagEngine::new();
-        match engine.build(&document) {
-            Ok(_) => {
-                match engine.validate() {
-                    Ok(_) => {
-                        let mut ctx = fct_engine::ExecutionContext::new(10000);
-                        match engine.execute(&mut ctx) {
-                            Ok(_) => {
-                                // For WASM, return simplified output without full rendering
-                                let output = json!({
-                                    "blocks": document.blocks.len(),
-                                    "variables": ctx.variables.len(),
-                                    "executed": true
-                                });
-                                let result = RenderResult {
-                                    success: true,
-                                    output: Some(output),
-                                    error: None,
-                                };
-                                serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED)
-                            }
-                            Err(e) => {
-                                let result = RenderResult {
-                                    success: false,
-                                    output: None,
-                                    error: Some(format!("Execution error: {}", e)),
-                                };
-                                serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED)
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        let result = RenderResult {
-                            success: false,
-                            output: None,
-                            error: Some(format!("Validation error: {}", e)),
-                        };
-                        serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED)
-                    }
-                }
-            }
-            Err(e) => {
-                let result = RenderResult {
-                    success: false,
-                    output: None,
-                    error: Some(format!("Build error: {}", e)),
-                };
-                serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED)
-            }
-        }
-    }
-
-    /// Compile FACET source code (parse + validate + render)
-    #[wasm_bindgen(js_name = compile)]
-    pub fn compile_facet(&mut self, source: &str, context_json: Option<JsValue>) -> JsValue {
-        // Parse
-        let parse_result = self.parse_facet(source);
-        let parse_success = js_sys::Reflect::get(&parse_result, &"success".into())
-            .unwrap_or(JsValue::FALSE)
-            .as_bool()
-            .unwrap_or(false);
-
-        if !parse_success {
-            let error =
-                js_sys::Reflect::get(&parse_result, &"error".into()).unwrap_or(JsValue::UNDEFINED);
-            let result = CompileResult {
-                success: false,
-                ast: None,
-                rendered: None,
-                errors: vec![error.as_string().unwrap_or_default()],
-            };
-            return serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED);
-        }
-
-        let ast = js_sys::Reflect::get(&parse_result, &"ast".into()).unwrap_or(JsValue::UNDEFINED);
-
-        // Validate
-        let validate_result = self.validate_ast(ast.clone());
-        let validate_success = js_sys::Reflect::get(&validate_result, &"success".into())
-            .unwrap_or(JsValue::FALSE)
-            .as_bool()
-            .unwrap_or(false);
-
-        if !validate_success {
-            let errors_js = js_sys::Reflect::get(&validate_result, &"errors".into())
-                .unwrap_or(JsValue::UNDEFINED);
-            let errors: Vec<String> = serde_wasm_bindgen::from_value(errors_js).unwrap_or_default();
-            let result = CompileResult {
-                success: false,
-                ast: serde_wasm_bindgen::from_value(ast).ok(),
-                rendered: None,
-                errors,
-            };
-            return serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED);
-        }
-
-        // Render
-        let render_result = self.render_ast(ast.clone(), context_json);
-        let render_success = js_sys::Reflect::get(&render_result, &"success".into())
-            .unwrap_or(JsValue::FALSE)
-            .as_bool()
-            .unwrap_or(false);
-
-        if !render_success {
-            let error =
-                js_sys::Reflect::get(&render_result, &"error".into()).unwrap_or(JsValue::UNDEFINED);
-            let result = CompileResult {
-                success: false,
-                ast: serde_wasm_bindgen::from_value(ast).ok(),
-                rendered: None,
-                errors: vec![error.as_string().unwrap_or_default()],
-            };
-            return serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED);
-        }
-
-        let output =
-            js_sys::Reflect::get(&render_result, &"output".into()).unwrap_or(JsValue::UNDEFINED);
-
-        let result = CompileResult {
-            success: true,
-            ast: serde_wasm_bindgen::from_value(ast).ok(),
-            rendered: serde_wasm_bindgen::from_value(output).ok(),
-            errors: vec![],
-        };
-
-        serde_wasm_bindgen::to_value(&result).unwrap_or(JsValue::UNDEFINED)
-    }
-}
-
-/// Convenience function for one-shot compilation
-#[wasm_bindgen]
-pub fn compile(source: &str, context: Option<JsValue>) -> JsValue {
-    let mut compiler = FacetCompiler::new();
-    compiler.compile_facet(source, context)
-}
-
-/// Get version information
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// Initialize the WASM module (call this before using other functions)
+fn parse(source: &str) -> Result<FacetDocument> {
+    fct_parser::parse_document(source).map_err(|e| anyhow!(e))
+}
+
+fn resolve(doc: FacetDocument) -> Result<FacetDocument> {
+    match doc.edition().map_err(|e| anyhow!("F452: {e}"))? {
+        Edition::Legacy | Edition::Preview => (),
+        _ => bail!("F801: unsupported standalone edition"),
+    }
+    for block in &doc.blocks {
+        match block {
+            FacetNode::Import(_) | FacetNode::Test(_) => {
+                bail!("F801: standalone compilation does not support @import or @test")
+            }
+            FacetNode::Context(b)
+            | FacetNode::System(b)
+            | FacetNode::User(b)
+            | FacetNode::Assistant(b) => check_layout(&b.body)?,
+            _ => (),
+        }
+    }
+    Ok(fct_resolver::Resolver::new(Default::default()).resolve(doc)?)
+}
+
+// A native usize may be wider than a WebAssembly address. Never silently wrap.
+fn check_layout(body: &[BodyNode]) -> Result<()> {
+    for node in body {
+        if let BodyNode::KeyValue(kv) = node {
+            let value = match kv.key.as_str() {
+                "budget" | "min" => Some(&kv.value),
+                "defaults" => match &kv.value {
+                    ValueNode::Map(map) => map.get("min"),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if matches!(value, Some(ValueNode::Scalar(ScalarValue::Int(n))) if *n > u32::MAX as i64)
+            {
+                bail!("F452: layout exceeds wasm32 range")
+            }
+        }
+    }
+    Ok(())
+}
+
+fn render(source: &str, doc: FacetDocument, context: Option<JsValue>) -> Result<String> {
+    let resolved = resolve(doc)?;
+    let hash = format!(
+        "sha256:{:x}",
+        Sha256::digest(fct_parser::normalize_source(source).as_bytes())
+    );
+    let (_, output) = compile_resolved(
+        &resolved,
+        hash,
+        4096,
+        10000,
+        fct_engine::ExecutionMode::Pure,
+        "unknown-provider",
+        || {
+            let Some(context) = context else {
+                return Ok(None);
+            };
+            let raw = if let Some(raw) = context.as_string() {
+                raw
+            } else {
+                // JSON.stringify normally drops undefined and converts NaN to null.
+                let check = Closure::wrap(Box::new(|_: JsValue, v: JsValue| {
+                    if v.is_undefined()
+                        || v.is_function()
+                        || v.is_symbol()
+                        || v.as_f64().is_some_and(|n| !n.is_finite())
+                    {
+                        Err(JsValue::NULL)
+                    } else {
+                        Ok(v)
+                    }
+                })
+                    as Box<dyn FnMut(JsValue, JsValue) -> Result<JsValue, JsValue>>);
+                JSON::stringify_with_replacer(&context, check.as_ref())
+                    .ok()
+                    .and_then(|s| s.as_string())
+                    .context("F453: expected JSON context")?
+            };
+            let json = fct_adapter::decode_json(raw.as_bytes())
+                .context("F453: invalid runtime input JSON")?;
+            runtime_inputs(&json).map(Some)
+        },
+    )?;
+    Ok(fct_render::to_json_compact(&output.payload)?)
+}
+
+// The AST is an inspection view. Reparse its source instead of deserializing
+// JS numbers and untrusted node tags into compiler nodes.
+fn ast(source: &str, doc: &FacetDocument) -> Result<Value> {
+    let mut value = serde_json::to_value(doc)?;
+    value["source"] = Value::String(source.to_owned());
+    Ok(value)
+}
+
+fn source_of(ast: JsValue) -> Result<String> {
+    js_sys::Reflect::get(&ast, &"source".into())
+        .ok()
+        .and_then(|s| s.as_string())
+        .context("F452: expected parse(source).ast")
+}
+
+fn response(result: Result<Value>) -> JsValue {
+    let value = result.unwrap_or_else(|e| {
+        let message = e.to_string();
+        json!({"success": false, "error": message, "errors": [message],
+            "ast": null, "output": null, "rendered": null, "canonicalJson": null})
+    });
+    JSON::parse(&value.to_string()).expect("serialized JSON")
+}
+
 #[wasm_bindgen]
-pub fn init() {
-    console_error_panic_hook::set_once();
+#[derive(Default)]
+pub struct FacetCompiler;
+
+#[wasm_bindgen]
+impl FacetCompiler {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn parse(&self, source: &str) -> JsValue {
+        response((|| {
+            let doc = parse(source)?;
+            Ok(json!({"success":true, "ast":ast(source, &doc)?, "error":null}))
+        })())
+    }
+
+    pub fn validate(&self, ast: JsValue) -> JsValue {
+        response((|| {
+            let doc = resolve(parse(&source_of(ast)?)?)?;
+            fct_validator::validate_document(&doc)?;
+            Ok(json!({"success":true, "errors":[]}))
+        })())
+    }
+
+    pub fn render(&self, ast: JsValue, context: Option<JsValue>) -> JsValue {
+        response((|| {
+            let source = source_of(ast)?;
+            let raw = render(&source, parse(&source)?, context)?;
+            let output: Value = serde_json::from_str(&raw)?;
+            Ok(json!({"success":true, "output":output, "canonicalJson":raw, "error":null}))
+        })())
+    }
+
+    pub fn compile(&self, source: &str, context: Option<JsValue>) -> JsValue {
+        compile(source, context)
+    }
+}
+
+#[wasm_bindgen]
+pub fn compile(source: &str, context: Option<JsValue>) -> JsValue {
+    response((|| {
+        let doc = parse(source)?;
+        let view = ast(source, &doc)?;
+        let raw = render(source, doc, context)?;
+        let rendered: Value = serde_json::from_str(&raw)?;
+        Ok(
+            json!({"success":true, "ast":view, "rendered":rendered, "canonicalJson":raw, "errors":[]}),
+        )
+    })())
 }

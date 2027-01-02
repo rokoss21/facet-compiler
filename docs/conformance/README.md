@@ -122,6 +122,9 @@ can differ. Rebuild affected contracts; do not rewrite historical evidence.
 The named-test count describes this workspace, not certification of every
 profile. In particular, the Python Core checks do not test Hypervisor
 dispatch or imply equivalent coverage in WASM, the SDK or MCP.
+The [standalone WASM check](../../crates/fct-wasm/README.md#verify-the-boundary)
+separately compares Node and Chromium with native Pure request bytes;
+it does not test tool execution.
 
 ## Policy and effect checks
 

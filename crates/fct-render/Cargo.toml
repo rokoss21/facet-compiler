@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_json_canonicalizer = { workspace = true }
@@ -13,6 +14,9 @@ fct-engine = { workspace = true }
 fct-validator = { workspace = true }
 fct-std = { workspace = true }
 sha2 = "0.10"
+
+[dev-dependencies]
+fct-parser = { workspace = true }
 
 [features]
 wasm = []

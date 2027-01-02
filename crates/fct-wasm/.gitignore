@@ -4,6 +4,7 @@
 Cargo.lock
 
 # WASM build artifacts
+!tests/stock.facet
 pkg/
 pkg-node/
 pkg-bundler/

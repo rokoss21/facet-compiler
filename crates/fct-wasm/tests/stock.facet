@@ -1,0 +1,18 @@
+@meta
+  facet_version: "2.2.0-alpha.12"
+@vars
+  query: @input(type="string", default="default") |> trim()
+  visible: @input(type="bool", default=false)
+  label: "Draft"
+@vars
+  label: "Stock"
+@interface Stock
+  fn lookup(sku: string) -> string (effect="read")
+@policy
+  allow:
+    - {id: "show", op: "tool_expose", name: "Stock.lookup", effect: "read", when: $visible}
+@user
+  content: $query
+@system
+  tools: [$Stock]
+  content: $label

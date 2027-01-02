@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/SemVer
 ## [Unreleased]
 
 ### Added
+- **Standalone WASM (review build).** The local binding now consumes
+  runtime inputs and returns a real Pure request and canonical bytes
+  instead of block counts. See [scope and parity checks](crates/fct-wasm/README.md).
 - **Offline evidence verification (review build).** `facet-fct verify`
   checks Appendix F artifacts and draft RFC 0005 operation receipts,
   optionally against a separately retained head. This does not authenticate

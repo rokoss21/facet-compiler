@@ -39,6 +39,34 @@ jobs:
       - name: Run clippy
         run: cargo clippy --locked -p facet-compiler -p facet-runtime --all-targets --all-features -- -D warnings
 
+  wasm:
+    name: Standalone WASM (Node and Chromium)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - name: Install matching wasm-bindgen CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          name=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl
+          curl --retry 3 -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$name.tar.gz" -o cli.tar.gz
+          echo '9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  cli.tar.gz' | sha256sum -c -
+          tar xzf cli.tar.gz "$name/wasm-bindgen"
+          echo "$PWD/$name" >> "$GITHUB_PATH"
+      - name: Compare standalone requests with native Pure
+        run: |
+          node --version
+          google-chrome --version
+          cargo clippy --locked -p fct-wasm --target wasm32-unknown-unknown -- -D warnings
+          bash crates/fct-wasm/check.sh
+
   test:
     name: Test Suite (${{ matrix.os }}, ${{ matrix.rust }})
     runs-on: ${{ matrix.os }}
