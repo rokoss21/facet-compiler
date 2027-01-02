@@ -79,6 +79,14 @@ one explicit retry against that failed attempt under the original limit.
 On uncertainty keep the charge and stop. Quiescent recovery does not call
 a handler. See the [Python examples and failure cases](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/bindings/python#track-one-write).
 
+For optional §13.10 evidence use `WriteSession::guarded_invoke_recorded`
+instead. The host supplies the complete correlated turn and a verified
+snapshot; Rust derives the canonical request. Export the recorded attempt
+with `OperationLedger::attempt_evidence_bytes` and retain independent anchors
+for [offline replay](06-cli.md#offline-replay). The
+[Pydantic AI prototype](https://github.com/rokoss21/facet-compiler/tree/review/provider-turn-safety/examples/pydantic-ai)
+demonstrates the same path through the Python wheel with a synthetic service.
+
 ## The model is behind a trait
 
 ```rust

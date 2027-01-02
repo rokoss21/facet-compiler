@@ -212,6 +212,7 @@ class Wheel(unittest.TestCase):
     def write(self, *, permitted=True, mode="exec", handler=None, **overrides):
         self.inputs.write_text(json.dumps({"permitted": permitted}))
         self.contract = facet.compile(self.path, runtime_input=self.inputs, mode=mode)
+        self.request = self.contract.request_bytes()
 
         def reserve(raw, key):
             self.calls.append((json.loads(raw), key))
@@ -297,7 +298,7 @@ class Wheel(unittest.TestCase):
             raise RuntimeError("private")
 
         for i, failure in enumerate(("receipt", "handler", "invalid", "ambiguous", "oversize"), 4):
-            def dispatch(raw, key):
+            def dispatch(raw, key, failure=failure):
                 self.calls.append(key)
                 if failure == "handler":
                     lost()
@@ -305,8 +306,8 @@ class Wheel(unittest.TestCase):
                     return b'"' + b'x' * (1 << 18) + b'"'
                 return b'42' if failure == "invalid" else b'"typed"'
 
-            options = dict(handler=dispatch, max_calls=2, charge=2,
-                           intent_hash="sha256:" + str(i) * 64)
+            options = {"handler": dispatch, "max_calls": 2, "charge": 2,
+                       "intent_hash": "sha256:" + str(i) * 64}
             if failure in ("receipt", "ambiguous"):
                 options["confirm"] = lost if failure == "receipt" else lambda *_: True
             self.expect("outcome_unknown", self.write(**options).guarded_invoke, self.name, ARGS)
@@ -316,6 +317,58 @@ class Wheel(unittest.TestCase):
                         self.name, ARGS)
         self.expect("insufficient_budget", self.write().guarded_invoke, self.name, ARGS)
         self.assertEqual(len(self.calls), 5)
+
+    def test_recorded_write_replays_after_removing_the_store(self):
+        self.setup_store()
+        identity = {"run_id": "r", "turn": 1, "call_id": "c"}
+        capture = dict(**identity, provider_id="offline", provider_version="1",
+                       provider_request={"prompt": "private request"},
+                       provider_response={"args": {"sku": "A1"}}, verified_snapshot={"n": 1})
+
+        def reserve(raw, key):
+            self.calls.append((json.loads(raw), key))
+            return b'"private reply"'
+
+        session = self.write(handler=reserve)
+        result = session.guarded_invoke(self.name, ARGS, recording=json.dumps(capture).encode())
+        raw = facet.attempt_evidence(self.store, **self.settings, **identity)
+        self.assertNotIn(b"private request", raw)
+        self.assertNotIn(b"A1", raw)
+        self.assertNotIn(b"private reply", raw)
+        self.assertEqual(len(self.calls), 1)
+        self.expect("ledger_unavailable", facet.attempt_evidence, self.store, **self.settings,
+                    **(identity | {"call_id": "unrelated"}))
+        receipt = json.loads(raw)
+        self.assertEqual(receipt["metadata"]["operation_id"], self.calls[0][1])
+        self.assertEqual(receipt["guard"]["decision"], "allowed")
+        self.assertEqual(receipt["metadata"]["canonical_request_hash"],
+                         "sha256:" + hashlib.sha256(self.request).hexdigest())
+        self.store.unlink()
+        path, reply = self.dir / "attempt.json", self.dir / "result.json"
+        path.write_bytes(raw)
+        reply.write_bytes(result)
+        args = {"expected_head": receipt["provenance"]["hash_chain"]["head"],
+                "snapshot": "sha256:" + hashlib.sha256(b'{"n":1}').hexdigest(), "result": reply}
+        self.assertTrue(json.loads(facet.replay(path, **args))["result_verified"])
+        reply.write_bytes(b'"different"')
+        self.expect("invalid_evidence", facet.replay, path, **args)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_bad_recording_cannot_downgrade_to_unrecorded_dispatch(self):
+        self.setup_store()
+        fields = {"run_id": "run", "turn": 1, "call_id": "call", "provider_id": "offline",
+                  "provider_version": "1", "provider_request": {}, "provider_response": {},
+                  "verified_snapshot": {"n": 1}}
+        raw = json.dumps(fields).encode()
+        for bad in (b"{}", b'{"turn":2,' + raw[1:], b'{"canonical_request":{},' + raw[1:],
+                    raw.replace(b'"call"', b'" "'), raw.replace(b'"turn": 1', b'"turn": 0'),
+                    json.dumps(fields | {"call_id": "c" * 257}).encode(),
+                    b" " * (1 << 20) + raw):
+            session = self.write()
+            self.expect("invalid_context", session.guarded_invoke, self.name, ARGS, recording=bad)
+            self.expect("consumed", session.guarded_invoke, self.name, ARGS)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.log, [])
 
     def test_cancellation_before_and_after_write_entry(self):
         self.setup_store()
@@ -351,7 +404,7 @@ session = contract.bind_keyed_write("Stock.reserve", crash, **json.loads(sys.arg
 session.guarded_invoke("Stock.reserve", b'{"sku":"A1"}')
 """
         child = subprocess.run([sys.executable, "-I", "-c", script, self.path, self.store,
-                                json.dumps(SCOPE)], capture_output=True, text=True, timeout=20)
+                                json.dumps(SCOPE)], capture_output=True, text=True, timeout=20, check=False)
         self.assertEqual(child.returncode, 77, child.stderr)
         key = child.stdout.strip()
         self.assertEqual(self.history(key)[0]["states"][-1], "dispatching")
@@ -545,9 +598,9 @@ session.guarded_invoke("Stock.reserve", b'{"sku":"A1"}')
 
     def test_replay_requires_independent_anchors_and_verified_result(self):
         path = ROOT / "examples/replay"
-        args = dict(expected_head="sha256:27785d0be8b91fa5c59417ff46c8639afd4eb5923e1d8b894283e9c8d37e74c6",
-                    snapshot="sha256:d4ee5cc99591b36423afe51bf9243f28d208c0dce949f36c33a888f17b67061e",
-                    result=path / "result.json")
+        args = {"expected_head": "sha256:27785d0be8b91fa5c59417ff46c8639afd4eb5923e1d8b894283e9c8d37e74c6",
+                "snapshot": "sha256:d4ee5cc99591b36423afe51bf9243f28d208c0dce949f36c33a888f17b67061e",
+                "result": path / "result.json"}
         report = json.loads(facet.replay(path / "attempt.json", **args))
         self.assertTrue(report["result_verified"])
         self.assertNotIn("result", report)

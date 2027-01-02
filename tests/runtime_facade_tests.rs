@@ -159,7 +159,16 @@ fn tracked_write_reopens_the_store_and_retries_only_a_confirmed_failure() {
     };
     let mut receipt = None;
     let mut first = bind(None);
-    let failure = first.guarded_invoke(name, ARGS, allow, |key, id| {
+    let recording = |turn| {
+        serde_json::to_vec(&json!({
+            "run_id":"order", "turn":turn, "call_id":"c",
+            "provider_id":"offline", "provider_version":"1",
+            "provider_request":{"sku":"A1"}, "provider_response":{"id":"c","sku":"A1"},
+            "verified_snapshot":{"permitted":true}
+        }))
+        .unwrap()
+    };
+    let failure = first.guarded_invoke_recorded(name, ARGS, &recording(1), allow, |key, id| {
         receipt = Some((key.to_owned(), id));
         Some(ConfirmedOutcome::FailedConfirmed)
     });
@@ -171,11 +180,12 @@ fn tracked_write_reopens_the_store_and_retries_only_a_confirmed_failure() {
     );
     let (key, id) = receipt.unwrap();
     let mut second = bind(Some(id));
-    let reply = second.guarded_invoke(name, ARGS, allow, |retry_key, attempt| {
-        assert_eq!(retry_key, key);
-        assert!(attempt > id);
-        Some(ConfirmedOutcome::Succeeded)
-    });
+    let reply =
+        second.guarded_invoke_recorded(name, ARGS, &recording(2), allow, |retry_key, attempt| {
+            assert_eq!(retry_key, key);
+            assert!(attempt > id);
+            Some(ConfirmedOutcome::Succeeded)
+        });
     assert_eq!(reply, Ok(json!("typed")));
     assert_eq!(open().available().unwrap(), 3);
     assert_eq!(
@@ -184,6 +194,14 @@ fn tracked_write_reopens_the_store_and_retries_only_a_confirmed_failure() {
     );
     assert_eq!(entries.load(Ordering::SeqCst), 2);
     assert_eq!(open().attempts(&key).unwrap().len(), 2);
+    for (turn, state) in [(1, "failed_confirmed"), (2, "succeeded")] {
+        let bytes = open().attempt_evidence_bytes("order", turn, "c").unwrap();
+        let artifact: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(artifact["metadata"]["operation_id"], key);
+        assert_eq!(artifact["metadata"]["turn"], turn);
+        let events = artifact["provenance"]["events"].as_array().unwrap();
+        assert_eq!(events.last().unwrap()["state"], state);
+    }
 }
 
 #[test]

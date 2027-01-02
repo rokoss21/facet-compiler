@@ -348,6 +348,18 @@ impl OperationLedger {
         crate::attempt_evidence::export(&self.db, run, turn, call)
     }
 
+    /// Export the same consistent prefix as a portable §13.10 JCS receipt.
+    pub fn attempt_evidence_bytes(
+        &self,
+        run: &str,
+        turn: u64,
+        call: &str,
+    ) -> EngineResult<Vec<u8>> {
+        Ok(serde_json_canonicalizer::to_vec(
+            &self.attempt_evidence(run, turn, call)?,
+        )?)
+    }
+
     pub(crate) fn rejected(&self, capture: &Capture) -> EngineResult<()> {
         capture.persist(&self.db, None)
     }

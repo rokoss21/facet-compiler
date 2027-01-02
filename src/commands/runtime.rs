@@ -213,6 +213,7 @@ fn single_call(
     name: &str,
     arguments: &[u8],
     limits: &ActionLimits,
+    id: Option<&str>,
 ) -> Result<ToolInvocation, RuntimeError> {
     if name != bound {
         return Err(RuntimeError::Tool);
@@ -227,8 +228,8 @@ fn single_call(
     else {
         return Err(RuntimeError::Arguments);
     };
-    limits.check_payload(&serde_json::json!({"name":name,"arguments":args,"id":null}))?;
-    invocation(name.to_owned(), args, None)
+    limits.check_payload(&serde_json::json!({"name":name,"arguments":args,"id":id}))?;
+    invocation(name.to_owned(), args, id.map(str::to_owned))
 }
 
 fn guard_inputs<'a>(
@@ -279,7 +280,7 @@ impl ReadSession {
         record: impl FnOnce(&GuardDecision) -> bool,
     ) -> Result<Value, RuntimeError> {
         let executor = self.executor.take().ok_or(RuntimeError::Context)?;
-        let call = single_call(&self.name, name, arguments, &self.limits)?;
+        let call = single_call(&self.name, name, arguments, &self.limits, None)?;
         self.dispatch(&executor, call, record)
     }
 

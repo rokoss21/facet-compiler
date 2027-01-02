@@ -7,6 +7,10 @@ Primary suite: `examples/spec/` (ordered from simple to complex).
 [Guarded read](agent/stock-read.facet) is a synthetic alpha.12 contract shared
 by the Rust and [Python wheel](../bindings/python/README.md) guard tests.
 
+[Pydantic AI reservation](pydantic-ai/README.md) compares one agent before and
+after a permission check and a guarded write. This offline alpha.12 example
+uses the local review wheel and replays its own receipts with the CLI.
+
 Separate preview fixture: [attempt receipt](replay/attempt.json) and
 [sanitized result](replay/result.json) for the [offline replay walkthrough](../docs/06-cli.md#offline-replay).
 These are not FACET 2.1.3 language examples.

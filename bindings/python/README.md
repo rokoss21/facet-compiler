@@ -208,6 +208,33 @@ This binding uses the base policy and durable lifecycle (§§13.5–13.9).
 It does not implement the optional snapshot or human approval profiles.
 Never register a handler that requires those profiles through this API.
 
+## Record a portable write attempt
+
+The [Pydantic AI prototype](../../examples/pydantic-ai/README.md) compares three
+dispatch paths and replays five outcomes using a separate CLI. The framework
+is optional. For §13.10 recording pass the **host's** bounded JSON bytes as
+`session.guarded_invoke(name, args, recording=raw)`. Omitting the keyword
+keeps the existing unrecorded path. A malformed recording consumes the
+session and fails before dispatch; it never falls back to that path.
+
+The closed object contains `run_id`, `turn`, `call_id`, `provider_id`,
+`provider_version`, `provider_request`, `provider_response` and
+`verified_snapshot`. Use opaque nonblank labels (at most 256 UTF-8 bytes
+each in this binding), a one-based safe integer turn and a fresh correlation
+triple for every attempt. The envelope is limited to 1 MiB. The host must
+verify the snapshot and bind the actual complete turn to these JSON values;
+the SDK cannot authenticate the provider or recover discarded input.
+Rust derives the canonical request, schema, policy and operation identity.
+
+Read a recorded prefix with
+`facet.attempt_evidence(path, scope_hash=..., budget=..., run_id=..., turn=..., call_id=...)`.
+These JCS bytes are distinct from `session.execution_bytes()`. A typed
+argument rejection can have a receipt with no guard. Malformed JSON or
+failed recording may leave no receipt. Never substitute another attempt.
+For [offline replay](../../docs/06-cli.md#offline-replay) keep the head and
+expected snapshot hash independently, and retain a separate validated JSON
+result **only** on success. A verified chain is not execution attestation.
+
 ## Packaging decision
 
 The distribution is `facet-runtime`; the import is `facet_runtime`. On

@@ -1,6 +1,8 @@
 //! Single-operation host binding for keyed downstream writes.
 use super::*;
-use fct_engine::{ConfirmedOutcome, Downstream, Idempotency, OperationLedger, RetryPolicy};
+use fct_engine::{
+    AttemptRecording, ConfirmedOutcome, Downstream, Idempotency, OperationLedger, RetryPolicy,
+};
 use std::path::PathBuf;
 
 /// All fields come from the trusted host. Opening a missing store never creates one.
@@ -11,6 +13,40 @@ pub struct WriteOptions {
     pub service: String,
     pub max_calls: u32,
     pub retry_of: Option<i64>,
+}
+
+/// Trusted host envelope, never a tool argument. The canonical request is derived locally.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recording {
+    run_id: String,
+    turn: u64,
+    call_id: String,
+    provider_id: String,
+    provider_version: String,
+    provider_request: Value,
+    provider_response: Value,
+    verified_snapshot: Value,
+}
+
+impl Recording {
+    fn decode(raw: &[u8]) -> Result<Self, RuntimeError> {
+        let value = fct_adapter::decode_json(raw).map_err(|_| RuntimeError::Context)?;
+        let input: Self = serde_json::from_value(value).map_err(|_| RuntimeError::Context)?;
+        // Labels are retained, unlike the request, response and snapshot commitments.
+        if [
+            &input.run_id,
+            &input.call_id,
+            &input.provider_id,
+            &input.provider_version,
+        ]
+        .iter()
+        .any(|label| label.len() > 256)
+        {
+            return Err(RuntimeError::Context);
+        }
+        Ok(input)
+    }
 }
 
 /// No raw handler or transferable permission is exposed.
@@ -95,15 +131,70 @@ impl WriteSession {
         record: impl FnOnce(&GuardDecision) -> bool,
         confirm: impl FnOnce(&str, i64) -> Option<ConfirmedOutcome>,
     ) -> Result<Value, RuntimeError> {
+        self.invoke(name, arguments, None, record, confirm)
+    }
+
+    /// Opt in to §13.10 after the host verifies the snapshot and complete turn.
+    pub fn guarded_invoke_recorded(
+        &mut self,
+        name: &str,
+        arguments: &[u8],
+        recording: &[u8],
+        record: impl FnOnce(&GuardDecision) -> bool,
+        confirm: impl FnOnce(&str, i64) -> Option<ConfirmedOutcome>,
+    ) -> Result<Value, RuntimeError> {
+        self.invoke(name, arguments, Some(recording), record, confirm)
+    }
+
+    fn invoke(
+        &mut self,
+        name: &str,
+        arguments: &[u8],
+        recording: Option<&[u8]>,
+        record: impl FnOnce(&GuardDecision) -> bool,
+        confirm: impl FnOnce(&str, i64) -> Option<ConfirmedOutcome>,
+    ) -> Result<Value, RuntimeError> {
         let executor = self.executor.take().ok_or(RuntimeError::Context)?;
-        let call = single_call(&self.name, name, arguments, &self.limits)?;
+        let capture = recording
+            .map(|raw| {
+                let input = Recording::decode(raw)?;
+                let canonical = serde_json::to_value(&self.runtime.compiled.payload)
+                    .map_err(|_| RuntimeError::Internal)?;
+                Ok::<_, RuntimeError>((input, canonical))
+            })
+            .transpose()?;
+        let call = single_call(
+            &self.name,
+            name,
+            arguments,
+            &self.limits,
+            capture.as_ref().map(|(input, _)| input.call_id.as_str()),
+        )?;
         let options = &self.options;
         let (context, events) = guard_inputs(&mut self.runtime, &self.scope);
         let mut ledger = OperationLedger::open(&options.path, context.scope_hash, options.budget)?;
         let log =
             |decision: &fct_engine::ExecutionGuardDecision| acknowledge(events, decision, record);
-        let reserved = match options.retry_of {
-            Some(previous) => executor.retry_operation(
+        let reserved = match (&capture, options.retry_of) {
+            (Some((input, canonical)), retry) => executor.reserve_recorded(
+                call,
+                &context,
+                &mut ledger,
+                options.charge,
+                retry,
+                &AttemptRecording {
+                    run_id: &input.run_id,
+                    turn: input.turn,
+                    provider_id: &input.provider_id,
+                    provider_version: &input.provider_version,
+                    canonical_request: canonical,
+                    provider_request: &input.provider_request,
+                    provider_response: &input.provider_response,
+                    verified_snapshot: &input.verified_snapshot,
+                },
+                log,
+            )?,
+            (None, Some(previous)) => executor.retry_operation(
                 call,
                 &context,
                 &mut ledger,
@@ -111,7 +202,9 @@ impl WriteSession {
                 previous,
                 log,
             )?,
-            None => executor.reserve_operation(call, &context, &mut ledger, options.charge, log)?,
+            (None, None) => {
+                executor.reserve_operation(call, &context, &mut ledger, options.charge, log)?
+            }
         };
         if let Err(limit) = self.limits.check_start() {
             reserved.cancel()?;

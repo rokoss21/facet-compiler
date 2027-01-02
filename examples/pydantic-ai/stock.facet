@@ -1,0 +1,15 @@
+@meta
+  facet_version: "2.2.0-alpha.12"
+@vars
+  permitted: @input(type="bool", default=false)
+@interface Stock
+  fn reserve(sku: string) -> string (effect="write")
+@policy
+  allow:
+    - {id: "show", op: "tool_expose", name: "Stock.reserve"}
+    - {id: "reserve", op: "tool_call", name: "Stock.reserve", effect: "write", when: $permitted}
+@system
+  tools: [$Stock]
+  content: "Reserve one unit."
+@user
+  content: "A1"
