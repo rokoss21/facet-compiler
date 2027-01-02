@@ -49,3 +49,26 @@ lockfile SHA-256, command, fixture hashes and sample counts. The ordinary
 workspace suite must exercise invariants without exporting measurements or
 contacting a provider. The full run is explicit, uses temporary synthetic
 data and refuses to overwrite an existing report. No credentials required.
+
+## Run locally
+
+From the compiler root with dependencies already cached and a clean checkout:
+
+```bash
+git rev-parse HEAD
+rustc -Vv
+cargo test --locked --offline -p facet-compiler --test guard_latency
+cargo test --locked --offline --release -p facet-compiler --test guard_latency --no-run
+out=$(mktemp -d)
+FACET_BENCH_OUTPUT="$out/samples.json" cargo test --locked --offline --release -p facet-compiler --test guard_latency collect_guard_latency -- --exact --nocapture --test-threads=1
+echo "$out/samples.json"
+```
+
+The [test harness](../../tests/guard_latency.rs) runs a short correctness
+check without `FACET_BENCH_OUTPUT`; leave it unset in normal test runs.
+Only accept JSON from a successful full process. If interrupted, retain
+the failed attempt separately and use a new output file. The report
+contains `inputs`, three arrays per stage in `blocks_ns` (warm-ups excluded)
+and `summary` in nanoseconds. Compare like-for-like release configurations.
+Use a private local temporary directory on disk, not a RAM disk, for SQLite.
+Never add secrets, private paths or real operation records to a report.
